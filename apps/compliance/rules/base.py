@@ -4,26 +4,26 @@ from __future__ import annotations
 
 import re
 from abc import ABC, abstractmethod
-from datetime import date
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from apps.compliance.rules.weights import (
+    WeightNormalizationError,
+    document_weight_kg,
+    format_kg,
+    weights_match,
+)
 from apps.documents.schemas import AirwayBill, BillOfLading, CommercialInvoice, PackingList
+from apps.documents.taxonomy import CANONICAL_DOCUMENT_TYPES, LEGACY_DOCUMENT_ALIASES
 from apps.shipments.schemas import Shipment
 
-# The four ACD documents and the fields each is expected to carry.
+# The fields each canonical document is expected to carry. Every rule's
+# required_in set must be a subset of a document that lists its field.
 DOCUMENT_FIELD_MAP: dict[str, tuple[str, ...]] = {
-    "draft_bl": (
-        "product_name",
-        "weight",
-        "weight_unit",
-        "container_number",
-        "shipper_name",
-        "consignee_name",
-    ),
     "commercial_invoice": (
         "hs_code",
         "product_name",
@@ -32,34 +32,75 @@ DOCUMENT_FIELD_MAP: dict[str, tuple[str, ...]] = {
         "value",
         "currency",
         "weight",
+        "weight_unit",
         "freight_amount",
         "shipper_name",
         "consignee_name",
     ),
-    "freight_invoice": (
-        "freight_amount",
-        "currency",
-        "prepaid_or_collect",
+    "packing_list": (
+        "hs_code",
+        "product_name",
+        "quantity",
+        "weight",
+        "weight_unit",
+        "package_count",
+    ),
+    "bill_of_lading": (
+        "product_name",
+        "weight",
+        "weight_unit",
+        "container_number",
+        "shipper_name",
+        "consignee_name",
+    ),
+    "airway_bill": (
+        "product_name",
+        "weight",
+        "weight_unit",
+        "shipper_name",
+        "consignee_name",
     ),
     "export_declaration": (
         "hs_code",
         "product_name",
         "quantity",
         "weight",
+        "weight_unit",
         "value",
         "currency",
     ),
+    "certificate_of_origin": (
+        "hs_code",
+        "product_name",
+        "origin_country",
+    ),
+    "insurance_certificate": (
+        "insured_value",
+        "currency",
+    ),
+    "idf_permit": (
+        "idf_number",
+        "importer_name",
+    ),
+    "freight_invoice": (
+        "freight_amount",
+        "currency",
+        "prepaid_or_collect",
+    ),
 }
 
-DOCUMENT_KEYS = tuple(DOCUMENT_FIELD_MAP)
+# Ordering follows the taxonomy so the majority-reference tie-break is stable.
+assert (
+    tuple(DOCUMENT_FIELD_MAP) == CANONICAL_DOCUMENT_TYPES
+), "DOCUMENT_FIELD_MAP must follow the canonical document taxonomy"
 
-# Legacy spellings still accepted at the engine boundary.
-DOCUMENT_KEY_ALIASES = {
-    "invoice": "commercial_invoice",
-    "airway_bill": "draft_bl",
-    "bill_of_lading": "draft_bl",
-    "packing_list": "export_declaration",
-}
+DOCUMENT_KEYS = CANONICAL_DOCUMENT_TYPES
+
+# Legacy spellings still accepted at the engine boundary. A packing list is a
+# packing list: it is never merged into an export declaration.
+DOCUMENT_KEY_ALIASES = LEGACY_DOCUMENT_ALIASES
+
+WEIGHT_FIELD = "weight"
 
 
 class Severity(str, Enum):
@@ -81,6 +122,7 @@ class FindingCode(str, Enum):
     INVOICE_REFERENCE_MISSING = "invoice_reference_missing"
     FIELD_MISSING = "field_missing"
     FIELD_MISMATCH = "field_mismatch"
+    MISSING_WEIGHT_UNIT = "missing_weight_unit"
 
 
 class Finding(BaseModel):
@@ -168,7 +210,7 @@ class FieldRule:
             raise ValueError("tolerance must not be negative")
         object.__setattr__(self, "required_in", tuple(dict.fromkeys(self.required_in)))
 
-    def to_cross_field_rule(self) -> "CrossFieldRule":
+    def to_cross_field_rule(self) -> CrossFieldRule:
         """Adapt this immutable field rule to the existing Pydantic engine."""
         comparison_map = {
             "exact": ComparisonType.EXACT,
@@ -275,6 +317,33 @@ def _majority_reference(values: dict[str, str]) -> str:
     return next(iter(values))
 
 
+def _weight_comparison(
+    canonical: dict[str, dict[str, str]],
+    present_documents: list[str],
+) -> tuple[list[str], str, list[str]]:
+    """Compare declared weights in kilograms.
+
+    Returns the documents whose normalized weight diverges, a human-readable
+    detail string, and the documents whose weight could not be normalized
+    because no explicit unit was stated.
+    """
+    kg: dict[str, Decimal] = {}
+    missing_units: list[str] = []
+    for document_key in present_documents:
+        try:
+            kg[document_key] = document_weight_kg(canonical[document_key])
+        except WeightNormalizationError:
+            missing_units.append(document_key)
+
+    comparable = [document_key for document_key in present_documents if document_key in kg]
+    offenders: list[str] = []
+    if len(comparable) >= 2:
+        reference_key = _majority_reference({key: str(kg[key]) for key in comparable})
+        offenders = [key for key in comparable if not weights_match(kg[key], kg[reference_key])]
+    detail = ", ".join(f"{key}={format_kg(kg[key])}" for key in comparable)
+    return offenders, detail or "no comparable weights", missing_units
+
+
 def evaluate_cross_field_rules(
     document_set: dict[str, dict[str, str]], rules: list[CrossFieldRule]
 ) -> ReconciliationReport:
@@ -329,7 +398,22 @@ def evaluate_cross_field_rules(
         reference_document = _majority_reference(values)
         reference = values[reference_document]
 
-        if rule.comparison_type is ComparisonType.NUMERIC_TOLERANCE:
+        if rule.field_name == WEIGHT_FIELD:
+            offenders, detail, missing_units = _weight_comparison(canonical, present_documents)
+            if missing_units:
+                findings.append(
+                    Finding(
+                        code=FindingCode.MISSING_WEIGHT_UNIT,
+                        severity=Severity.ERROR,
+                        message=(
+                            "weights are compared in kilograms, so every document must "
+                            "state an explicit unit; missing or not understood in: "
+                            f"{', '.join(missing_units)}"
+                        ),
+                        documents=missing_units,
+                    )
+                )
+        elif rule.comparison_type is ComparisonType.NUMERIC_TOLERANCE:
             parsed: dict[str, Decimal] = {}
             unparseable: list[str] = []
             for document_key, raw in values.items():

@@ -19,13 +19,17 @@ from apps.compliance.rules.base import (
     FindingCode,
     RuleSet,
 )
+from apps.compliance.rules.weights import (
+    WeightNormalizationError,
+    document_weight_kg,
+    format_kg,
+    weights_match,
+)
+from apps.documents.taxonomy import LEGACY_DOCUMENT_ALIASES, family_is_satisfied
 
-DOCUMENT_ALIASES = {
-    "invoice": "commercial_invoice",
-    "airway_bill": "draft_bl",
-    "bill_of_lading": "draft_bl",
-    "packing_list": "export_declaration",
-}
+# Legacy spellings only: each key maps to exactly one canonical document.
+# A packing list is never treated as an export declaration.
+DOCUMENT_ALIASES = LEGACY_DOCUMENT_ALIASES
 
 
 def _normalize(value: Any) -> str:
@@ -110,9 +114,13 @@ def run_check(
         rule_missing_fields: list[str] = []
         values: dict[str, Any] = {}
 
+        present_types = set(canonical)
         for document_key in rule.required_in:
             if document_key not in canonical:
-                rule_missing_documents.append(document_key)
+                # A bill of lading and an airway bill fill the same slot: a
+                # sea shipment must not be asked for an airway bill.
+                if not family_is_satisfied(document_key, present_types):
+                    rule_missing_documents.append(document_key)
                 continue
 
             fields = canonical[document_key]
@@ -164,33 +172,69 @@ def run_check(
             )
             continue
 
-        required_documents = list(rule.required_in)
+        # Weights are compared in kilograms, never as bare numbers: 100 KGS and
+        # 100 LBS describe different masses. A document that states no explicit
+        # unit is reported instead of being guessed at.
+        weight_kg: dict[str, Decimal] = {}
+        if rule.field_name == "weight":
+            for document_key, raw_value in values.items():
+                try:
+                    weight_kg[document_key] = document_weight_kg(canonical[document_key])
+                except WeightNormalizationError:
+                    detail = FailureDetail(
+                        code=FindingCode.MISSING_WEIGHT_UNIT.value,
+                        message=(
+                            f"weight on {document_key} states no explicit unit "
+                            f"({raw_value!s}); it cannot be compared in kilograms"
+                        ),
+                        documents=(document_key,),
+                        values={document_key: raw_value},
+                    )
+                    rule_failures.append(detail)
+                    failures.append(detail)
+
+        # Only documents that are present and carry a value participate: an
+        # absent transport document is satisfied by its family member.
+        required_documents = [key for key in rule.required_in if key in values]
         for index, left_document in enumerate(required_documents):
             for right_document in required_documents[index + 1 :]:
                 left_value = values[left_document]
                 right_value = values[right_document]
 
-                equal = _values_equal(
-                    rule.comparison,
-                    left_value,
-                    right_value,
-                    rule.tolerance,
-                )
-                if rule.field_name == "hs_code":
-                    equal = (
-                        equal
-                        and re.fullmatch(r"\d{10}", str(left_value).strip()) is not None
-                        and re.fullmatch(r"\d{10}", str(right_value).strip()) is not None
+                if rule.field_name == "weight":
+                    if left_document not in weight_kg or right_document not in weight_kg:
+                        # Already reported as a missing/unknown unit above.
+                        continue
+                    equal = weights_match(weight_kg[left_document], weight_kg[right_document])
+                    mismatch_message = (
+                        f"weight: {left_document}={left_value!s} "
+                        f"({format_kg(weight_kg[left_document])}) does not match "
+                        f"{right_document}={right_value!s} "
+                        f"({format_kg(weight_kg[right_document])}) after normalization to KG"
+                    )
+                else:
+                    equal = _values_equal(
+                        rule.comparison,
+                        left_value,
+                        right_value,
+                        rule.tolerance,
+                    )
+                    if rule.field_name == "hs_code":
+                        equal = (
+                            equal
+                            and re.fullmatch(r"\d{10}", str(left_value).strip()) is not None
+                            and re.fullmatch(r"\d{10}", str(right_value).strip()) is not None
+                        )
+                    mismatch_message = (
+                        f"{rule.field_name}: mismatch between "
+                        f"{left_document}={left_value!s} and "
+                        f"{right_document}={right_value!s}"
                     )
 
                 if not equal:
                     detail = FailureDetail(
                         code=FindingCode.MISMATCH.value,
-                        message=(
-                            f"{rule.field_name}: mismatch between "
-                            f"{left_document}={left_value!s} and "
-                            f"{right_document}={right_value!s}"
-                        ),
+                        message=mismatch_message,
                         documents=(left_document, right_document),
                         values={
                             left_document: left_value,

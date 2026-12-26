@@ -17,17 +17,29 @@ def workspaces_for_user(user):
 
 
 def active_workspace_for_request(request) -> Workspace | None:
-    if not request.user.is_authenticated:
+    """Resolve the caller's active workspace, tolerating session-less requests.
+
+    Schema generation (drf-spectacular) builds throwaway requests that carry a
+    user but no session. Such callers fall through to the profile default
+    instead of raising AttributeError.
+    """
+    user = getattr(request, "user", None)
+    if user is None or not user.is_authenticated:
         return None
-    workspaces = workspaces_for_user(request.user)
-    selected_id = request.session.get(ACTIVE_WORKSPACE_SESSION_KEY)
+    workspaces = workspaces_for_user(user)
+    session = getattr(request, "session", None)
+    selected_id = session.get(ACTIVE_WORKSPACE_SESSION_KEY) if session is not None else None
     if selected_id is not None:
         workspace = workspaces.filter(pk=selected_id).first()
         if workspace is not None:
             return workspace
-    profile = UserProfile.objects.filter(user=request.user).only(
-        "default_workspace_id",
-    ).first()
+    profile = (
+        UserProfile.objects.filter(user=request.user)
+        .only(
+            "default_workspace_id",
+        )
+        .first()
+    )
     if profile is not None and profile.default_workspace_id is not None:
         workspace = workspaces.filter(pk=profile.default_workspace_id).first()
         if workspace is not None:

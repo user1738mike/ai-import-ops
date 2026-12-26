@@ -119,9 +119,7 @@ class Command(BaseCommand):
         for known_type in DOCUMENT_SCHEMAS:
             if pdf_path.stem.lower().startswith(known_type):
                 return known_type
-        raise CommandError(
-            f"set document_type in the expected JSON for document: {pdf_path.name}"
-        )
+        raise CommandError(f"set document_type in the expected JSON for document: {pdf_path.name}")
 
     @staticmethod
     def _expected_fields(payload: dict[str, Any], expected_path: Path) -> dict[str, Any]:
@@ -156,11 +154,13 @@ class Command(BaseCommand):
                     Command._display(actual_value),
                     f"{extracted.confidence:.2f}" if extracted is not None else "-",
                     "yes" if isinstance(source_snippet, str) and source_snippet.strip() else "no",
-                    "yes"
-                    if isinstance(page_number, int)
-                    and not isinstance(page_number, bool)
-                    and page_number >= 1
-                    else "no",
+                    (
+                        "yes"
+                        if isinstance(page_number, int)
+                        and not isinstance(page_number, bool)
+                        and page_number >= 1
+                        else "no"
+                    ),
                     "FAIL" if field_name in failed_names else "PASS",
                 )
             )

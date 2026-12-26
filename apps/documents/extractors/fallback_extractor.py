@@ -18,26 +18,18 @@ logger = logging.getLogger(__name__)
 # Patterns are deliberately label-led: free-form party layouts, scanned text,
 # and ambiguous Incoterm locations are left for manual review.
 _FIELD_PATTERNS: dict[str, tuple[str, ...]] = {
-    "hs_code": (
-        r"\b(?:H\.?\s*S\.?|Tariff)(?:\s*(?:Code|Number|No\.?))?\s*[:#-]?\s*(\d{8,10})\b",
-    ),
+    "hs_code": (r"\b(?:H\.?\s*S\.?|Tariff)(?:\s*(?:Code|Number|No\.?))?\s*[:#-]?\s*(\d{8,10})\b",),
     "product_name": (
         r"^\s*(?:Product(?:\s+Name)?|Description(?:\s+of\s+Goods)?|Commodity|Goods)"
         r"\s*[:\-]\s*(.+?)\s*$",
     ),
-    "quantity": (
-        r"\bQuantity(?:\s+of\s+Goods)?\s*[:\-]\s*([\d,]+(?:\.\d+)?)",
-    ),
-    "unit_price": (
-        r"\bUnit\s+Price\s*[:\-]\s*([\d,]+(?:\.\d+)?)",
-    ),
+    "quantity": (r"\bQuantity(?:\s+of\s+Goods)?\s*[:\-]\s*([\d,]+(?:\.\d+)?)",),
+    "unit_price": (r"\bUnit\s+Price\s*[:\-]\s*([\d,]+(?:\.\d+)?)",),
     "value": (
-        r"\b(?:Declared\s+)?(?:Total|Amount|Value)\b"
-        r"[^\r\n\d]{0,24}([$€£]?\s*[\d,]+(?:\.\d+)?)",
+        r"\b(?:Declared\s+)?(?:Total|Amount|Value)\b" r"[^\r\n\d]{0,24}([$€£]?\s*[\d,]+(?:\.\d+)?)",
     ),
     "weight": (
-        r"\b(?:Gross\s+)?Weight\b\s*[:\-]?\s*([\d,]+(?:\.\d+)?)"
-        r"\s*(?:kg|kgs|lbs)?\b",
+        r"\b(?:Gross\s+)?Weight\b\s*[:\-]?\s*([\d,]+(?:\.\d+)?)" r"\s*(?:kg|kgs|lbs)?\b",
         r"\b([\d,]+(?:\.\d+)?)\s*(?:kg|kgs|lbs)\b",
     ),
     "currency": (
@@ -47,28 +39,28 @@ _FIELD_PATTERNS: dict[str, tuple[str, ...]] = {
         r"\b(KSh)\b",
         r"([$€£])",
     ),
-    "incoterms": (
-        r"\bIncoterms?\s*[:\-]\s*(EXW|FCA|CPT|CIP|DAP|DPU|DDP|FAS|FOB|CFR|CIF)\b",
-    ),
+    "incoterms": (r"\bIncoterms?\s*[:\-]\s*(EXW|FCA|CPT|CIP|DAP|DPU|DDP|FAS|FOB|CFR|CIF)\b",),
     "weight_unit": (
         r"\bWeight\s+Unit\s*[:\-]\s*(KG|LBS)\b",
         r"\b(?:Gross\s+)?Weight\b\s*[:\-]?\s*[\d,]+(?:\.\d+)?\s*(KG|KGS|LBS)\b",
         r"\b[\d,]+(?:\.\d+)?\s*(KG|KGS|LBS)\b",
     ),
-    "container_number": (
-        r"\bContainer(?:\s+Number|\s+No\.?)?\s*[:\-]\s*([A-Z]{4}\d{7})\b",
+    "container_number": (r"\bContainer(?:\s+Number|\s+No\.?)?\s*[:\-]\s*([A-Z]{4}\d{7})\b",),
+    "shipper_name": (r"\bShipper(?:\s+Name)?\s*[:\-]\s*(.+?)\s*$",),
+    "consignee_name": (r"\bConsignee(?:\s+Name)?\s*[:\-]\s*(.+?)\s*$",),
+    "freight_amount": (r"\bFreight(?:\s+Amount)?\s*[:\-]\s*([$€£]?\s*[\d,]+(?:\.\d+)?)",),
+    "prepaid_or_collect": (r"\bPrepaid(?:/| or )Collect\s*[:\-]\s*(prepaid|collect)\b",),
+    "origin_country": (
+        r"\b(?:Country\s+of\s+Origin|Origin)\s*[:\-]\s*([A-Za-z][A-Za-z .'-]{1,40}?)\s*$",
     ),
-    "shipper_name": (
-        r"\bShipper(?:\s+Name)?\s*[:\-]\s*(.+?)\s*$",
+    "insured_value": (
+        r"\b(?:Sum\s+Insured|Insured(?:\s+(?:Value|Amount))?)\b"
+        r"[^\r\n\d]{0,24}([$€£]?\s*[\d,]+(?:\.\d+)?)",
     ),
-    "consignee_name": (
-        r"\bConsignee(?:\s+Name)?\s*[:\-]\s*(.+?)\s*$",
-    ),
-    "freight_amount": (
-        r"\bFreight(?:\s+Amount)?\s*[:\-]\s*([$€£]?\s*[\d,]+(?:\.\d+)?)",
-    ),
-    "prepaid_or_collect": (
-        r"\bPrepaid(?:/| or )Collect\s*[:\-]\s*(prepaid|collect)\b",
+    "idf_number": (r"\bIDF(?:\s*(?:Number|No\.?))?\s*[:\-]\s*([A-Z0-9][A-Z0-9\-/]{5,29})\b",),
+    "importer_name": (r"\bImporter(?:\s+Name)?\s*[:\-]\s*(.+?)\s*$",),
+    "package_count": (
+        r"\b(?:Number\s+of\s+)?(?:Packages|Cartons|Pallets|Pieces)\s*[:\-]\s*([\d,]+)",
     ),
 }
 
@@ -100,8 +92,9 @@ class RegexExtractor(Extractor):
                     break
                 if field_name == "currency" and value.upper() in _CURRENCY_SYMBOLS:
                     value = _CURRENCY_SYMBOLS[value.upper()]
-                elif field_name in {"weight_unit"} and value.upper() == "KGS":
-                    value = "KG"
+                elif field_name == "weight_unit":
+                    # Canonicalize the spelling; the engine converts the value.
+                    value = "KG" if value.upper() in {"KG", "KGS"} else value.upper()
                 fields[field_name] = FieldExtraction(
                     value=value,
                     confidence=FALLBACK_CONFIDENCE,

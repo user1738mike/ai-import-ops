@@ -1,4 +1,5 @@
 """Base settings shared by every environment. Sourced by dev.py and prod.py."""
+
 from pathlib import Path
 
 import environ
@@ -39,9 +40,7 @@ REST_FRAMEWORK = {
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "AI Import Operations Department API",
-    "DESCRIPTION": (
-        "ACD document consistency check and landed cost API for Kenyan importers."
-    ),
+    "DESCRIPTION": ("ACD document consistency check and landed cost API for Kenyan importers."),
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
 }

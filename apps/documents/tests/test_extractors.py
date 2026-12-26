@@ -58,7 +58,7 @@ INVOICE_PAGES = [
     "\n".join(
         [
             "Total: 31000.00",
-            "Gross Weight: 110.000",
+            "Gross Weight: 110.000 kg",
             "Freight Amount: 500.00",
             "Shipper Name: ACME TRADERS LTD",
             "Consignee Name: NAIROBI RETAIL LTD",
@@ -91,7 +91,7 @@ def _llm_payload(**field_overrides):
             "value": "110.000",
             "confidence": 0.91,
             "page_number": 2,
-            "source_snippet": "Gross Weight: 110.000",
+            "source_snippet": "Gross Weight: 110.000 kg",
         },
         "currency": {
             "value": "USD",
@@ -135,6 +135,12 @@ def _llm_payload(**field_overrides):
             "page_number": 2,
             "source_snippet": "Consignee Name: NAIROBI RETAIL LTD",
         },
+        "weight_unit": {
+            "value": "KG",
+            "confidence": 0.95,
+            "page_number": 2,
+            "source_snippet": "Gross Weight: 110.000 kg",
+        },
     }
     payload.update(field_overrides)
     return json.dumps(payload)
@@ -153,6 +159,7 @@ class TestRegexFallback:
             "unit_price": "2.5000",
             "value": "31000.00",
             "weight": "110.000",
+            "weight_unit": "KG",
             "currency": "USD",
             "freight_amount": "500.00",
             "shipper_name": "ACME TRADERS LTD",
@@ -175,6 +182,7 @@ class TestRegexFallback:
             "unit_price",
             "value",
             "weight",
+            "weight_unit",
         ]
 
     def test_absent_fields_are_simply_missing(self):
@@ -264,10 +272,7 @@ class TestLlmExtractor:
         )
 
         assert result.fields["hs_code"] is None
-        assert (
-            "Field hs_code discarded: missing source_snippet or page_number"
-            in result.errors
-        )
+        assert "Field hs_code discarded: missing source_snippet or page_number" in result.errors
         assert result.to_field_values()["hs_code"] is None
 
     def test_invalid_page_number_discards_field_and_records_error(self):
@@ -286,15 +291,12 @@ class TestLlmExtractor:
         )
 
         assert result.fields["hs_code"] is None
-        assert (
-            "Field hs_code discarded: missing source_snippet or page_number"
-            in result.errors
-        )
+        assert "Field hs_code discarded: missing source_snippet or page_number" in result.errors
         assert result.to_field_values()["hs_code"] is None
 
     def test_prompt_is_document_specific_and_extraction_only(self):
-        prompt = build_prompt("draft_bl")
-        assert "draft_bl" in prompt
+        prompt = build_prompt("bill_of_lading")
+        assert "bill_of_lading" in prompt
         assert "weight_unit" in prompt
         assert "Do not guess or infer" in prompt
         assert "Do not evaluate" in prompt
@@ -358,6 +360,7 @@ class TestEngineContract:
             "product_name": "ETIMS INCOTEX 171",
             "value": "31000.00",
             "weight": "110.000",
+            "weight_unit": "KG",
             "currency": "USD",
             "shipper_name": "ACME TRADERS LTD",
             "consignee_name": "NAIROBI RETAIL LTD",
@@ -414,6 +417,7 @@ class TestLlmBoundaries:
             "quantity": "10",
             "value": "31000.00",
             "weight": "110.000",
+            "weight_unit": "KG",
             "currency": "USD",
             "shipper_name": "ACME TRADERS LTD",
             "consignee_name": "NAIROBI RETAIL LTD",
@@ -529,6 +533,7 @@ def test_missing_fields_defaults_to_document_field_map():
         "shipper_name",
         "consignee_name",
         "weight",
+        "weight_unit",
         "freight_amount",
     ]
     assert result.missing_fields(("currency",)) == []
@@ -542,10 +547,10 @@ def test_document_schema_definitions():
     assert invoice.field_map["value"]["type"] == "float"
     assert invoice.field_map["incoterms"] == {"type": "str", "required": False}
 
-    draft_bl = schema_for("draft_bl")
-    assert draft_bl.field_map["hs_code"] == {"type": "str", "required": False}
-    assert "value" not in draft_bl.field_map
-    assert draft_bl.field_map["weight_unit"] == {"type": "str", "required": True}
+    bill_of_lading = schema_for("bill_of_lading")
+    assert "hs_code" not in bill_of_lading.field_map
+    assert "value" not in bill_of_lading.field_map
+    assert bill_of_lading.field_map["weight_unit"] == {"type": "str", "required": True}
 
     freight = schema_for("freight_invoice")
     assert freight.field_map["freight_amount"] == {"type": "float", "required": True}
@@ -555,8 +560,10 @@ def test_acd_rule_fields_align_with_extraction_schemas():
     contradictions = validate_rule_schema_alignment(ACD_V1_RULE_SET.rules)
     assert contradictions == ()
 
-    assert "draft_bl" in DOCUMENT_SCHEMAS
-    assert "hs_code" not in DOCUMENT_SCHEMAS["draft_bl"].required_fields
+    from apps.documents.taxonomy import CANONICAL_DOCUMENT_TYPES
+
+    assert tuple(DOCUMENT_SCHEMAS) == CANONICAL_DOCUMENT_TYPES
+    assert "hs_code" not in DOCUMENT_SCHEMAS["bill_of_lading"].required_fields
 
 
 def test_pdf_pipeline_returns_field_dictionary(tmp_path):
@@ -716,7 +723,8 @@ def test_four_fixture_documents_feed_the_checker(monkeypatch):
     documents = {
         "commercial_invoice": FIXTURE_DIR / "commercial_invoice_good.pdf",
         "export_declaration": FIXTURE_DIR / "export_declaration_good.pdf",
-        "draft_bl": FIXTURE_DIR / "draft_bl_good.pdf",
+        "bill_of_lading": FIXTURE_DIR / "draft_bl_good.pdf",
+        "packing_list": FIXTURE_DIR / "packing_list_good.pdf",
         "freight_invoice": FIXTURE_DIR / "freight_invoice_good.pdf",
     }
     expected_fields = {
@@ -728,6 +736,7 @@ def test_four_fixture_documents_feed_the_checker(monkeypatch):
             "value": "15000.00",
             "currency": "USD",
             "weight": "1200.00",
+            "weight_unit": "KG",
             "freight_amount": "500.00",
             "shipper_name": "ACME TRADERS LTD",
             "consignee_name": "NAIROBI RETAIL LTD",
@@ -737,10 +746,18 @@ def test_four_fixture_documents_feed_the_checker(monkeypatch):
             "product_name": "ETIMS INCOTEX 171",
             "quantity": "10",
             "weight": "1200.00",
+            "weight_unit": "KG",
             "value": "15000.00",
             "currency": "USD",
         },
-        "draft_bl": {
+        "packing_list": {
+            "hs_code": "8471500000",
+            "product_name": "ETIMS INCOTEX 171",
+            "quantity": "10",
+            "weight": "1200.00",
+            "weight_unit": "KG",
+        },
+        "bill_of_lading": {
             "product_name": "ETIMS INCOTEX 171",
             "weight": "1200.00",
             "weight_unit": "KG",
@@ -931,6 +948,7 @@ def test_validate_extraction_management_command_prints_report(tmp_path):
     assert "source_snippet_present" in output.getvalue()
     assert "page_number_present" in output.getvalue()
     assert "Summary: total fields=2, passed=2, failed=0" in output.getvalue()
+
 
 def test_extracted_field_requires_a_non_empty_snippet_and_valid_page():
     with pytest.raises(ValueError, match="source_snippet is required"):

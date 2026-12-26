@@ -8,14 +8,14 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('shipments', '0003_checkrun_document_set_hash'),
+        ("shipments", "0003_checkrun_document_set_hash"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='shipment',
-            name='created_by',
+            model_name="shipment",
+            name="created_by",
             field=models.ForeignKey(
                 blank=True,
                 null=True,

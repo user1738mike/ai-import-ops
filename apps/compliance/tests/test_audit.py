@@ -10,7 +10,7 @@ from apps.compliance.rules.audit import (
     hash_document_fields,
     run_cross_field_audit,
 )
-from apps.compliance.rules.base import FindingCode, Severity
+from apps.compliance.rules.base import FindingCode
 
 CHECKED_AT = datetime(2026, 8, 3, 9, 30, tzinfo=UTC)
 
@@ -22,6 +22,7 @@ def _doc(**overrides):
         "quantity": "10",
         "value": "31000.00",
         "weight": "110.000",
+        "weight_unit": "KG",
         "currency": "USD",
         "shipper_name": "ACME TRADERS LTD",
         "consignee_name": "NAIROBI RETAIL LTD",
@@ -34,8 +35,11 @@ def _doc(**overrides):
 def _document_set(**overrides):
     document_set = {
         "commercial_invoice": overrides.pop("commercial_invoice", _doc()),
-        "export_declaration": overrides.pop("export_declaration", _doc()),
+        "packing_list": overrides.pop("packing_list", _doc()),
         "bill_of_lading": overrides.pop("bill_of_lading", _doc()),
+        "airway_bill": overrides.pop("airway_bill", _doc()),
+        "export_declaration": overrides.pop("export_declaration", _doc()),
+        "certificate_of_origin": overrides.pop("certificate_of_origin", _doc()),
         "freight_invoice": overrides.pop(
             "freight_invoice",
             {"freight_amount": "500.00", "currency": "USD"},
@@ -58,8 +62,11 @@ class TestCheckResultShape:
         result = run_cross_field_audit(_document_set(), checked_at=CHECKED_AT)
         assert set(result.input_documents) == {
             "commercial_invoice",
-            "export_declaration",
+            "packing_list",
             "bill_of_lading",
+            "airway_bill",
+            "export_declaration",
+            "certificate_of_origin",
             "freight_invoice",
         }
         for value in result.input_documents.values():
@@ -95,10 +102,17 @@ class TestAuditFailures:
         document_set = _document_set(export_declaration=_doc(hs_code="8471400000"))
         result = run_cross_field_audit(document_set, checked_at=CHECKED_AT)
         assert result.passed is False
-        assert [finding.code for finding in result.failures] == [FindingCode.MISMATCH.value]
+        # HS codes span the invoice, packing list, and export declaration, so
+        # the odd document is reported against both of its peers.
+        assert {failure.code for failure in result.failures} == {FindingCode.MISMATCH.value}
         failure = result.failures[0]
         assert "hs_code" in failure.message
-        assert tuple(failure.documents) == ("commercial_invoice", "export_declaration")
+        assert "export_declaration" in failure.documents
+        assert set(failure.documents) <= {
+            "commercial_invoice",
+            "packing_list",
+            "export_declaration",
+        }
         assert result.field_values["export_declaration"]["hs_code"] == "8471400000"
 
     def test_missing_field_is_recorded_as_failure(self):

@@ -68,8 +68,12 @@ class CheckRunViewSet(
     permission_classes = (IsAuthenticated,)
 
     def get_queryset(self):
-        return super().get_queryset().filter(
-            shipment__in=shipments_for_request(self.request),
+        return (
+            super()
+            .get_queryset()
+            .filter(
+                shipment__in=shipments_for_request(self.request),
+            )
         )
 
     @extend_schema(
@@ -109,9 +113,7 @@ class CheckRunView(APIView):
             shipments_for_request(request),
             pk=shipment_id,
         )
-        check_run = get_object_or_404(
-            shipment.check_runs.order_by("-checked_at", "-pk")
-        )
+        check_run = get_object_or_404(shipment.check_runs.order_by("-checked_at", "-pk"))
         return Response(CheckRunSerializer(check_run).data)
 
     @extend_schema(

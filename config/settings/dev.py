@@ -1,4 +1,5 @@
 """Development settings."""
+
 from .base import *  # noqa: F403
 
 DEBUG = True
@@ -12,8 +13,12 @@ LOCAL_FRONTEND_ORIGINS = [
     "http://127.0.0.1:5173",
     "http://localhost:5173",
 ]
-CORS_ALLOWED_ORIGINS = list(dict.fromkeys([*CORS_ALLOWED_ORIGINS, *LOCAL_FRONTEND_ORIGINS]))  # noqa: F405
-CSRF_TRUSTED_ORIGINS = list(dict.fromkeys([*CSRF_TRUSTED_ORIGINS, *LOCAL_FRONTEND_ORIGINS]))  # noqa: F405
+CORS_ALLOWED_ORIGINS = list(
+    dict.fromkeys([*CORS_ALLOWED_ORIGINS, *LOCAL_FRONTEND_ORIGINS])
+)  # noqa: F405
+CSRF_TRUSTED_ORIGINS = list(
+    dict.fromkeys([*CSRF_TRUSTED_ORIGINS, *LOCAL_FRONTEND_ORIGINS])
+)  # noqa: F405
 
 INSTALLED_APPS += [  # noqa: F405 (star import from base)
     "debug_toolbar",

@@ -15,9 +15,9 @@ from apps.compliance.rules.base import (
     ComplianceRule,
     CrossFieldRule,
     DocumentBundle,
+    FieldRule,
     Finding,
     FindingCode,
-    FieldRule,
     RuleSet,
     Severity,
 )
@@ -40,35 +40,63 @@ ACD_V1_RULE_SET = RuleSet(
         FieldRule(
             field_name="hs_code",
             comparison="exact",
-            required_in=("commercial_invoice", "export_declaration"),
+            required_in=(
+                "commercial_invoice",
+                "packing_list",
+                "export_declaration",
+            ),
             error_template="HS codes must agree exactly across every document "
             "that carries them.",
         ),
         FieldRule(
             field_name="product_name",
             comparison="normalized",
-            required_in=("commercial_invoice", "export_declaration", "draft_bl"),
-            error_template="Product names must agree across all ACD documents "
-            "(ignoring case and whitespace).",
+            required_in=(
+                "commercial_invoice",
+                "packing_list",
+                "bill_of_lading",
+                "airway_bill",
+                "export_declaration",
+            ),
+            error_template="Product names must agree across every document "
+            "that carries them (ignoring case and whitespace).",
+        ),
+        FieldRule(
+            field_name="quantity",
+            comparison="numeric_exact",
+            required_in=("commercial_invoice", "packing_list", "export_declaration"),
+            error_template="Declared quantities must agree exactly across the "
+            "invoice, packing list, and export declaration.",
         ),
         FieldRule(
             field_name="value",
             comparison="numeric_exact",
             required_in=("commercial_invoice", "export_declaration"),
-            error_template="Declared values must agree across all ACD documents "
-            "exactly.",
+            error_template="Declared values must agree across all ACD documents exactly.",
         ),
         FieldRule(
             field_name="currency",
             comparison="exact",
-            required_in=("commercial_invoice", "export_declaration"),
-            error_template="Currencies must agree exactly across all ACD documents.",
+            required_in=(
+                "commercial_invoice",
+                "freight_invoice",
+                "export_declaration",
+            ),
+            error_template="Currencies must agree exactly across every document "
+            "that states one.",
         ),
         FieldRule(
             field_name="weight",
             comparison="numeric_exact",
-            required_in=("commercial_invoice", "export_declaration", "draft_bl"),
-            error_template="Gross weights must agree exactly across all ACD documents.",
+            required_in=(
+                "commercial_invoice",
+                "packing_list",
+                "bill_of_lading",
+                "airway_bill",
+                "export_declaration",
+            ),
+            error_template="Gross weights must agree once normalized to kilograms; "
+            "every document must state an explicit weight unit.",
         ),
         FieldRule(
             field_name="freight_amount",
@@ -80,16 +108,16 @@ ACD_V1_RULE_SET = RuleSet(
         FieldRule(
             field_name="shipper_name",
             comparison="normalized",
-            required_in=("draft_bl", "commercial_invoice"),
-            error_template="Shipper names must agree across the draft bill of "
-            "lading and commercial invoice.",
+            required_in=("bill_of_lading", "airway_bill", "commercial_invoice"),
+            error_template="Shipper names must agree across the transport document "
+            "and commercial invoice.",
         ),
         FieldRule(
             field_name="consignee_name",
             comparison="normalized",
-            required_in=("draft_bl", "commercial_invoice"),
-            error_template="Consignee names must agree across the draft bill of "
-            "lading and commercial invoice.",
+            required_in=("bill_of_lading", "airway_bill", "commercial_invoice"),
+            error_template="Consignee names must agree across the transport document "
+            "and commercial invoice.",
         ),
     ),
 )

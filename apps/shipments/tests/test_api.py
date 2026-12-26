@@ -14,13 +14,12 @@ from apps.documents.extractors.base import ExtractionResult, FieldExtraction
 from apps.documents.models import Document, ExtractionRun
 from apps.shipments.models import CheckRun, Shipment
 
-FIXTURE_DIR = (
-    Path(__file__).parents[2] / "documents" / "tests" / "fixtures"
-)
+FIXTURE_DIR = Path(__file__).parents[2] / "documents" / "tests" / "fixtures"
 DOCUMENT_FIXTURES = (
     ("commercial_invoice", "commercial_invoice_good.pdf"),
+    ("packing_list", "packing_list_good.pdf"),
     ("export_declaration", "export_declaration_good.pdf"),
-    ("draft_bl", "draft_bl_good.pdf"),
+    ("bill_of_lading", "draft_bl_good.pdf"),
     ("freight_invoice", "freight_invoice_good.pdf"),
 )
 
@@ -135,14 +134,18 @@ def test_shipment_apis_require_authentication_and_scope_to_owner(api_client):
     other_client.force_authenticate(user=other_user)
 
     assert other_client.get(reverse("shipment-list")).data == []
-    assert other_client.get(
-        reverse("shipment-detail", kwargs={"pk": shipment["id"]})
-    ).status_code == 404
-    assert other_client.post(
-        reverse("shipment-check", kwargs={"shipment_id": shipment["id"]}),
-        {},
-        format="json",
-    ).status_code == 404
+    assert (
+        other_client.get(reverse("shipment-detail", kwargs={"pk": shipment["id"]})).status_code
+        == 404
+    )
+    assert (
+        other_client.post(
+            reverse("shipment-check", kwargs={"shipment_id": shipment["id"]}),
+            {},
+            format="json",
+        ).status_code
+        == 404
+    )
     fixture_path = FIXTURE_DIR / "commercial_invoice_good.pdf"
     upload_response = other_client.post(
         reverse("shipment-document-upload", kwargs={"shipment_id": shipment["id"]}),
@@ -245,17 +248,14 @@ def test_check_run_persists_rules_documents_values_and_result(
     assert set(response.data["result"]["input_documents"].values()) == {
         str(item["id"]) for item in uploaded
     }
-    assert (
-        response.data["result"]["field_values"]["commercial_invoice"]["hs_code"]
-        == "8471500000"
-    )
+    assert response.data["result"]["field_values"]["commercial_invoice"]["hs_code"] == "8471500000"
     assert response.data["result"]["field_results"]
     assert "field_results" not in response.data
     check_run = CheckRun.objects.get(pk=response.data["id"])
     assert check_run.shipment_id == shipment["id"]
-    assert check_run.documents.count() == 4
-    assert Document.objects.filter(shipment_id=shipment["id"]).count() == 4
-    assert ExtractionRun.objects.filter(document__shipment_id=shipment["id"]).count() == 5
+    assert check_run.documents.count() == 5
+    assert Document.objects.filter(shipment_id=shipment["id"]).count() == 5
+    assert ExtractionRun.objects.filter(document__shipment_id=shipment["id"]).count() == 6
     assert len(check_run.document_set_hash) == 64
 
     repeated_response = api_client.post(check_url, {}, format="json")
@@ -266,11 +266,9 @@ def test_check_run_persists_rules_documents_values_and_result(
     latest_response = api_client.get(check_url)
     assert latest_response.status_code == 200
     assert latest_response.data["id"] == response.data["id"]
-    shipment_response = api_client.get(
-        reverse("shipment-detail", kwargs={"pk": shipment["id"]})
-    )
+    shipment_response = api_client.get(reverse("shipment-detail", kwargs={"pk": shipment["id"]}))
     assert shipment_response.status_code == 200
-    assert len(shipment_response.data["documents"]) == 4
+    assert len(shipment_response.data["documents"]) == 5
     assert shipment_response.data["latest_check"]["id"] == response.data["id"]
 
 
@@ -406,9 +404,7 @@ def test_check_run_marks_uploaded_document_without_valid_extraction_unextractabl
     assert response.status_code == 201, response.data
     assert response.data["id"] != missing_response.data["id"]
     assert response.data["passed"] is False
-    assert response.data["result"]["unextractable_documents"] == [
-        "commercial_invoice"
-    ]
+    assert response.data["result"]["unextractable_documents"] == ["commercial_invoice"]
     assert "commercial_invoice" in response.data["result"]["missing_documents"]
     assert "commercial_invoice" not in response.data["result"]["extraction_run_ids"]
     assert CheckRun.objects.get(pk=response.data["id"]).documents.count() == 1
@@ -445,9 +441,7 @@ def test_partially_valid_manual_run_is_selected(api_client, settings, tmp_path):
     )
 
     assert response.status_code == 201, response.data
-    assert response.data["result"]["extraction_run_ids"]["commercial_invoice"] == (
-        manual_run.pk
-    )
+    assert response.data["result"]["extraction_run_ids"]["commercial_invoice"] == (manual_run.pk)
     assert response.data["result"]["field_values"]["commercial_invoice"] == {
         "hs_code": "8471500000",
         "product_name": None,
@@ -492,9 +486,7 @@ def test_check_run_endpoint_cannot_check_another_users_shipment(api_client):
 def test_shipment_cannot_be_deleted_through_api(api_client):
     shipment = _shipment(api_client, "SHP-API-006")
 
-    response = api_client.delete(
-        reverse("shipment-detail", kwargs={"pk": shipment["id"]})
-    )
+    response = api_client.delete(reverse("shipment-detail", kwargs={"pk": shipment["id"]}))
 
     assert response.status_code == 405
     assert Shipment.objects.filter(pk=shipment["id"]).exists()

@@ -29,7 +29,7 @@ unreviewed extracted values from an invalid run are not passed to the checker.
 
 | Method / route | Behavior |
 | --- | --- |
-| `GET /api/compliance/shipments/{shipment_id}/` | Returns the latest check, required-document checklist, mismatch details, unextractable document types, and readiness. Before the first check, the checklist is derived from currently uploaded documents. |
+| `GET /api/compliance/shipments/{shipment_id}/` | Returns the latest check, required-document checklist, mismatch details, unextractable document types, and readiness. Before the first check, the checklist is derived from currently uploaded documents. The checklist is resolved through `resolve_required_documents`, so a sea shipment is asked only for a bill of lading and an air shipment only for an airway bill. |
 | `POST /api/compliance/shipments/{shipment_id}/` | Runs the current ruleset and returns the refreshed status payload. |
 
 `ready_for_lodgement` is true only when a persisted check passes, every

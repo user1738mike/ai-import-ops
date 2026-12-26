@@ -33,9 +33,13 @@ class WorkspaceSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         if request is None or not request.user.is_authenticated:
             return None
-        return workspace.memberships.filter(
-            user_id=request.user.pk,
-        ).values_list("role", flat=True).first()
+        return (
+            workspace.memberships.filter(
+                user_id=request.user.pk,
+            )
+            .values_list("role", flat=True)
+            .first()
+        )
 
     def validate_plan_config(self, value):
         if value is None:
@@ -92,9 +96,7 @@ class RegisterSerializer(serializers.Serializer):
 
     def validate_email(self, value: str) -> str:
         if User.objects.filter(email__iexact=value).exists():
-            raise serializers.ValidationError(
-                "An account with this email already exists."
-            )
+            raise serializers.ValidationError("An account with this email already exists.")
         return value
 
     def validate_password(self, value: str) -> str:

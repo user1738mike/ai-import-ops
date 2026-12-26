@@ -17,7 +17,7 @@ and `frontend/public/metis-logo.png` for the React/Next.js app.
 | --- | --- | --- |
 | Load and refresh shipment register | `GET /api/shipments/` | `ShipmentSerializer`: `id`, `reference`, `importer_name`, `created_at`, `documents`, `latest_check` |
 | Create a shipment packet | `POST /api/shipments/` | `Shipment.reference`, `Shipment.importer_name` |
-| Upload a PDF to a shipment | `POST /api/shipments/{id}/documents/` | Multipart `file`, `document_type` |
+| Upload a PDF to a shipment | `POST /api/shipments/{id}/documents/` | Multipart `file`, `document_type` (one of the nine canonical types) |
 | Session check and sign-in | `GET /api/accounts/auth/session/`, `GET /api/accounts/auth/csrf/`, `POST /api/accounts/auth/login/` | Django session cookie with CSRF header; login accepts username or email |
 | Switch organization | `POST /api/accounts/workspaces/{id}/activate/` | Workspace membership and session selection |
 | Filter clients | `GET /api/accounts/importer-clients/` | Active-workspace client records |
@@ -25,11 +25,18 @@ and `frontend/public/metis-logo.png` for the React/Next.js app.
 | Review extracted fields | `POST /api/documents/{id}/fields/{field}/{confirm,correct,override}/` | Append-only reviewer event; each update refreshes the persisted compliance result |
 | Open source PDF | `GET /api/documents/{id}/file/` | Authenticated, tenant-scoped PDF stream |
 
-The upload endpoint accepts one PDF per request and currently permits
-`commercial_invoice`, `export_declaration`, `draft_bl`, and `freight_invoice`.
-It does not accept ZIP files or the separate `packing_list` / `bill_of_lading`
-schema types. If shipment creation succeeds but upload fails, the drawer keeps
-the created shipment ID so retrying does not create a duplicate shipment.
+The upload endpoint accepts one PDF per request and permits all nine
+canonical document types from [[canonical-document-taxonomy]]
+(`commercial_invoice`, `packing_list`, `bill_of_lading`, `airway_bill`,
+`export_declaration`, `certificate_of_origin`, `insurance_certificate`,
+`idf_permit`, `freight_invoice`), which is also the order shown in the packet
+drawer's selector. It does not accept ZIP files. The drawer offers all nine
+types without computing requirements client-side: which documents a shipment
+still needs comes from the server checklist, which resolves the transport slot
+to `bill_of_lading` for sea and `airway_bill` for air (see
+[[acd-cross-document-match]]). If shipment creation succeeds but upload fails,
+the drawer keeps the created shipment ID so retrying does not create a
+duplicate shipment.
 
 The register renders persisted shipment reference, ID, importer, document
 count/types, creation date, and latest check. Its flag count is the number of

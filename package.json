@@ -1,7 +1,0 @@
-{
-  "dependencies": {
-    "@tanstack/react-table": "^9.3.8",
-    "lucide-react": "^1.96.0",
-    "react-pdf": "^11.1.0"
-  }
-}

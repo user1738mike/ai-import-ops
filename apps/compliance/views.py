@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 from apps.compliance.rules.registry import current_version, get_ruleset
 from apps.compliance.serializers import ComplianceStatusSerializer
 from apps.documents.models import Document
+from apps.documents.taxonomy import resolve_required_documents
 from apps.shipments.access import shipments_for_request
 from apps.shipments.models import CheckRun, Shipment
 from apps.shipments.serializers import CheckRunSerializer
@@ -59,13 +60,20 @@ class ShipmentComplianceView(APIView):
             )
         )
         recorded_missing = check_run.result.get("missing_documents", []) if check_run else []
+        # A sea shipment carries a bill of lading, an air shipment an airway
+        # bill: collapse the transport pair to the one this shipment needs.
+        expected_types = resolve_required_documents(
+            list(required_types),
+            uploaded_types,
+            shipment.transport_mode,
+        )
         checklist = [
             {
                 "document_type": document_type,
                 "uploaded": document_type in uploaded_types,
                 "missing": document_type not in uploaded_types or document_type in recorded_missing,
             }
-            for document_type in required_types
+            for document_type in expected_types
         ]
         result = check_run.result if check_run else {}
         discrepancies = [

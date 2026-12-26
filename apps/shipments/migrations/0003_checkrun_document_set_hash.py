@@ -15,8 +15,7 @@ def backfill_document_set_hashes(apps, schema_editor):
         if not isinstance(extraction_run_ids, dict):
             extraction_run_ids = {}
         document_ids = {
-            document.document_type: document.pk
-            for document in check_run.documents.all()
+            document.document_type: document.pk for document in check_run.documents.all()
         }
         unextractable_types = set(result.get("unextractable_documents", []))
         inputs = {
@@ -40,9 +39,7 @@ def backfill_document_set_hashes(apps, schema_editor):
             sort_keys=True,
             separators=(",", ":"),
         )
-        check_run.document_set_hash = hashlib.sha256(
-            canonical.encode("utf-8")
-        ).hexdigest()
+        check_run.document_set_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         check_run.save(using=database, update_fields=("document_set_hash",))
 
 

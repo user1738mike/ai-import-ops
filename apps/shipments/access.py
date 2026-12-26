@@ -15,6 +15,5 @@ def shipments_for_request(request):
             created_by=request.user,
         )
     return queryset.filter(
-        Q(workspace=workspace)
-        | Q(workspace__isnull=True, created_by=request.user)
+        Q(workspace=workspace) | Q(workspace__isnull=True, created_by=request.user)
     )

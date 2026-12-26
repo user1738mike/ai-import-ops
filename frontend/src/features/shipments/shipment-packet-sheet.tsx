@@ -10,8 +10,13 @@ import type { DocumentType, ImporterClient, Shipment } from "../../lib/types";
 
 const documentTypes: { value: DocumentType; label: string }[] = [
   { value: "commercial_invoice", label: "Commercial invoice" },
+  { value: "packing_list", label: "Packing list" },
+  { value: "bill_of_lading", label: "Bill of lading" },
+  { value: "airway_bill", label: "Airway bill" },
   { value: "export_declaration", label: "Export declaration" },
-  { value: "draft_bl", label: "Draft bill of lading" },
+  { value: "certificate_of_origin", label: "Certificate of origin" },
+  { value: "insurance_certificate", label: "Insurance certificate" },
+  { value: "idf_permit", label: "IDF / permit" },
   { value: "freight_invoice", label: "Freight invoice" },
 ];
 
@@ -93,7 +98,7 @@ export function ShipmentPacketSheet({ open, shipment, onOpenChange, onShipmentCr
           {createdShipmentId !== null && <p className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">Shipment <span className="data-mono">#{createdShipmentId}</span> is saved. Retry uploads will not create another shipment.</p>}
         </>}
 
-        <div className="flex items-center justify-between"><div><h3 className="text-sm font-semibold text-slate-900">Documents</h3><p className="mt-1 text-xs text-slate-500">One PDF per document type row; scanned PDFs can be reviewed manually.</p></div><Button onClick={() => { setUploads((items) => [...items, { id: nextUploadId, documentType: "export_declaration", file: null }]); setNextUploadId((value) => value + 1); }} size="small" type="button" variant="outline"><Plus aria-hidden="true" className="h-3.5 w-3.5" />Add document</Button></div>
+        <div className="flex items-center justify-between"><div><h3 className="text-sm font-semibold text-slate-900">Documents</h3><p className="mt-1 text-xs text-slate-500">One PDF per document type row; scanned PDFs can be reviewed manually.</p></div><Button onClick={() => { setUploads((items) => [...items, { id: nextUploadId, documentType: "packing_list", file: null }]); setNextUploadId((value) => value + 1); }} size="small" type="button" variant="outline"><Plus aria-hidden="true" className="h-3.5 w-3.5" />Add document</Button></div>
         <div className="space-y-3">{uploads.map((item, index) => <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3" key={item.id}><div className="mb-3 flex items-center justify-between"><span className="text-xs font-semibold text-slate-500">DOCUMENT {String(index + 1).padStart(2, "0")}</span>{uploads.length > 1 && <Button aria-label={`Remove document ${index + 1}`} className="text-slate-400 hover:text-red-700" disabled={submitting} onClick={() => setUploads((items) => items.filter((candidate) => candidate.id !== item.id))} size="icon" type="button" variant="ghost"><Trash2 aria-hidden="true" className="h-4 w-4" /></Button>}</div><Select disabled={submitting} onValueChange={(value) => updateUpload(item.id, { documentType: value as DocumentType })} value={item.documentType}><SelectTrigger aria-label={`Document type ${index + 1}`}><span>{documentTypes.find((type) => type.value === item.documentType)?.label}</span></SelectTrigger><SelectContent>{documentTypes.map((type) => <SelectItem key={type.value} value={type.value}>{type.label}</SelectItem>)}</SelectContent></Select><Input accept=".pdf,application/pdf" aria-label={`PDF file for document ${index + 1}`} className="mt-2" disabled={submitting} id={`document-file-${item.id}`} onChange={(event) => updateUpload(item.id, { file: event.currentTarget.files?.[0] ?? null })} type="file" /></div>)}</div>
         {error && <div className="error-banner" role="alert">{error}</div>}
       </div>

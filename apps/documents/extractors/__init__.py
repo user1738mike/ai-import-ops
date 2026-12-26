@@ -4,8 +4,8 @@ from apps.documents.extractors.base import (
     REVIEW_CONFIDENCE_THRESHOLD,
     BaseExtractor,
     ExtractedField,
-    ExtractionResultDataclass,
     ExtractionResult,
+    ExtractionResultDataclass,
     Extractor,
     ExtractorError,
     FieldExtraction,
@@ -15,8 +15,8 @@ from apps.documents.extractors.fallback_extractor import RegexExtractor
 from apps.documents.extractors.llm_extractor import (
     DEFAULT_PROMPT,
     MALFORMED_JSON_FALLBACK_ERROR,
-    build_prompt,
     LlmExtractor,
+    build_prompt,
 )
 from apps.documents.extractors.schema import (
     DOCUMENT_SCHEMAS,

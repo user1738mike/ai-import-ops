@@ -8,41 +8,101 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('documents', '0003_document_audit_fields'),
+        ("documents", "0003_document_audit_fields"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='document',
-            name='uploaded_by',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.PROTECT, related_name='uploaded_trade_documents', to=settings.AUTH_USER_MODEL),
+            model_name="document",
+            name="uploaded_by",
+            field=models.ForeignKey(
+                blank=True,
+                null=True,
+                on_delete=django.db.models.deletion.PROTECT,
+                related_name="uploaded_trade_documents",
+                to=settings.AUTH_USER_MODEL,
+            ),
         ),
         migrations.AlterField(
-            model_name='document',
-            name='document_type',
-            field=models.CharField(choices=[('commercial_invoice', 'Commercial invoice'), ('packing_list', 'Packing list'), ('bill_of_lading', 'Bill of lading'), ('airway_bill', 'Airway bill'), ('certificate_of_origin', 'Certificate of origin'), ('insurance_certificate', 'Insurance certificate'), ('idf_permit', 'IDF / permit'), ('export_declaration', 'Export declaration'), ('draft_bl', 'Draft bill of lading'), ('freight_invoice', 'Freight invoice')], max_length=32),
+            model_name="document",
+            name="document_type",
+            field=models.CharField(
+                choices=[
+                    ("commercial_invoice", "Commercial invoice"),
+                    ("packing_list", "Packing list"),
+                    ("bill_of_lading", "Bill of lading"),
+                    ("airway_bill", "Airway bill"),
+                    ("certificate_of_origin", "Certificate of origin"),
+                    ("insurance_certificate", "Insurance certificate"),
+                    ("idf_permit", "IDF / permit"),
+                    ("export_declaration", "Export declaration"),
+                    ("draft_bl", "Draft bill of lading"),
+                    ("freight_invoice", "Freight invoice"),
+                ],
+                max_length=32,
+            ),
         ),
         migrations.CreateModel(
-            name='DocumentFieldVerification',
+            name="DocumentFieldVerification",
             fields=[
-                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('field_name', models.CharField(max_length=128)),
-                ('status', models.CharField(choices=[('unconfirmed', 'Unconfirmed'), ('confirmed', 'Confirmed'), ('overridden', 'Overridden')], default='unconfirmed', max_length=16)),
-                ('extracted_value', models.JSONField(blank=True, null=True)),
-                ('verified_value', models.JSONField(blank=True, null=True)),
-                ('source_page_number', models.PositiveIntegerField(blank=True, null=True)),
-                ('source_snippet', models.TextField(blank=True)),
-                ('bounding_box', models.JSONField(blank=True, null=True)),
-                ('confidence_score', models.DecimalField(blank=True, decimal_places=5, max_digits=6, null=True)),
-                ('reason', models.TextField(blank=True)),
-                ('created_at', models.DateTimeField(auto_now_add=True)),
-                ('actor', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.PROTECT, related_name='document_field_verifications', to=settings.AUTH_USER_MODEL)),
-                ('document', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='field_verifications', to='documents.document')),
+                (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True, primary_key=True, serialize=False, verbose_name="ID"
+                    ),
+                ),
+                ("field_name", models.CharField(max_length=128)),
+                (
+                    "status",
+                    models.CharField(
+                        choices=[
+                            ("unconfirmed", "Unconfirmed"),
+                            ("confirmed", "Confirmed"),
+                            ("overridden", "Overridden"),
+                        ],
+                        default="unconfirmed",
+                        max_length=16,
+                    ),
+                ),
+                ("extracted_value", models.JSONField(blank=True, null=True)),
+                ("verified_value", models.JSONField(blank=True, null=True)),
+                ("source_page_number", models.PositiveIntegerField(blank=True, null=True)),
+                ("source_snippet", models.TextField(blank=True)),
+                ("bounding_box", models.JSONField(blank=True, null=True)),
+                (
+                    "confidence_score",
+                    models.DecimalField(blank=True, decimal_places=5, max_digits=6, null=True),
+                ),
+                ("reason", models.TextField(blank=True)),
+                ("created_at", models.DateTimeField(auto_now_add=True)),
+                (
+                    "actor",
+                    models.ForeignKey(
+                        blank=True,
+                        null=True,
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="document_field_verifications",
+                        to=settings.AUTH_USER_MODEL,
+                    ),
+                ),
+                (
+                    "document",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="field_verifications",
+                        to="documents.document",
+                    ),
+                ),
             ],
             options={
-                'ordering': ('created_at', 'pk'),
-                'indexes': [models.Index(fields=['document', 'field_name', '-created_at'], name='documents_d_documen_8e5f2d_idx')],
+                "ordering": ("created_at", "pk"),
+                "indexes": [
+                    models.Index(
+                        fields=["document", "field_name", "-created_at"],
+                        name="documents_d_documen_8e5f2d_idx",
+                    )
+                ],
             },
         ),
     ]
