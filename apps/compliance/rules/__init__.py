@@ -1,0 +1,73 @@
+"""Compliance rules: versioned deterministic rule sets over documents."""
+
+from apps.compliance.rules.acd_v1 import (
+    ACD_V1_CROSS_FIELD_RULES,
+    ACD_V1,
+    RULES_VERSION,
+)
+from apps.compliance.rules.audit import (
+    CheckResult,
+    FailureDetail,
+    FieldResult,
+    hash_document_fields,
+    run_cross_field_audit,
+)
+from apps.compliance.rules.base import (
+    ComparisonType,
+    ComplianceRule,
+    CrossFieldRule,
+    DocumentBundle,
+    FieldRule,
+    Finding,
+    FindingCode,
+    ReconciliationReport,
+    RuleSet,
+    Severity,
+    evaluate,
+    evaluate_cross_field_rules,
+)
+from apps.compliance.rules.registry import (
+    CURRENT_VERSION,
+    cross_field_rules_for,
+    known_versions,
+    current_version,
+    get_rules,
+    get_ruleset,
+    list_versions,
+    reconcile,
+    reconcile_document_dicts,
+    rules_for,
+)
+
+__all__ = [
+    "ACD_V1_CROSS_FIELD_RULES",
+    "ACD_V1",
+    "RULES_VERSION",
+    "CheckResult",
+    "FailureDetail",
+    "FieldResult",
+    "ComparisonType",
+    "ComplianceRule",
+    "CrossFieldRule",
+    "DocumentBundle",
+    "FieldRule",
+    "Finding",
+    "FindingCode",
+    "ReconciliationReport",
+    "RuleSet",
+    "Severity",
+    "CURRENT_VERSION",
+    "cross_field_rules_for",
+    "evaluate",
+    "evaluate_cross_field_rules",
+    "hash_document_fields",
+    "known_versions",
+    "current_version",
+    "get_rules",
+    "get_ruleset",
+    "list_versions",
+    "reconcile",
+    "reconcile_document_dicts",
+    "rules_for",
+    "run_cross_field_audit",
+]

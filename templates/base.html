@@ -1,0 +1,172 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}AI Import Operations · METIS{% endblock %}</title>
+    <link rel="stylesheet" href="{% static 'css/app.css' %}">
+    <script src="{% static 'js/forms.js' %}" defer></script>
+  </head>
+  <body>
+    {% if user.is_authenticated %}
+      <div class="app-shell">
+        <aside class="sidebar" aria-label="Application navigation">
+          <a class="brand" href="{% url 'ui:shipment_list' %}">
+            <img
+              class="brand-logo"
+              src="{% static 'img/metis-logo.png' %}"
+              alt="METIS - Intelligence behind shipments"
+            >
+          </a>
+
+          <div class="sidebar-caption">WORKSPACE</div>
+          <nav class="sidebar-nav" aria-label="Main navigation">
+            <a
+              class="nav-link{% if request.resolver_match.namespace == 'ui' and request.resolver_match.url_name == 'shipment_list' %} is-active{% endif %}"
+              href="{% url 'ui:shipment_list' %}"
+              {% if request.resolver_match.url_name == "shipment_list" %}aria-current="page"{% endif %}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>
+              <span>Control Tower</span>
+            </a>
+            <a
+              class="nav-link{% if request.resolver_match.url_name == 'onboarding_start' or request.resolver_match.url_name == 'onboarding_upload' %} is-active{% endif %}"
+              href="{% url 'ui:onboarding_start' %}"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5"/></svg>
+              <span>New Shipment Packet</span>
+            </a>
+          </nav>
+
+          <div class="sidebar-bottom">
+            <section class="quick-action">
+              <div class="quick-action-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5"/></svg>
+              </div>
+              <h2>Start a shipment</h2>
+              <p>Upload a packet to begin document review.</p>
+              <a class="quick-action-button" href="{% url 'ui:onboarding_start' %}">
+                <span aria-hidden="true">+</span> Upload packet
+              </a>
+            </section>
+            <div class="sidebar-user">
+              <div class="avatar" aria-hidden="true">{{ user.get_username|slice:":1"|upper }}</div>
+              <div class="sidebar-user-copy">
+                <strong>{{ user.get_username }}</strong>
+                {% if active_workspace %}
+                  <span>{{ active_workspace.name }}</span>
+                {% else %}
+                  <span>Personal workspace</span>
+                {% endif %}
+              </div>
+              <form method="post" action="{% url 'accounts:logout' %}" class="logout-form">
+                {% csrf_token %}
+                <button class="logout-button" type="submit" aria-label="Sign out">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg>
+                </button>
+              </form>
+            </div>
+          </div>
+        </aside>
+
+        <div class="app-main">
+          <header class="topbar">
+            <form class="global-search" method="get" action="{% url 'ui:shipment_list' %}">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg>
+              <input
+                type="search"
+                name="q"
+                value="{{ request.GET.q|default:query }}"
+                placeholder="Search Shipment Ref, B/L #, Invoice #, or Container #"
+                aria-label="Search shipment reference, bill of lading, invoice, or container"
+              >
+              {% if request.GET.triage %}<input type="hidden" name="triage" value="{{ request.GET.triage }}">{% endif %}
+              {% if request.GET.mode %}<input type="hidden" name="mode" value="{{ request.GET.mode }}">{% endif %}
+              {% if request.GET.stage %}<input type="hidden" name="stage" value="{{ request.GET.stage }}">{% endif %}
+              {% if request.GET.period %}<input type="hidden" name="period" value="{{ request.GET.period }}">{% endif %}
+              <kbd>Ctrl K</kbd>
+            </form>
+
+            <div class="header-actions">
+              {% if request.resolver_match.url_name == "shipment_list" %}
+                <form class="period-form" method="get" action="{% url 'ui:shipment_list' %}">
+                  {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
+                  {% if mode %}<input type="hidden" name="mode" value="{{ mode }}">{% endif %}
+                  {% if stage %}<input type="hidden" name="stage" value="{{ stage }}">{% endif %}
+                  {% if triage %}<input type="hidden" name="triage" value="{{ triage }}">{% endif %}
+                  <label class="visually-hidden" for="header-period">Date period</label>
+                  <select id="header-period" name="period" aria-label="Date period">
+                    <option value="all"{% if period == "all" %} selected{% endif %}>All dates</option>
+                    <option value="week"{% if period == "week" %} selected{% endif %}>This week</option>
+                    <option value="month"{% if period == "month" %} selected{% endif %}>This month</option>
+                  </select>
+                  <button type="submit" class="period-apply">Apply</button>
+                </form>
+              {% endif %}
+
+              <a class="alerts-link" href="{% url 'ui:shipment_list' %}?triage=exceptions">
+                <span class="alert-icon">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
+                  {% if exception_count %}<span class="alert-count">{{ exception_count }}</span>{% endif %}
+                </span>
+                <span class="alerts-label">Review queue</span>
+              </a>
+
+              {% if user_workspaces|length > 1 %}
+                <form class="workspace-switcher" method="post" action="{% url 'accounts:workspace_switch' %}">
+                  {% csrf_token %}
+                  <label class="visually-hidden" for="active-workspace">Active workspace</label>
+                  <select id="active-workspace" name="workspace_id" aria-label="Active workspace" required>
+                    {% for workspace in user_workspaces %}
+                      <option value="{{ workspace.pk }}"{% if active_workspace.pk == workspace.pk %} selected{% endif %}>
+                        {{ workspace.name }}
+                      </option>
+                    {% endfor %}
+                  </select>
+                  <button type="submit" class="workspace-apply">Switch</button>
+                </form>
+              {% else %}
+                <div class="workspace-indicator">
+                  <span class="workspace-dot" aria-hidden="true"></span>
+                  <span>{% if active_workspace %}{{ active_workspace.name }}{% else %}Personal workspace{% endif %}</span>
+                </div>
+              {% endif %}
+            </div>
+          </header>
+          <main class="workspace-canvas">
+    {% else %}
+      <div class="public-shell">
+        <header class="public-header">
+          <a class="public-brand" href="{% url 'accounts:login' %}">
+            <img
+              class="brand-logo"
+              src="{% static 'img/metis-logo.png' %}"
+              alt="METIS - Intelligence behind shipments"
+            >
+          </a>
+          <nav aria-label="Account navigation">
+            <a href="{% url 'accounts:login' %}">Sign in</a>
+            <a class="public-register-link" href="{% url 'accounts:register' %}">Create account</a>
+          </nav>
+        </header>
+        <main class="public-main">
+    {% endif %}
+    {% if messages %}
+      <div class="messages" aria-live="polite">
+        {% for message in messages %}
+          <div class="message message-{{ message.tags }}">{{ message }}</div>
+        {% endfor %}
+      </div>
+    {% endif %}
+    {% block content %}{% endblock %}
+    {% if user.is_authenticated %}
+        </main>
+      </div>
+      </div>
+    {% else %}
+        </main>
+      </div>
+    {% endif %}
+  </body>
+</html>

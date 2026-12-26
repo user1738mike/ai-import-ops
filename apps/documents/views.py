@@ -1,0 +1,227 @@
+"""Document upload endpoint; extraction remains in the document pipeline."""
+
+from __future__ import annotations
+
+from django.db import transaction
+from django.http import FileResponse
+from django.shortcuts import get_object_or_404
+from django.utils.http import content_disposition_header
+from drf_spectacular.utils import extend_schema
+from rest_framework import status
+from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.parsers import MultiPartParser
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.documents.extractors.errors import ExtractionError
+from apps.documents.models import (
+    Document,
+    DocumentFieldVerification,
+    VerificationStatus,
+)
+from apps.documents.serializers import (
+    DocumentFieldVerificationSerializer,
+    DocumentSerializer,
+    DocumentUploadSerializer,
+    FieldReviewInputSerializer,
+)
+from apps.documents.services.upload import save_uploaded_document
+from apps.shipments.access import shipments_for_request
+from apps.shipments.models import CheckRun
+from apps.shipments.serializers import CheckRunSerializer
+from apps.shipments.services.orchestration import run_check_for_shipment
+
+
+class DocumentUploadView(APIView):
+    """Accept one PDF, run extraction, and persist both source and audit data."""
+
+    parser_classes = (MultiPartParser,)
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(
+        request=DocumentUploadSerializer,
+        responses={status.HTTP_201_CREATED: DocumentSerializer},
+        tags=["Documents"],
+    )
+    def post(self, request, shipment_id: int | None = None):
+        serializer = DocumentUploadSerializer(data=request.data)
+        serializer.fields["shipment"].queryset = shipments_for_request(request)
+        serializer.is_valid(raise_exception=True)
+        uploaded_file = serializer.validated_data["file"]
+        if shipment_id is None:
+            shipment = serializer.validated_data.get("shipment")
+            if shipment is None:
+                raise ValidationError(
+                    {"shipment": "Provide a shipment or use the nested upload route."}
+                )
+        else:
+            shipment = get_object_or_404(
+                shipments_for_request(request),
+                pk=shipment_id,
+            )
+        document_type = serializer.validated_data["document_type"]
+
+        try:
+            document = save_uploaded_document(
+                shipment,
+                document_type,
+                uploaded_file,
+                uploaded_by=request.user,
+            )
+        except ExtractionError as exc:
+            raise ValidationError({"file": str(exc)}) from exc
+
+        return Response(
+            DocumentSerializer(document).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class DocumentFileView(APIView):
+    """Stream a shipment PDF only to a user who can access its shipment."""
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(responses={status.HTTP_200_OK: bytes}, tags=["Documents"])
+    def get(self, request, document_id: int):
+        document = get_object_or_404(
+            Document.objects.filter(shipment__in=shipments_for_request(request)),
+            pk=document_id,
+        )
+        if not document.file:
+            raise ValidationError({"file": "The uploaded file is unavailable."})
+        try:
+            file_handle = document.file.open("rb")
+        except (FileNotFoundError, OSError) as exc:
+            raise ValidationError({"file": "The uploaded file is unavailable."}) from exc
+        response = FileResponse(file_handle, content_type="application/pdf")
+        response["Content-Disposition"] = content_disposition_header(
+            False,
+            document.original_filename,
+        )
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+
+
+class FieldReviewView(APIView):
+    """Append a field-review event and immediately refresh shipment compliance."""
+
+    permission_classes = (IsAuthenticated,)
+    review_status = VerificationStatus.OVERRIDDEN
+    action = "correct"
+    requires_mismatch = False
+
+    def get_document(self, request, document_id: int) -> Document:
+        return get_object_or_404(
+            Document.objects.select_related("shipment").filter(
+                shipment__in=shipments_for_request(request)
+            ),
+            pk=document_id,
+        )
+
+    def post(self, request, document_id: int, field_name: str):
+        document = self.get_document(request, document_id)
+        if self.action == "confirm":
+            extraction = document.extraction_runs.order_by("-created_at", "-pk").first()
+            field = extraction.fields.get(field_name) if extraction else None
+            if not isinstance(field, dict) or field.get("value") is None:
+                raise ValidationError(
+                    {"field_name": "This field has no extracted value to confirm."}
+                )
+            verified_value = field["value"]
+            reason = ""
+            source_page_number = field.get("page_number")
+            source_snippet = field.get("source_snippet") or ""
+        else:
+            input_serializer = FieldReviewInputSerializer(data=request.data)
+            input_serializer.is_valid(raise_exception=True)
+            payload = input_serializer.validated_data
+            verified_value = payload["verified_value"]
+            reason = payload["reason"]
+            source_page_number = payload.get("source_page_number")
+            source_snippet = payload.get("source_snippet", "")
+
+        latest_extraction = document.extraction_runs.order_by("-created_at", "-pk").first()
+        extracted_field = (
+            latest_extraction.fields.get(field_name) if latest_extraction is not None else None
+        )
+        if not isinstance(extracted_field, dict):
+            extracted_field = {}
+        if latest_extraction is None or field_name not in latest_extraction.fields:
+            from apps.compliance.rules.base import DOCUMENT_FIELD_MAP
+
+            known_fields = DOCUMENT_FIELD_MAP.get(document.document_type, ())
+            if field_name not in known_fields:
+                raise NotFound("The requested field is not part of this document type.")
+
+        if self.requires_mismatch and not self._has_current_mismatch(
+            document,
+            field_name,
+        ):
+            raise ValidationError(
+                {"field_name": "There is no current compliance mismatch for this field."}
+            )
+
+        with transaction.atomic():
+            Document.objects.select_for_update().only("pk").get(pk=document.pk)
+            verification = DocumentFieldVerification.objects.create(
+                document=document,
+                field_name=field_name,
+                status=self.review_status,
+                extracted_value=extracted_field.get("value"),
+                verified_value=verified_value,
+                source_page_number=source_page_number,
+                source_snippet=source_snippet,
+                confidence_score=1,
+                actor=request.user,
+                reason=reason,
+            )
+            check_run = run_check_for_shipment(document.shipment)
+
+        return Response(
+            {
+                "verification": DocumentFieldVerificationSerializer(verification).data,
+                "check_run": CheckRunSerializer(check_run).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    @staticmethod
+    def _has_current_mismatch(document: Document, field_name: str) -> bool:
+        check_run = (
+            CheckRun.objects.filter(shipment=document.shipment)
+            .order_by("-checked_at", "-pk")
+            .first()
+        )
+        if check_run is None:
+            return False
+        for field_result in check_run.result.get("field_results", []):
+            if field_result.get("field_name") != field_name:
+                continue
+            for failure in field_result.get("failures", []):
+                if failure.get("code") == "mismatch" and document.document_type in failure.get(
+                    "documents", []
+                ):
+                    return True
+        return False
+
+
+class ConfirmFieldView(FieldReviewView):
+    """Confirm a value exactly as extracted from its source document."""
+
+    review_status = VerificationStatus.CONFIRMED
+    action = "confirm"
+
+
+class CorrectFieldView(FieldReviewView):
+    """Record a reviewer correction for an extracted or manual-entry field."""
+
+    action = "correct"
+
+
+class OverrideDiscrepancyView(FieldReviewView):
+    """Resolve one current cross-document mismatch with an audited value."""
+
+    action = "override"
+    requires_mismatch = True

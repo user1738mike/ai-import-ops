@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+
+{% block title %}{{ shipment.reference }} · AI Import Operations{% endblock %}
+
+{% block content %}
+  <div class="page-heading">
+    <div>
+      <p class="eyebrow">Shipment packet</p>
+      <h1>{{ shipment.reference }}</h1>
+      <p class="muted">{{ shipment.importer_name }}</p>
+    </div>
+    <div class="button-row">
+      <a class="button button-secondary" href="{% url 'ui:onboarding_upload' shipment_id=shipment.pk %}">
+        Upload documents
+      </a>
+      <form
+        method="post"
+        action="{% url 'ui:onboarding_check' shipment_id=shipment.pk %}"
+        data-loading-label="Running check…"
+      >
+        {% csrf_token %}
+        <button class="button button-primary" type="submit">Run check</button>
+      </form>
+    </div>
+  </div>
+
+  <section class="panel">
+    <h2>Documents</h2>
+    {% if documents %}
+      <div class="document-grid">
+        {% for document in documents %}
+          <article class="document-card">
+            <h3>{{ document.get_document_type_display }}</h3>
+            <p class="file-name">{{ document.original_filename }}</p>
+            {% if document.latest_extraction %}
+              <p class="muted">
+                {% if document.latest_extraction.extractor_used == "manual" or not document.extracted_field_count %}
+                  Extraction failed—manual entry required.
+                {% else %}
+                  Extracted ({{ document.extracted_field_count }} fields).
+                {% endif %}
+              </p>
+            {% else %}
+              <p class="muted">Extraction has not completed.</p>
+            {% endif %}
+          </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="muted">No documents uploaded.</p>
+      <a href="{% url 'ui:onboarding_upload' shipment_id=shipment.pk %}">Upload the first PDF</a>
+    {% endif %}
+  </section>
+
+  {% if missing_documents %}
+    <section class="message message-warning" role="status">
+      <h2>Missing documents</h2>
+      <ul>
+        {% for document_type, label in missing_documents %}
+          <li>
+            {{ label }} —
+            <a href="{% url 'ui:onboarding_upload' shipment_id=shipment.pk %}">
+              upload {{ label }}
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+
+  <section class="panel">
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow">Audit result</p>
+        <h2>Latest check</h2>
+      </div>
+      {% if check_run %}
+        {% if check_run.passed %}
+          <span class="status status-good">Passed</span>
+        {% else %}
+          <span class="status status-attention">Review required</span>
+        {% endif %}
+      {% endif %}
+    </div>
+
+    {% if check_run %}
+      <p class="muted">
+        Rules {{ check_run.rules_version }} · Checked
+        <time datetime="{{ check_run.checked_at|date:'c' }}">
+          {{ check_run.checked_at|date:"Y-m-d H:i" }}
+        </time>
+      </p>
+      {% if field_evidence %}
+        <div class="field-list">
+          {% for field in field_evidence %}
+            <article class="field-result">
+              <div class="section-heading">
+                <h3>{{ field.field_name }}</h3>
+                {% if field.passed %}
+                  <span class="status status-good">Match</span>
+                {% else %}
+                  <span class="status status-attention">Review</span>
+                {% endif %}
+              </div>
+              {% if field.failures %}
+                <ul class="failure-list">
+                  {% for failure in field.failures %}
+                    <li>{{ failure.message }}</li>
+                  {% endfor %}
+                </ul>
+              {% endif %}
+              {% if field.sources %}
+                <div class="evidence-grid">
+                  {% for source in field.sources %}
+                    <section class="evidence-card">
+                      <h4>{{ source.document_label }}</h4>
+                      <p class="field-value tabular">{{ source.value }}</p>
+                      {% if source.confidence is not None %}
+                        <span class="confidence {{ source.confidence_class }}">
+                          Confidence {{ source.confidence|floatformat:2 }}
+                        </span>
+                      {% else %}
+                        <span class="confidence confidence-unknown">Confidence unavailable</span>
+                      {% endif %}
+                      {% if source.source_snippet %}
+                        <details class="source-details">
+                          <summary>
+                            View source snippet{% if source.page_number %} · page {{ source.page_number }}{% endif %}
+                          </summary>
+                          <blockquote>{{ source.source_snippet }}</blockquote>
+                        </details>
+                      {% else %}
+                        <p class="muted">Source snippet unavailable.</p>
+                      {% endif %}
+                    </section>
+                  {% endfor %}
+                </div>
+              {% else %}
+                <p class="muted">No extracted values were available for this field.</p>
+              {% endif %}
+            </article>
+          {% endfor %}
+        </div>
+      {% else %}
+        <p class="muted">This check has no field comparisons.</p>
+      {% endif %}
+    {% else %}
+      <p class="muted">No check has been run for this shipment yet.</p>
+    {% endif %}
+  </section>
+{% endblock %}

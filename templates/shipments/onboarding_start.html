@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+
+{% block title %}New shipment · AI Import Operations{% endblock %}
+
+{% block content %}
+  <section class="panel form-panel">
+    <p class="eyebrow">First shipment · Step 1 of 3</p>
+    <h1>Create a shipment packet</h1>
+    <p class="muted">
+      Prepare a Draft B/L, Commercial Invoice, Freight Invoice, and Export Declaration.
+      You can run a check with documents missing.
+    </p>
+    <form method="post" data-loading-label="Creating shipment…">
+      {% csrf_token %}
+      {{ form.as_p }}
+      <button class="button button-primary" type="submit">Create and continue</button>
+    </form>
+  </section>
+{% endblock %}

@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+
+{% block title %}Upload documents · AI Import Operations{% endblock %}
+
+{% block content %}
+  <div class="page-heading">
+    <div>
+      <p class="eyebrow">First shipment · Step 2 of 3</p>
+      <h1>{{ shipment.reference }} · Documents</h1>
+      <p class="muted">
+        {{ uploaded_count }} of {{ total_count }} document types uploaded. Each PDF is
+        extracted and saved with its source evidence.
+      </p>
+    </div>
+    <a class="button button-quiet" href="{% url 'ui:shipment_detail' pk=shipment.pk %}">
+      Shipment details
+    </a>
+  </div>
+
+  {% if submitted_form and submitted_form.errors %}
+    <div class="message message-error" role="alert">{{ submitted_form.errors }}</div>
+  {% endif %}
+
+  <div class="slot-list">
+    {% for slot in slots %}
+      <section class="panel upload-slot">
+        <div class="slot-heading">
+          <div>
+            <p class="eyebrow">Document {{ forloop.counter }} of {{ total_count }}</p>
+            <h2>{{ slot.label }}</h2>
+          </div>
+          {% if slot.document %}
+            <span class="status status-good">Uploaded</span>
+          {% else %}
+            <span class="status status-neutral">Missing</span>
+          {% endif %}
+        </div>
+
+        {% if slot.document %}
+          <p class="file-name">{{ slot.document.original_filename }}</p>
+          <p class="muted">{{ slot.extraction_status }}</p>
+        {% endif %}
+
+        <form
+          method="post"
+          enctype="multipart/form-data"
+          data-loading-label="Uploading and extracting…"
+        >
+          {% csrf_token %}
+          {{ slot.form.document_type.as_hidden }}
+          <label for="{{ slot.form.file.id_for_label }}">PDF file</label>
+          {{ slot.form.file }}
+          {% if submitted_form and submitted_form.data.document_type == slot.document_type %}
+            {{ submitted_form.file.errors }}
+          {% endif %}
+          <button class="button button-secondary" type="submit">
+            {% if slot.document %}Replace PDF{% else %}Upload PDF{% endif %}
+          </button>
+        </form>
+      </section>
+    {% endfor %}
+  </div>
+
+  <section class="panel next-step">
+    <div>
+      <p class="eyebrow">Step 3 of 3</p>
+      <h2>Run the compliance check</h2>
+      {% if uploaded_count < total_count %}
+        <p class="muted">
+          Missing documents will be recorded in the result. Continue only if you want
+          to check the documents uploaded so far.
+        </p>
+      {% else %}
+        <p class="muted">All four document types have been uploaded.</p>
+      {% endif %}
+    </div>
+    <form
+      method="post"
+      action="{% url 'ui:onboarding_check' shipment_id=shipment.pk %}"
+      data-loading-label="Running check…"
+    >
+      {% csrf_token %}
+      <button class="button button-primary" type="submit">
+        {% if uploaded_count < total_count %}Check with missing documents{% else %}Run check{% endif %}
+      </button>
+    </form>
+  </section>
+{% endblock %}
