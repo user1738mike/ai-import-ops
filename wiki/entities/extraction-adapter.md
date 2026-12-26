@@ -28,9 +28,15 @@ stack with the same interface for every backend:
   engine, never in prompts. Tests inject a `transport` callable, so no test
   touches the network or needs an API key.
 - `fallback_extractor.py`: `RegexExtractor` label-scans pages for the
-  canonical fields (hs_code digits after an HS label, product name, declared
-  value/total, gross weight, currency) with confidence 1 and page
-  attribution; absent fields stay absent rather than being invented.
+  canonical fields (hs_code digits after an HS label, product name, quantity,
+  declared value/total, gross weight, weight unit, currency) with confidence 1
+  and page attribution; absent fields stay absent rather than being invented.
+  Weight units are canonicalized: any `kg`/`kgs`/`kilograms` spelling becomes
+  `weight_unit: "KG"` so the engine receives one unit string regardless of how
+  the source PDF formatted it.
+- `schema.py`: `DOCUMENT_SCHEMAS` defines the expected field set for all nine
+  canonical document types, and asserts its keys equal the taxonomy, so every
+  uploadable type is extractable. See [[canonical-document-taxonomy]].
 
 Contract split: extractors return raw values plus confidence; the rule
 engine (`reconcile_document_dicts`) never reads confidence and applies its

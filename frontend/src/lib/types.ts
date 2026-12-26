@@ -1,7 +1,12 @@
 export type DocumentType =
   | "commercial_invoice"
+  | "packing_list"
+  | "bill_of_lading"
+  | "airway_bill"
   | "export_declaration"
-  | "draft_bl"
+  | "certificate_of_origin"
+  | "insurance_certificate"
+  | "idf_permit"
   | "freight_invoice";
 
 export interface Workspace {

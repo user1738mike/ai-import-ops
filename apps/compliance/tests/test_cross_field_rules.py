@@ -16,6 +16,7 @@ from apps.compliance.rules.registry import (
     CURRENT_VERSION,
     reconcile_document_dicts,
 )
+from apps.documents.taxonomy import canonical_document_type
 
 
 def _doc(**overrides):
@@ -25,6 +26,7 @@ def _doc(**overrides):
         "quantity": "10",
         "value": "31000.00",
         "weight": "110.000",
+        "weight_unit": "KG",
         "currency": "USD",
         "shipper_name": "ACME TRADERS LTD",
         "consignee_name": "NAIROBI RETAIL LTD",
@@ -35,19 +37,15 @@ def _doc(**overrides):
 
 
 def _document_set(**overrides):
-    invoice = overrides.pop("commercial_invoice", _doc())
-    packing_list = overrides.pop("export_declaration", _doc())
-    bill_of_lading = overrides.pop("bill_of_lading", _doc())
-    airway_bill = overrides.pop("freight_invoice", None)
-    document_set = {
-        "commercial_invoice": invoice,
-        "export_declaration": packing_list,
-        "bill_of_lading": bill_of_lading,
+    """A complete packet: invoice, packing list, bill of lading, declaration."""
+    documents = {
+        "commercial_invoice": overrides.pop("commercial_invoice", _doc()),
+        "packing_list": overrides.pop("packing_list", _doc()),
+        "bill_of_lading": overrides.pop("bill_of_lading", _doc()),
+        "export_declaration": overrides.pop("export_declaration", _doc()),
     }
-    if airway_bill is not None:
-        document_set["freight_invoice"] = airway_bill
-    document_set.update(overrides)
-    return document_set
+    documents.update(overrides)
+    return documents
 
 
 class TestRuleSetShape:
@@ -59,6 +57,7 @@ class TestRuleSetShape:
         expected_fields = {
             "hs_code",
             "product_name",
+            "quantity",
             "value",
             "currency",
             "weight",
@@ -103,15 +102,15 @@ class TestCrossFieldEvaluation:
         assert report.findings == []
 
     def test_hs_code_mismatch_is_flagged(self):
-        document_set = _document_set(export_declaration=_doc(hs_code="8471400000"))
+        document_set = _document_set(packing_list=_doc(hs_code="8471400000"))
         report = reconcile_document_dicts(document_set)
         assert FindingCode.FIELD_MISMATCH in report.codes()
         mismatch = next(f for f in report.findings if f.code is FindingCode.FIELD_MISMATCH)
         assert "HS code" in mismatch.message
-        assert mismatch.documents == ["export_declaration"]
+        assert mismatch.documents == ["packing_list"]
 
     def test_product_name_ignores_case_and_whitespace(self):
-        document_set = _document_set(export_declaration=_doc(product_name="  etims   Incotex 171 "))
+        document_set = _document_set(packing_list=_doc(product_name="  etims   Incotex 171 "))
         assert reconcile_document_dicts(document_set).ok
 
     def test_value_exact_comparison_accepts_equal_values(self):
@@ -126,10 +125,17 @@ class TestCrossFieldEvaluation:
         report = reconcile_document_dicts(document_set)
         assert FindingCode.FIELD_MISMATCH in report.codes()
 
-    def test_weight_must_match_exactly(self):
+    def test_quantity_any_difference_fails(self):
+        document_set = _document_set(packing_list=_doc(quantity="11"))
+        report = reconcile_document_dicts(document_set)
+        assert FindingCode.FIELD_MISMATCH in report.codes()
+        mismatch = next(f for f in report.findings if f.code is FindingCode.FIELD_MISMATCH)
+        assert mismatch.documents == ["packing_list"]
+
+    def test_weight_must_match_once_normalized(self):
         matching = _document_set(bill_of_lading=_doc(weight="110.000"))
         assert reconcile_document_dicts(matching).ok
-        differing = _document_set(bill_of_lading=_doc(weight="110.001"))
+        differing = _document_set(bill_of_lading=_doc(weight="110.5"))
         assert FindingCode.FIELD_MISMATCH in reconcile_document_dicts(differing).codes()
 
     def test_currency_must_match_exactly(self):
@@ -140,19 +146,20 @@ class TestCrossFieldEvaluation:
     def test_missing_field_in_one_document_is_flagged(self):
         invoice = _doc()
         invoice.pop("currency")
-        document_set = _document_set(invoice=invoice)
+        document_set = _document_set(commercial_invoice=invoice)
         report = reconcile_document_dicts(document_set)
         assert FindingCode.FIELD_MISSING in report.codes()
         missing = next(f for f in report.findings if f.code is FindingCode.FIELD_MISSING)
         assert missing.documents == ["commercial_invoice"]
 
     def test_absent_documents_are_skipped(self):
-        document_set = _document_set(freight_invoice=_doc())
-        report = reconcile_document_dicts(document_set)
-        assert report.ok
+        document_set = _document_set(
+            freight_invoice={"freight_amount": "500.00", "currency": "USD"},
+        )
+        assert reconcile_document_dicts(document_set).ok
 
-    def test_unparseable_number_is_a_mismatch(self):
-        document_set = _document_set(export_declaration=_doc(weight="N/A"))
+    def test_unparseable_value_is_a_mismatch(self):
+        document_set = _document_set(export_declaration=_doc(value="N/A"))
         report = reconcile_document_dicts(document_set)
         assert FindingCode.FIELD_MISMATCH in report.codes()
 
@@ -160,24 +167,66 @@ class TestCrossFieldEvaluation:
         assert reconcile_document_dicts({}).ok
 
 
-class TestAcdFieldMapSemantics:
-    def test_document_field_map_covers_four_acd_documents(self):
-        from apps.compliance.rules.base import DOCUMENT_FIELD_MAP, DOCUMENT_KEYS
+class TestWeightUnits:
+    def test_identical_mass_in_different_units_passes(self):
+        document_set = _document_set(
+            bill_of_lading=_doc(weight="110", weight_unit="KG"),
+            airway_bill=_doc(weight="242.508", weight_unit="LBS"),
+        )
+        assert reconcile_document_dicts(document_set).ok
 
-        assert DOCUMENT_KEYS == (
-            "draft_bl",
-            "commercial_invoice",
-            "freight_invoice",
-            "export_declaration",
+    def test_same_number_in_different_units_fails(self):
+        document_set = _document_set(
+            commercial_invoice=_doc(weight="100", weight_unit="KGS"),
+            packing_list=_doc(weight="100", weight_unit="LBS"),
         )
-        assert DOCUMENT_FIELD_MAP["draft_bl"] == (
-            "product_name",
-            "weight",
-            "weight_unit",
-            "container_number",
-            "shipper_name",
-            "consignee_name",
+        report = reconcile_document_dicts(document_set)
+        assert FindingCode.FIELD_MISMATCH in report.codes()
+        mismatch = next(f for f in report.findings if f.code is FindingCode.FIELD_MISMATCH)
+        assert "KG" in mismatch.message
+
+    def test_tonnes_and_grams_convert(self):
+        document_set = _document_set(
+            commercial_invoice=_doc(weight="1", weight_unit="MT"),
+            packing_list=_doc(weight="1000", weight_unit="KG"),
+            bill_of_lading=_doc(weight="1000000", weight_unit="G"),
+            export_declaration=_doc(weight="1", weight_unit="TONNE"),
         )
+        assert reconcile_document_dicts(document_set).ok
+
+    def test_unit_embedded_in_the_value_is_accepted(self):
+        document_set = _document_set(
+            commercial_invoice=_doc(weight="110 KGS", weight_unit=None),
+            packing_list=_doc(weight="110 KG", weight_unit=None),
+        )
+        assert reconcile_document_dicts(document_set).ok
+
+    def test_weight_without_a_unit_is_flagged(self):
+        document_set = _document_set(
+            bill_of_lading=_doc(weight="110.000", weight_unit=None),
+        )
+        report = reconcile_document_dicts(document_set)
+        assert FindingCode.MISSING_WEIGHT_UNIT in report.codes()
+        finding = next(
+            finding
+            for finding in report.findings
+            if finding.code is FindingCode.MISSING_WEIGHT_UNIT
+        )
+        assert finding.documents == ["bill_of_lading"]
+
+    def test_unknown_unit_is_flagged(self):
+        document_set = _document_set(packing_list=_doc(weight="110", weight_unit="STONE"))
+        report = reconcile_document_dicts(document_set)
+        assert FindingCode.MISSING_WEIGHT_UNIT in report.codes()
+
+
+class TestDocumentTaxonomy:
+    def test_field_map_covers_the_nine_canonical_documents(self):
+        from apps.compliance.rules.base import DOCUMENT_FIELD_MAP, DOCUMENT_KEYS
+        from apps.documents.taxonomy import CANONICAL_DOCUMENT_TYPES
+
+        assert DOCUMENT_KEYS == CANONICAL_DOCUMENT_TYPES
+        assert len(DOCUMENT_KEYS) == 9
         assert DOCUMENT_FIELD_MAP["commercial_invoice"] == (
             "hs_code",
             "product_name",
@@ -186,23 +235,65 @@ class TestAcdFieldMapSemantics:
             "value",
             "currency",
             "weight",
+            "weight_unit",
             "freight_amount",
             "shipper_name",
             "consignee_name",
         )
-        assert DOCUMENT_FIELD_MAP["freight_invoice"] == (
-            "freight_amount",
-            "currency",
-            "prepaid_or_collect",
+        assert DOCUMENT_FIELD_MAP["packing_list"] == (
+            "hs_code",
+            "product_name",
+            "quantity",
+            "weight",
+            "weight_unit",
+            "package_count",
+        )
+        assert DOCUMENT_FIELD_MAP["bill_of_lading"] == (
+            "product_name",
+            "weight",
+            "weight_unit",
+            "container_number",
+            "shipper_name",
+            "consignee_name",
+        )
+        assert DOCUMENT_FIELD_MAP["airway_bill"] == (
+            "product_name",
+            "weight",
+            "weight_unit",
+            "shipper_name",
+            "consignee_name",
         )
         assert DOCUMENT_FIELD_MAP["export_declaration"] == (
             "hs_code",
             "product_name",
             "quantity",
             "weight",
+            "weight_unit",
             "value",
             "currency",
         )
+        assert DOCUMENT_FIELD_MAP["freight_invoice"] == (
+            "freight_amount",
+            "currency",
+            "prepaid_or_collect",
+        )
+
+    def test_packing_list_is_never_aliased_to_export_declaration(self):
+        from apps.compliance.rules.base import DOCUMENT_KEY_ALIASES
+
+        assert "packing_list" not in DOCUMENT_KEY_ALIASES
+        assert canonical_document_type("packing_list") == "packing_list"
+        assert canonical_document_type("export_declaration") == "export_declaration"
+
+        # A packing list and an export declaration are compared as two
+        # documents, so a disagreement between them is reported, not merged.
+        document_set = {
+            "commercial_invoice": _doc(),
+            "packing_list": _doc(weight="90", weight_unit="KG"),
+            "export_declaration": _doc(weight="110", weight_unit="KG"),
+        }
+        report = reconcile_document_dicts(document_set)
+        assert FindingCode.FIELD_MISMATCH in report.codes()
 
     def test_hs_code_length_difference_is_a_hard_fail(self):
         document_set = _document_set(export_declaration=_doc(hs_code="847150000"))
@@ -211,19 +302,9 @@ class TestAcdFieldMapSemantics:
         mismatch = next(f for f in report.findings if f.code is FindingCode.FIELD_MISMATCH)
         assert "agree exactly" in mismatch.message
 
-    def test_quantity_is_not_a_v1_cross_field(self):
-        differing = _document_set(export_declaration=_doc(quantity="10"))
-        differing["commercial_invoice"]["quantity"] = "10.001"
-        assert reconcile_document_dicts(differing).ok
-
-    def test_quantity_is_not_a_v1_cross_field_when_equal(self):
-        agreeing = _document_set(export_declaration=_doc(quantity="10"))
-        agreeing["commercial_invoice"]["quantity"] = "10"
-        assert reconcile_document_dicts(agreeing).ok
-
     def test_single_document_fields_are_never_cross_checked(self):
         document_set = _document_set(
-            commercial_invoice=_doc(unit_price="2.5000", incoterm="FOB"),
+            commercial_invoice=_doc(unit_price="2.5000", incoterms="FOB"),
             freight_invoice={
                 "freight_amount": "500.00",
                 "currency": "USD",
@@ -234,7 +315,6 @@ class TestAcdFieldMapSemantics:
                 shipper="Acme Traders Ltd",
                 consignee="Nairobi Retail Ltd",
             ),
-            export_declaration=_doc(),
         )
         report = reconcile_document_dicts(document_set)
         assert report.ok
@@ -244,6 +324,8 @@ class TestAcdFieldMapSemantics:
         document_set = {
             "invoice": _doc(),
             "airway_bill": _doc(),
-            "bill_of_lading": _doc(),
+            "draft_bl": _doc(),
         }
         assert reconcile_document_dicts(document_set).ok
+        assert canonical_document_type("draft_bl") == "bill_of_lading"
+        assert canonical_document_type("invoice") == "commercial_invoice"

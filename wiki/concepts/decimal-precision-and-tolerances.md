@@ -11,3 +11,25 @@ packing-list totals vs item sums, declared CBM vs dimensions) use explicit
 Constants live in `apps/documents/schemas.py` and are the single source of
 truth for both validators and tests. See
 [[core-shipment-document-schemas]].
+
+## Cross-document weight normalization
+
+Those schema tolerances govern each document's *internal* consistency.
+Cross-document weight reconciliation is separate and lives in
+`apps/compliance/rules/weights.py`: every declared weight is converted to
+kilograms first, using exact `Decimal` factors (`1 LB = 0.45359237 KG`,
+`1 MT/TONNE = 1000 KG`, `1 G = 0.001 KG`), so no float rounding can turn a
+real discrepancy into a pass.
+
+- A weight with no explicit unit is ambiguous and raises
+  `MissingWeightUnitError`; the engine reports `missing_weight_unit` and does
+  not compare it.
+- Non-numeric weight text raises `UnparseableWeightError`.
+- Normalized kilograms are compared within `WEIGHT_KG_TOLERANCE = 0.001 KG`
+  (one gram: enough to absorb last-place conversion rounding, far too small to
+  hide a real gap — `100 KG` vs `100 LB` differs by about 54.64 kg).
+- `format_kg()` renders normalized values in findings, and messages quote both
+  the raw and normalized numbers.
+
+The five weight-bearing documents are listed in
+`WEIGHT_BEARING_DOCUMENT_TYPES` (see [[canonical-document-taxonomy]]).

@@ -71,9 +71,7 @@ def test_upload_runs_extraction_and_persists_source_and_provenance(
     extraction = ExtractionRun.objects.get(document=document)
     hs_code = extraction.fields["hs_code"]
     assert document.file.name.endswith(filename)
-    assert document.file_hash == hashlib.sha256(
-        (FIXTURE_DIR / filename).read_bytes()
-    ).hexdigest()
+    assert document.file_hash == hashlib.sha256((FIXTURE_DIR / filename).read_bytes()).hexdigest()
     assert extraction.extractor_used == "fallback"
     assert hs_code["value"] == "8471500000"
     assert hs_code["source_snippet"]

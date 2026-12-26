@@ -1,8 +1,8 @@
 """Compliance rules: versioned deterministic rule sets over documents."""
 
 from apps.compliance.rules.acd_v1 import (
-    ACD_V1_CROSS_FIELD_RULES,
     ACD_V1,
+    ACD_V1_CROSS_FIELD_RULES,
     RULES_VERSION,
 )
 from apps.compliance.rules.audit import (
@@ -29,10 +29,10 @@ from apps.compliance.rules.base import (
 from apps.compliance.rules.registry import (
     CURRENT_VERSION,
     cross_field_rules_for,
-    known_versions,
     current_version,
     get_rules,
     get_ruleset,
+    known_versions,
     list_versions,
     reconcile,
     reconcile_document_dicts,

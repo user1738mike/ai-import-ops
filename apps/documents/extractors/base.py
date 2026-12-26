@@ -16,16 +16,8 @@ from apps.documents.schemas import BoundingBox
 # Every field any ACD document is expected to carry; LLM payloads outside
 # this set (for example a stray "consistent": true) are ignored.
 EXPECTED_EXTRACTION_FIELDS = frozenset(
-    {
-        field
-        for fields in DOCUMENT_FIELD_MAP.values()
-        for field in fields
-    }
-    | {
-        field.name
-        for schema in DOCUMENT_SCHEMAS.values()
-        for field in schema.fields
-    }
+    {field for fields in DOCUMENT_FIELD_MAP.values() for field in fields}
+    | {field.name for schema in DOCUMENT_SCHEMAS.values() for field in schema.fields}
 )
 
 # Default confidence floor for UI "needs human review" flags. The rule
@@ -87,16 +79,11 @@ class ExtractionResultDataclass:
 
     def to_field_values(self) -> dict[str, Any]:
         """Return values only; confidence never gates checker input."""
-        return {
-            name: extracted.value
-            for name, extracted in self.fields.items()
-        }
+        return {name: extracted.value for name, extracted in self.fields.items()}
 
     def needs_review(self, threshold: float = 0.9) -> list[str]:
         return sorted(
-            name
-            for name, extracted in self.fields.items()
-            if extracted.confidence < threshold
+            name for name, extracted in self.fields.items() if extracted.confidence < threshold
         )
 
 
@@ -156,11 +143,7 @@ class ExtractionResult(BaseModel):
                 required = schema_for(self.document_key).required_fields
             except ValueError:
                 required = DOCUMENT_FIELD_MAP.get(self.document_key, ())
-        return [
-            name
-            for name in required
-            if name not in self.fields or self.fields[name] is None
-        ]
+        return [name for name in required if name not in self.fields or self.fields[name] is None]
 
     def needs_review(self, threshold: Decimal = REVIEW_CONFIDENCE_THRESHOLD) -> list[str]:
         """Fields whose extraction confidence sits below the review flag."""

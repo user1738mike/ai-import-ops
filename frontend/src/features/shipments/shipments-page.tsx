@@ -50,7 +50,18 @@ interface ShipmentState {
   daysOverdue: number;
 }
 
-const requiredDocuments: DocumentType[] = ["commercial_invoice", "export_declaration", "draft_bl", "freight_invoice"];
+// Block-2 required packet: the universal pair plus the transport document for
+// the shipment's mode. Road and rail have no owned transport schema yet.
+const baseRequiredDocuments: DocumentType[] = ["commercial_invoice", "packing_list"];
+const transportDocumentByMode: Partial<Record<Shipment["transport_mode"], DocumentType>> = {
+  sea: "bill_of_lading",
+  air: "airway_bill",
+};
+
+function requiredDocumentsFor(shipment: Shipment): DocumentType[] {
+  const transportDocument = transportDocumentByMode[shipment.transport_mode];
+  return transportDocument ? [...baseRequiredDocuments, transportDocument] : baseRequiredDocuments;
+}
 const stageLabels: Record<string, string> = {
   packet_received: "Packet received",
   verified: "Verified",
@@ -63,7 +74,7 @@ const stageLabels: Record<string, string> = {
 function getShipmentState(shipment: Shipment): ShipmentState {
   const result = shipment.latest_check?.result;
   const uploaded = new Set(shipment.documents.map((document) => document.document_type));
-  const missingByUpload = requiredDocuments.some((type) => !uploaded.has(type));
+  const missingByUpload = requiredDocumentsFor(shipment).some((type) => !uploaded.has(type));
   const missingByCheck = (result?.missing_documents?.length ?? 0) > 0;
   const failures = result?.failures ?? [];
   const mismatchCount = failures.filter((failure) => failure.code === "mismatch").length;

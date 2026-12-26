@@ -14,8 +14,9 @@ from apps.shipments.models import CheckRun, Shipment
 FIXTURE_DIR = Path(__file__).parent / "fixtures"
 DOCUMENT_FIXTURES = (
     ("commercial_invoice", "commercial_invoice_good.pdf"),
+    ("packing_list", "packing_list_good.pdf"),
     ("export_declaration", "export_declaration_good.pdf"),
-    ("draft_bl", "draft_bl_good.pdf"),
+    ("bill_of_lading", "draft_bl_good.pdf"),
     ("freight_invoice", "freight_invoice_good.pdf"),
 )
 

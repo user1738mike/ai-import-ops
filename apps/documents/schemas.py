@@ -415,9 +415,8 @@ class ShipmentDocumentField(BaseModel):
             return self
         if not self.verified_by or self.verified_at is None:
             raise ValueError("confirmed fields require a user and timestamp")
-        if (
-            self.verification_status is VerificationStatus.OVERRIDDEN
-            and not (self.override_reason and self.override_reason.strip())
+        if self.verification_status is VerificationStatus.OVERRIDDEN and not (
+            self.override_reason and self.override_reason.strip()
         ):
             raise ValueError("overridden fields require a reason")
         return self

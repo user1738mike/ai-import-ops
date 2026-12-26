@@ -3,20 +3,24 @@
 from django.conf import settings
 from django.db import models
 
+from apps.documents.taxonomy import CANONICAL_DOCUMENT_TYPES, DOCUMENT_TYPE_LABELS
+
 
 class DocumentType(models.TextChoices):
     """Canonical document types accepted by the extraction pipeline."""
 
-    COMMERCIAL_INVOICE = "commercial_invoice", "Commercial invoice"
-    PACKING_LIST = "packing_list", "Packing list"
-    BILL_OF_LADING = "bill_of_lading", "Bill of lading"
-    AIRWAY_BILL = "airway_bill", "Airway bill"
-    CERTIFICATE_OF_ORIGIN = "certificate_of_origin", "Certificate of origin"
-    INSURANCE_CERTIFICATE = "insurance_certificate", "Insurance certificate"
-    IDF_PERMIT = "idf_permit", "IDF / permit"
-    EXPORT_DECLARATION = "export_declaration", "Export declaration"
-    DRAFT_BL = "draft_bl", "Draft bill of lading"
-    FREIGHT_INVOICE = "freight_invoice", "Freight invoice"
+    COMMERCIAL_INVOICE = "commercial_invoice", DOCUMENT_TYPE_LABELS["commercial_invoice"]
+    PACKING_LIST = "packing_list", DOCUMENT_TYPE_LABELS["packing_list"]
+    BILL_OF_LADING = "bill_of_lading", DOCUMENT_TYPE_LABELS["bill_of_lading"]
+    AIRWAY_BILL = "airway_bill", DOCUMENT_TYPE_LABELS["airway_bill"]
+    EXPORT_DECLARATION = "export_declaration", DOCUMENT_TYPE_LABELS["export_declaration"]
+    CERTIFICATE_OF_ORIGIN = "certificate_of_origin", DOCUMENT_TYPE_LABELS["certificate_of_origin"]
+    INSURANCE_CERTIFICATE = (
+        "insurance_certificate",
+        DOCUMENT_TYPE_LABELS["insurance_certificate"],
+    )
+    IDF_PERMIT = "idf_permit", DOCUMENT_TYPE_LABELS["idf_permit"]
+    FREIGHT_INVOICE = "freight_invoice", DOCUMENT_TYPE_LABELS["freight_invoice"]
 
 
 class VerificationStatus(models.TextChoices):
@@ -26,17 +30,14 @@ class VerificationStatus(models.TextChoices):
 
 
 DOCUMENT_TYPE_CHOICES = DocumentType.choices
-EXTRACTABLE_DOCUMENT_TYPE_CHOICES = tuple(
-    choice
-    for choice in DOCUMENT_TYPE_CHOICES
-    if choice[0]
-    in {
-        DocumentType.COMMERCIAL_INVOICE,
-        DocumentType.EXPORT_DECLARATION,
-        DocumentType.DRAFT_BL,
-        DocumentType.FREIGHT_INVOICE,
-    }
-)
+
+# Every canonical document type is uploadable and extractable. The taxonomy
+# module is the source of truth; this assertion fails loudly if the two drift.
+assert (
+    tuple(value for value, _label in DOCUMENT_TYPE_CHOICES) == CANONICAL_DOCUMENT_TYPES
+), "DocumentType choices must match the canonical document taxonomy"
+
+EXTRACTABLE_DOCUMENT_TYPE_CHOICES = DOCUMENT_TYPE_CHOICES
 
 
 class Document(models.Model):

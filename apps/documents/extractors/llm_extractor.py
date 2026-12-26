@@ -26,9 +26,7 @@ from apps.documents.schemas import BoundingBox
 
 logger = logging.getLogger(__name__)
 
-MALFORMED_JSON_FALLBACK_ERROR = (
-    "LLM returned malformed JSON; fallback used."
-)
+MALFORMED_JSON_FALLBACK_ERROR = "LLM returned malformed JSON; fallback used."
 _FIELD_ALIASES = {
     "incoterm": "incoterms",
     "prepaid_collect": "prepaid_or_collect",
@@ -71,10 +69,7 @@ FORBIDDEN_PROMPT_TERMS = (
 def build_prompt(document_type: str) -> str:
     """Build a document-specific extraction-only prompt."""
     schema = schema_for(document_type)
-    schema_fields = ", ".join(
-        f"{field.name} ({field.field_type})"
-        for field in schema.fields
-    )
+    schema_fields = ", ".join(f"{field.name} ({field.field_type})" for field in schema.fields)
     return DEFAULT_PROMPT.format(
         document_type=document_type,
         schema_fields=schema_fields,
@@ -199,9 +194,7 @@ class LlmExtractor(Extractor):
             if not isinstance(entry, dict):
                 fields[name] = None
                 invalid_metadata_fields.add(name)
-                errors.append(
-                    f"Field {name} discarded: missing source_snippet or page_number"
-                )
+                errors.append(f"Field {name} discarded: missing source_snippet or page_number")
                 continue
 
             raw_value = entry.get("value")
@@ -220,17 +213,13 @@ class LlmExtractor(Extractor):
             ):
                 fields[name] = None
                 invalid_metadata_fields.add(name)
-                errors.append(
-                    f"Field {name} discarded: missing source_snippet or page_number"
-                )
+                errors.append(f"Field {name} discarded: missing source_snippet or page_number")
                 continue
 
             value = str(raw_value).strip()
             confidence = Decimal(str(entry.get("confidence", 1)))
             if confidence < 0 or confidence > 1:
-                raise ValueError(
-                    f"confidence for field {name!r} must be between 0 and 1"
-                )
+                raise ValueError(f"confidence for field {name!r} must be between 0 and 1")
             bounding_box = None
             if entry.get("bounding_box") is not None:
                 try:

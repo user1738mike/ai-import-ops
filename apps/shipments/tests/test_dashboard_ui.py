@@ -294,6 +294,4 @@ def test_readiness_requires_a_passed_check_and_all_supported_uploads(dashboard_c
 
     assert response.status_code == 200
     assert response.context["summary"]["ready"] == 1
-    assert [item.reference for item in response.context["shipments"]] == [
-        "SHP-READY-CHECK"
-    ]
+    assert [item.reference for item in response.context["shipments"]] == ["SHP-READY-CHECK"]

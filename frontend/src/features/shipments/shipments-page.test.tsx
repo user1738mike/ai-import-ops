@@ -48,14 +48,14 @@ function shipmentFixture(): Shipment {
         checked_at: "2026-12-24T10:00:00Z",
         passed: false,
         field_results: [],
-        missing_documents: ["draft_bl"],
+        missing_documents: ["bill_of_lading"],
         input_documents: {},
         field_values: {},
         failures: [
           {
             code: "missing_document",
-            message: "Draft bill of lading is missing",
-            documents: ["draft_bl"],
+            message: "Bill of lading is missing",
+            documents: ["bill_of_lading"],
             values: {},
           },
         ],

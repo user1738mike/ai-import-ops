@@ -133,10 +133,7 @@ def mark_for_manual_entry(
     """
     return ExtractionResultDataclass(
         document_type=document_type,
-        fields={
-            field.name: UnextractedField()
-            for field in schema_for(document_type).fields
-        },
+        fields={field.name: UnextractedField() for field in schema_for(document_type).fields},
         extractor_used="manual",
         errors=[reason],
     )

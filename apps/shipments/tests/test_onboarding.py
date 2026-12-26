@@ -18,8 +18,9 @@ from apps.shipments.models import CheckRun, Shipment
 FIXTURE_DIR = Path(__file__).parents[2] / "documents" / "tests" / "fixtures"
 DOCUMENT_FIXTURES = (
     ("commercial_invoice", "commercial_invoice_good.pdf"),
+    ("packing_list", "packing_list_good.pdf"),
     ("export_declaration", "export_declaration_good.pdf"),
-    ("draft_bl", "draft_bl_good.pdf"),
+    ("bill_of_lading", "draft_bl_good.pdf"),
     ("freight_invoice", "freight_invoice_good.pdf"),
 )
 PASSWORD = "Onboarding-Strong-Password-748!"
@@ -194,9 +195,7 @@ def test_scanned_upload_shows_manual_entry_status(
 
     assert response.status_code == 200
     assert b"manual entry required" in response.content
-    assert ExtractionRun.objects.get(
-        document__shipment=shipment
-    ).extractor_used == "manual"
+    assert ExtractionRun.objects.get(document__shipment=shipment).extractor_used == "manual"
 
 
 @pytest.mark.django_db
@@ -237,11 +236,7 @@ def test_mismatch_shows_each_checked_value_with_its_own_snippet(
     shipment = Shipment.objects.get(reference="SHP-ONBOARD-001")
 
     def mock_extract(_extractor, document_key, _pages, document_id):
-        value = (
-            "8471500000"
-            if document_key == "commercial_invoice"
-            else "8471600000"
-        )
+        value = "8471500000" if document_key == "commercial_invoice" else "8471600000"
         return ExtractionResult(
             document_key=document_key,
             document_id=document_id,
@@ -274,12 +269,8 @@ def test_mismatch_shows_each_checked_value_with_its_own_snippet(
             "export_declaration_good.pdf",
         )
 
-    logged_in_client.post(
-        reverse("ui:onboarding_check", kwargs={"shipment_id": shipment.pk})
-    )
-    detail = logged_in_client.get(
-        reverse("ui:shipment_detail", kwargs={"pk": shipment.pk})
-    )
+    logged_in_client.post(reverse("ui:onboarding_check", kwargs={"shipment_id": shipment.pk}))
+    detail = logged_in_client.get(reverse("ui:shipment_detail", kwargs={"pk": shipment.pk}))
 
     assert detail.status_code == 200
     assert b"8471500000" in detail.content
@@ -328,9 +319,7 @@ def test_user_cannot_view_another_importers_shipment(importer):
 
     listing = client.get(reverse("ui:shipment_list"))
     detail = client.get(reverse("ui:shipment_detail", kwargs={"pk": shipment.pk}))
-    upload = client.get(
-        reverse("ui:onboarding_upload", kwargs={"shipment_id": shipment.pk})
-    )
+    upload = client.get(reverse("ui:onboarding_upload", kwargs={"shipment_id": shipment.pk}))
 
     assert b"SHP-PRIVATE" not in listing.content
     assert detail.status_code == 404

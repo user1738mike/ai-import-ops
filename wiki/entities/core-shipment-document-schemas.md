@@ -92,11 +92,12 @@ IATA format `^\d{3}-?\d{8}$`.
 
 ## Document identity and field review (`apps.documents.schemas`)
 
-The document-type enum covers commercial invoice, packing list, bill of
-lading, airway bill, certificate of origin, insurance certificate, and
-IDF/permit, while retaining the earlier ACD extraction types. The existing
-upload UI/API remains restricted to its four implemented extractors until the
-ingestion block adds those additional pipelines.
+The document-type enum is built from the nine canonical types in
+`apps/documents/taxonomy.py` (commercial invoice, packing list, bill of
+lading, airway bill, export declaration, certificate of origin, insurance
+certificate, IDF/permit, freight invoice) and is asserted to match it. Upload
+and extraction serve all nine; see [[canonical-document-taxonomy]] for the
+ordering, labels, and legacy aliases.
 
 `ShipmentDocumentField` carries an extracted value, optional source snippet,
 1-based page number, confidence score in `[0, 1]`, and optional PDF-point

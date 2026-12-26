@@ -17,9 +17,8 @@ class WorkspacePlanConfig(BaseModel):
 
     @model_validator(mode="after")
     def _priced_plans_require_currency(self) -> "WorkspacePlanConfig":
-        if (
-            self.currency is None
-            and (self.monthly_base_fee is not None or self.per_shipment_fee is not None)
+        if self.currency is None and (
+            self.monthly_base_fee is not None or self.per_shipment_fee is not None
         ):
             raise ValueError("currency is required when pricing is configured")
         return self
