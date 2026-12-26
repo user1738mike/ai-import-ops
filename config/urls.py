@@ -1,0 +1,27 @@
+"""Root URL configuration."""
+
+from django.conf import settings
+from django.contrib import admin
+from django.urls import include, path
+from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
+
+urlpatterns = [
+    path("admin/", admin.site.urls),
+    path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
+    path(
+        "api/schema/swagger-ui/",
+        SpectacularSwaggerView.as_view(url_name="schema"),
+        name="swagger-ui",
+    ),
+    path("api/accounts/", include("apps.accounts.api_urls")),
+    path("api/shipments/", include("apps.shipments.urls")),
+    path("api/check-runs/", include("apps.shipments.check_runs_urls")),
+    path("api/documents/", include("apps.documents.urls")),
+    path("api/compliance/", include("apps.compliance.urls")),
+    path("accounts/", include("apps.accounts.urls")),
+    path("", include("apps.shipments.urls_ui")),
+    # TODO: root landing page view served from apps.core (placeholder only).
+]
+
+if settings.DEBUG:
+    urlpatterns.append(path("__debug__/", include("debug_toolbar.urls")))

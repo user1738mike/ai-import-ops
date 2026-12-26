@@ -1,0 +1,218 @@
+{% extends "base.html" %}
+
+{% block title %}Control Tower · METIS{% endblock %}
+
+{% block content %}
+  <section class="dashboard-heading">
+    <div>
+      <p class="eyebrow">Operations overview</p>
+      <h1>Control Tower</h1>
+      <p>Shipment readiness, paperwork gaps, and clearance timelines.</p>
+    </div>
+    <div class="dashboard-heading-actions">
+      <a class="button button-primary" href="{% url 'ui:onboarding_start' %}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        New shipment packet
+      </a>
+    </div>
+  </section>
+
+  <section class="triage-grid" aria-label="Shipment triage">
+    <a class="triage-card{% if triage == 'all' %} is-selected{% endif %}" href="{% url 'ui:shipment_list' %}?triage=all" aria-label="Show all active shipments">
+      <span class="triage-icon triage-icon-blue">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z"/><path d="m3 7.5 9 4.5 9-4.5M12 12v9"/></svg>
+      </span>
+      <span class="triage-copy">
+        <span class="triage-label">Active Shipments</span>
+        <strong class="triage-count">{{ summary.active }}</strong>
+      </span>
+    </a>
+    <a class="triage-card{% if triage == 'missing' %} is-selected{% endif %}" href="{% url 'ui:shipment_list' %}?triage=missing" aria-label="Show shipments missing required documents">
+      <span class="triage-icon triage-icon-amber">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l4 4V20a1 1 0 0 1-1 1H7a2 2 0 0 1-2-2V5.5a2 2 0 0 1 2-2z"/><path d="M14 3.5v5h5M12 12v4m0 2.5v.1"/></svg>
+      </span>
+      <span class="triage-copy">
+        <span class="triage-label">Missing Paperwork</span>
+        <strong class="triage-count">{{ summary.missing }}</strong>
+      </span>
+    </a>
+    <a class="triage-card{% if triage == 'mismatches' %} is-selected{% endif %}" href="{% url 'ui:shipment_list' %}?triage=mismatches" aria-label="Show shipments with document mismatches">
+      <span class="triage-icon triage-icon-red">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2.8 19a1.3 1.3 0 0 0 1.1 2h16.2a1.3 1.3 0 0 0 1.1-2L12 3z"/><path d="M12 9v4m0 3v.1"/></svg>
+      </span>
+      <span class="triage-copy">
+        <span class="triage-label">Document Mismatches</span>
+        <strong class="triage-count">{{ summary.mismatches }}</strong>
+      </span>
+    </a>
+    <a class="triage-card{% if triage == 'demurrage' %} is-selected{% endif %}" href="{% url 'ui:shipment_list' %}?triage=demurrage" aria-label="Show shipments with two or fewer free days remaining or overdue">
+      <span class="triage-icon triage-icon-indigo">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      </span>
+      <span class="triage-copy">
+        <span class="triage-label">Demurrage Risk (≤2 days)</span>
+        <strong class="triage-count">{{ summary.demurrage }}</strong>
+      </span>
+    </a>
+  </section>
+
+  <section class="table-card" aria-labelledby="shipment-table-title">
+    <header class="table-card-header">
+      <div class="table-card-title">
+        <h2 id="shipment-table-title">Active Shipments</h2>
+        <span class="result-count">{{ paginator.count }}</span>
+      </div>
+      <div class="table-toolbar">
+        <form method="get" action="{% url 'ui:shipment_list' %}">
+          {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
+          {% if period %}<input type="hidden" name="period" value="{{ period }}">{% endif %}
+          {% if triage %}<input type="hidden" name="triage" value="{{ triage }}">{% endif %}
+          <label class="visually-hidden" for="mode-filter">Transport mode</label>
+          <select id="mode-filter" name="mode" aria-label="Filter by transport mode">
+            <option value="">All modes</option>
+            {% for value, label in mode_choices %}
+              <option value="{{ value }}"{% if mode == value %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <label class="visually-hidden" for="stage-filter">Clearance stage</label>
+          <select id="stage-filter" name="stage" aria-label="Filter by clearance stage">
+            <option value="">All stages</option>
+            {% for value, label in stage_choices %}
+              <option value="{{ value }}"{% if stage == value %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <button class="button button-secondary" type="submit">Filter</button>
+        </form>
+        <a class="button button-secondary" href="{% url 'ui:shipment_export' %}{% if filter_query %}?{{ filter_query }}{% endif %}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>
+          Export CSV
+        </a>
+      </div>
+    </header>
+
+    {% if shipments %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Shipment ID</th>
+              <th scope="col">Importer / Client</th>
+              <th scope="col">B/L or AWB #</th>
+              <th scope="col">Route (POL → POD)</th>
+              <th scope="col">Clearance Stage</th>
+              <th scope="col">Free Days / ATA</th>
+              <th scope="col">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for shipment in shipments %}
+              <tr>
+                <td>
+                  <a class="table-link" href="{% url 'ui:shipment_detail' pk=shipment.pk %}">
+                    {{ shipment.reference }}
+                  </a>
+                  <span class="secondary-cell">{{ shipment.get_transport_mode_display|default:"Mode not set" }}</span>
+                </td>
+                <td>
+                  {{ shipment.importer_client.name|default:shipment.importer_name }}
+                  {% if shipment.importer_client and shipment.importer_client.name != shipment.importer_name %}
+                    <span class="secondary-cell">{{ shipment.importer_name }}</span>
+                  {% endif %}
+                </td>
+                <td class="tabular">{{ shipment.bill_or_awb_number|default:"—" }}</td>
+                <td class="route-cell">
+                  {{ shipment.port_of_loading|default:"—" }}<span class="route-arrow">→</span>{{ shipment.port_of_discharge|default:"—" }}
+                </td>
+                <td>
+                  <span class="status{% if shipment.latest_status == 'Verified' %} status-good{% elif shipment.latest_status == 'Mismatch' or shipment.latest_status == 'Review required' %} status-critical{% elif shipment.latest_status == 'Missing paperwork' %} status-attention{% elif shipment.clearance_stage != 'packet_received' %} status-info{% else %} status-neutral{% endif %}">
+                    {{ shipment.get_clearance_stage_display }}
+                  </span>
+                  <span class="secondary-cell">{{ shipment.latest_status }}</span>
+                </td>
+                <td>
+                  {% if shipment.ata_date and shipment.free_days_remaining != None %}
+                    <span class="free-days{% if shipment.days_overdue %} is-overdue{% elif shipment.is_demurrage_risk %} is-risk{% endif %}">
+                      {% if shipment.days_overdue %}
+                        {{ shipment.days_overdue }} day{{ shipment.days_overdue|pluralize }} overdue
+                      {% elif shipment.free_days_remaining == 0 %}
+                        Free days end today
+                      {% else %}
+                        {{ shipment.free_days_remaining }} day{{ shipment.free_days_remaining|pluralize }} left
+                      {% endif %}
+                    </span>
+                    <span class="secondary-cell">ATA {{ shipment.ata_date|date:"Y-m-d" }}</span>
+                  {% elif shipment.ata_date %}
+                    <span class="free-days">Free days not set</span>
+                    <span class="secondary-cell">ATA {{ shipment.ata_date|date:"Y-m-d" }}</span>
+                  {% else %}
+                    <span class="free-days">ATA not set</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <div class="button-row">
+                    <a class="row-action" href="{% url 'ui:shipment_detail' pk=shipment.pk %}">Verify docs</a>
+                    <a class="row-action" href="{% url 'ui:shipment_detail' pk=shipment.pk %}">Open file</a>
+                  </div>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <footer class="table-footer">
+        <div class="table-footer-left">
+          <span>Showing {{ showing_start }} to {{ showing_end }} of {{ paginator.count }} entries</span>
+          {% if is_paginated %}
+            <nav class="pagination" aria-label="Shipment pages">
+              {% if page_obj.has_previous %}
+                <a href="?{{ filter_query }}&page={{ page_obj.previous_page_number }}" aria-label="Previous page">‹</a>
+              {% else %}
+                <span class="disabled" aria-hidden="true">‹</span>
+              {% endif %}
+              {% for page_number in paginator.page_range %}
+                {% if page_number == page_obj.number %}
+                  <span class="current-page" aria-current="page">{{ page_number }}</span>
+                {% else %}
+                  <a href="?{{ filter_query }}&page={{ page_number }}">{{ page_number }}</a>
+                {% endif %}
+              {% endfor %}
+              {% if page_obj.has_next %}
+                <a href="?{{ filter_query }}&page={{ page_obj.next_page_number }}" aria-label="Next page">›</a>
+              {% else %}
+                <span class="disabled" aria-hidden="true">›</span>
+              {% endif %}
+            </nav>
+          {% endif %}
+        </div>
+        <form class="page-size-form" method="get" action="{% url 'ui:shipment_list' %}">
+          {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
+          {% if period %}<input type="hidden" name="period" value="{{ period }}">{% endif %}
+          {% if mode %}<input type="hidden" name="mode" value="{{ mode }}">{% endif %}
+          {% if stage %}<input type="hidden" name="stage" value="{{ stage }}">{% endif %}
+          {% if triage %}<input type="hidden" name="triage" value="{{ triage }}">{% endif %}
+          <label for="page-size">Rows per page</label>
+          <select id="page-size" name="page_size" aria-label="Rows per page" onchange="this.form.submit()">
+            {% for option in page_size_options %}
+              <option value="{{ option }}"{% if page_size == option %} selected{% endif %}>{{ option }}</option>
+            {% endfor %}
+          </select>
+        </form>
+      </footer>
+    {% else %}
+      <section class="empty-state">
+        {% if summary.active %}
+          <p class="eyebrow">No matching shipments</p>
+          <h2>No active shipments match these filters</h2>
+          <p>Clear the current search and filters to see the full active shipment list.</p>
+          <a class="button button-secondary" href="{% url 'ui:shipment_list' %}">Reset filters</a>
+        {% else %}
+          <p class="eyebrow">No active shipments</p>
+          <h2>Your control tower is ready</h2>
+          <p>Create a shipment packet and upload its source documents to start verification.</p>
+          <a class="button button-primary" href="{% url 'ui:onboarding_start' %}">Upload shipment packet</a>
+        {% endif %}
+      </section>
+    {% endif %}
+  </section>
+{% endblock %}

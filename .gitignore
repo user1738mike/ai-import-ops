@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Django
+db.sqlite3
+staticfiles/
+media/
+!media/.gitkeep
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Testing / tooling
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+frontend/node_modules/
+node_modules/
+frontend/dist/
+frontend/coverage/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store

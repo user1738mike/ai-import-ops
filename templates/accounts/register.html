@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+
+{% block title %}Create account · AI Import Operations{% endblock %}
+
+{% block content %}
+  <section class="panel form-panel">
+    <p class="eyebrow">Account setup</p>
+    <h1>Create your importer account</h1>
+    <p class="muted">Your company name will prefill the importer on your first shipment.</p>
+    <form method="post" data-loading-label="Creating account…">
+      {% csrf_token %}
+      {{ form.as_p }}
+      <button class="button button-primary" type="submit">Create account</button>
+    </form>
+    <p class="form-footer">Already registered? <a href="{% url 'accounts:login' %}">Sign in</a></p>
+  </section>
+{% endblock %}

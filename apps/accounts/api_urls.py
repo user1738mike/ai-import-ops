@@ -1,0 +1,27 @@
+"""Account JSON API routes."""
+
+from django.urls import include, path
+from rest_framework.routers import DefaultRouter
+
+from apps.accounts.api_views import (
+    AuthCsrfView,
+    AuthLoginView,
+    AuthLogoutView,
+    AuthRegisterView,
+    AuthSessionView,
+    ImporterClientViewSet,
+    WorkspaceViewSet,
+)
+
+router = DefaultRouter()
+router.register("workspaces", WorkspaceViewSet, basename="workspace")
+router.register("importer-clients", ImporterClientViewSet, basename="importer-client")
+
+urlpatterns = [
+    path("auth/csrf/", AuthCsrfView.as_view(), name="auth-csrf"),
+    path("auth/session/", AuthSessionView.as_view(), name="auth-session"),
+    path("auth/login/", AuthLoginView.as_view(), name="auth-login"),
+    path("auth/logout/", AuthLogoutView.as_view(), name="auth-logout"),
+    path("auth/register/", AuthRegisterView.as_view(), name="auth-register"),
+    path("", include(router.urls)),
+]

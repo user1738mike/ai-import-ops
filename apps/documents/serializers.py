@@ -1,0 +1,134 @@
+"""HTTP serializers for document uploads and extraction audit records."""
+
+from rest_framework import serializers
+
+from apps.documents.models import (
+    EXTRACTABLE_DOCUMENT_TYPE_CHOICES,
+    Document,
+    DocumentFieldVerification,
+    ExtractionRun,
+)
+from apps.shipments.models import Shipment
+
+
+class ExtractionRunSerializer(serializers.ModelSerializer):
+    """Expose persisted extracted values together with their provenance."""
+
+    class Meta:
+        model = ExtractionRun
+        fields = ("id", "extractor_used", "fields", "errors", "created_at")
+        read_only_fields = fields
+
+
+class DocumentFieldVerificationSerializer(serializers.ModelSerializer):
+    actor_username = serializers.CharField(
+        source="actor.get_username",
+        read_only=True,
+        allow_null=True,
+    )
+    reviewed_by = serializers.IntegerField(source="actor_id", read_only=True, allow_null=True)
+    reviewed_by_username = serializers.CharField(
+        source="actor.get_username",
+        read_only=True,
+        allow_null=True,
+    )
+    reviewed_at = serializers.DateTimeField(source="created_at", read_only=True)
+
+    class Meta:
+        model = DocumentFieldVerification
+        fields = (
+            "id",
+            "field_name",
+            "status",
+            "extracted_value",
+            "verified_value",
+            "source_page_number",
+            "source_snippet",
+            "bounding_box",
+            "confidence_score",
+            "actor",
+            "actor_username",
+            "reviewed_by",
+            "reviewed_by_username",
+            "reason",
+            "created_at",
+            "reviewed_at",
+        )
+        read_only_fields = fields
+
+
+class DocumentSerializer(serializers.ModelSerializer):
+    """Expose uploaded document identity and its latest extraction snapshot."""
+
+    latest_extraction = serializers.SerializerMethodField()
+    verification_status = serializers.SerializerMethodField()
+    field_verifications = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Document
+        fields = (
+            "id",
+            "shipment",
+            "document_type",
+            "original_filename",
+            "file_hash",
+            "uploaded_by",
+            "uploaded_at",
+            "latest_extraction",
+            "verification_status",
+            "field_verifications",
+        )
+        read_only_fields = fields
+
+    def get_latest_extraction(self, obj: Document) -> dict | None:
+        extraction = obj.extraction_runs.first()
+        if extraction is None:
+            return None
+        return ExtractionRunSerializer(extraction).data
+
+    def get_verification_status(self, obj: Document) -> dict[str, str]:
+        extraction = obj.extraction_runs.first()
+        statuses = (
+            {name: "unconfirmed" for name in extraction.fields} if extraction is not None else {}
+        )
+        for verification in obj.field_verifications.all():
+            statuses[verification.field_name] = verification.status
+        return statuses
+
+    def get_field_verifications(self, obj: Document) -> list[dict]:
+        verifications = obj.field_verifications.select_related("actor")
+        return DocumentFieldVerificationSerializer(verifications, many=True).data
+
+
+class FieldReviewInputSerializer(serializers.Serializer):
+    """Validate a reviewer-entered value and its audit note."""
+
+    verified_value = serializers.JSONField()
+    reason = serializers.CharField(trim_whitespace=True, allow_blank=False, max_length=2000)
+    source_page_number = serializers.IntegerField(required=False, min_value=1)
+    source_snippet = serializers.CharField(required=False, allow_blank=True, max_length=4000)
+
+    def validate_verified_value(self, value):
+        if value is None or isinstance(value, dict | list | bool):
+            raise serializers.ValidationError("Enter a non-empty text or numeric field value.")
+        if isinstance(value, str) and not value.strip():
+            raise serializers.ValidationError("This field may not be blank.")
+        return value
+
+
+class DocumentUploadSerializer(serializers.Serializer):
+    """Validate shipment when standalone, document type, and uploaded PDF inputs."""
+
+    shipment = serializers.PrimaryKeyRelatedField(
+        queryset=Shipment.objects.all(),
+        required=False,
+    )
+    document_type = serializers.ChoiceField(choices=EXTRACTABLE_DOCUMENT_TYPE_CHOICES)
+    file = serializers.FileField()
+
+    def validate_file(self, uploaded_file):
+        if uploaded_file.size < 1:
+            raise serializers.ValidationError("The PDF file is empty.")
+        if not uploaded_file.name.lower().endswith(".pdf"):
+            raise serializers.ValidationError("PDF only files are accepted.")
+        return uploaded_file
