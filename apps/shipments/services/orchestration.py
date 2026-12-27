@@ -89,6 +89,23 @@ def run_check_for_shipment(
             if verification.source_page_number is not None:
                 field["page_number"] = verification.source_page_number
             fields[field_name] = field
+            if verification.unit and field_name == "weight":
+                # The reviewer's unit travels with the weight: the checker
+                # normalizes to kilograms instead of guessing the unit.
+                unit_field = fields.get("weight_unit")
+                if not isinstance(unit_field, dict):
+                    unit_field = {}
+                unit_field = dict(unit_field)
+                unit_field["value"] = verification.unit
+                unit_field["confidence"] = 1.0
+                unit_field["method"] = "manual_review"
+                if not unit_field.get("source_snippet"):
+                    unit_field["source_snippet"] = "Unit asserted by the reviewer."
+                if verification.source_page_number is not None and not unit_field.get(
+                    "page_number"
+                ):
+                    unit_field["page_number"] = verification.source_page_number
+                fields["weight_unit"] = unit_field
 
         field_snapshots[document.document_type] = fields
         document_values[document.document_type] = {

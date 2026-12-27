@@ -14,6 +14,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.compliance.rules.weights import WEIGHT_KG_FACTORS
 from apps.documents.extractors.errors import ExtractionError
 from apps.documents.models import (
     Document,
@@ -25,6 +26,7 @@ from apps.documents.serializers import (
     DocumentSerializer,
     DocumentUploadSerializer,
     FieldReviewInputSerializer,
+    ManualFieldEntrySerializer,
 )
 from apps.documents.services.upload import save_uploaded_document
 from apps.shipments.access import shipments_for_request
@@ -104,6 +106,26 @@ class DocumentFileView(APIView):
         return response
 
 
+WEIGHT_UNIT_FIELD = "weight"
+
+
+def _normalize_unit(field_name: str, unit: str | None) -> str:
+    """Upper-case a reviewer-entered unit and refuse units we cannot convert."""
+    normalized = str(unit or "").strip().upper()
+    if not normalized:
+        return ""
+    if field_name == WEIGHT_UNIT_FIELD and normalized not in WEIGHT_KG_FACTORS:
+        raise ValidationError(
+            {
+                "unit": (
+                    f"{normalized!r} is not a weight unit this engine converts. "
+                    f"Use one of: {', '.join(sorted(WEIGHT_KG_FACTORS))}."
+                )
+            }
+        )
+    return normalized
+
+
 class FieldReviewView(APIView):
     """Append a field-review event and immediately refresh shipment compliance."""
 
@@ -133,12 +155,17 @@ class FieldReviewView(APIView):
             reason = ""
             source_page_number = field.get("page_number")
             source_snippet = field.get("source_snippet") or ""
+            unit_field = (extraction.fields or {}).get("weight_unit") if extraction else None
+            unit = ""
+            if field_name == "weight" and isinstance(unit_field, dict):
+                unit = str(unit_field.get("value") or "").strip().upper()
         else:
             input_serializer = FieldReviewInputSerializer(data=request.data)
             input_serializer.is_valid(raise_exception=True)
             payload = input_serializer.validated_data
             verified_value = payload["verified_value"]
             reason = payload["reason"]
+            unit = _normalize_unit(field_name, payload.get("unit", ""))
             source_page_number = payload.get("source_page_number")
             source_snippet = payload.get("source_snippet", "")
 
@@ -169,6 +196,7 @@ class FieldReviewView(APIView):
                 document=document,
                 field_name=field_name,
                 status=self.review_status,
+                unit=unit,
                 extracted_value=extracted_field.get("value"),
                 verified_value=verified_value,
                 source_page_number=source_page_number,
@@ -225,3 +253,73 @@ class OverrideDiscrepancyView(FieldReviewView):
 
     action = "override"
     requires_mismatch = True
+
+
+class ManualFieldEntryView(APIView):
+    """Record a reviewer-entered value for a scanned or unextractable document.
+
+    This is the only way to give the checker a value it could not read itself:
+    the event is append-only and audited like any other field review, and the
+    shipment's compliance snapshot is refreshed immediately afterwards.
+    """
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(
+        request=ManualFieldEntrySerializer,
+        responses={status.HTTP_201_CREATED: DocumentFieldVerificationSerializer},
+    )
+    def post(self, request, document_id: int):
+        document = get_object_or_404(
+            Document.objects.select_related("shipment").filter(
+                shipment__in=shipments_for_request(request)
+            ),
+            pk=document_id,
+        )
+        serializer = ManualFieldEntrySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        payload = serializer.validated_data
+        field_name = payload["field_name"]
+        from apps.compliance.rules.base import DOCUMENT_FIELD_MAP
+
+        if field_name not in DOCUMENT_FIELD_MAP.get(document.document_type, ()):
+            raise ValidationError(
+                {
+                    "field_name": (
+                        f"{field_name!r} is not a field of a " f"{document.document_type} document."
+                    )
+                }
+            )
+        unit = _normalize_unit(field_name, payload.get("unit", ""))
+
+        latest_extraction = document.extraction_runs.order_by("-created_at", "-pk").first()
+        extracted_field = (
+            latest_extraction.fields.get(field_name) if latest_extraction is not None else None
+        )
+        if not isinstance(extracted_field, dict):
+            extracted_field = {}
+
+        with transaction.atomic():
+            Document.objects.select_for_update().only("pk").get(pk=document.pk)
+            verification = DocumentFieldVerification.objects.create(
+                document=document,
+                field_name=field_name,
+                status=VerificationStatus.MANUAL,
+                unit=unit,
+                extracted_value=extracted_field.get("value"),
+                verified_value=payload["verified_value"],
+                source_page_number=payload.get("source_page_number"),
+                source_snippet=payload.get("source_snippet", "") or "Manual reviewer entry.",
+                confidence_score=1,
+                actor=request.user,
+                reason=payload["reason"],
+            )
+            check_run = run_check_for_shipment(document.shipment)
+
+        return Response(
+            {
+                "verification": DocumentFieldVerificationSerializer(verification).data,
+                "check_run": CheckRunSerializer(check_run).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )

@@ -7,6 +7,7 @@ from apps.documents.views import (
     CorrectFieldView,
     DocumentFileView,
     DocumentUploadView,
+    ManualFieldEntryView,
     OverrideDiscrepancyView,
 )
 
@@ -16,6 +17,11 @@ urlpatterns = [
         "<int:document_id>/file/",
         DocumentFileView.as_view(),
         name="document-file",
+    ),
+    path(
+        "<int:document_id>/fields/manual/",
+        ManualFieldEntryView.as_view(),
+        name="document-field-manual",
     ),
     path(
         "<int:document_id>/fields/<str:field_name>/confirm/",

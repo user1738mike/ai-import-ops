@@ -57,7 +57,8 @@ export interface ShipmentDocument {
 export interface FieldVerification {
   id: number;
   field_name: string;
-  status: "confirmed" | "overridden";
+  status: "confirmed" | "overridden" | "manual";
+  unit?: string;
   extracted_value: unknown;
   verified_value: unknown;
   reviewed_by: number | null;
@@ -76,9 +77,35 @@ export interface ComplianceStatus {
     uploaded: boolean;
     missing: boolean;
   }[];
-  discrepancies: { field_name: string; failures: FailureDetail[] }[];
+  discrepancies: Discrepancy[];
+  unresolved_discrepancy_count: number;
   unextractable_documents: string[];
   ready_for_lodgement: boolean;
+}
+
+export interface DiscrepancyResolution {
+  id: number;
+  resolution_action: "accept_source_a" | "accept_source_b" | "override";
+  accepted_document: string;
+  reason: string;
+  resolved_by: number | null;
+  resolved_by_username: string | null;
+  resolved_at: string;
+}
+
+export interface Discrepancy {
+  /** sha1(code | field_name | sorted document types), stable across re-checks. */
+  finding_key: string;
+  code: string;
+  field_name: string;
+  documents: string[];
+  message: string;
+  values: Record<string, unknown>;
+  severity: string;
+  /** Missing documents and missing fields are repaired, never acknowledged. */
+  resolvable: boolean;
+  unresolved: boolean;
+  resolution: DiscrepancyResolution | null;
 }
 
 export interface FailureDetail {
