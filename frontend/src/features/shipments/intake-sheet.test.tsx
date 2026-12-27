@@ -51,7 +51,7 @@ describe("IntakeSheet", () => {
 
     expect(await screen.findByText("commercial_invoice_good.pdf")).toBeInTheDocument();
     expect(screen.getByText("packing_list_good.pdf")).toBeInTheDocument();
-    expect(screen.getByText("Documents · 2")).toBeInTheDocument();
+    expect(screen.getByText("2/12")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Create packet and audit" }));
 
@@ -112,6 +112,6 @@ describe("IntakeSheet", () => {
     await user.click(screen.getByRole("button", { name: "Remove invoice.pdf" }));
 
     expect(screen.queryByText("invoice.pdf")).not.toBeInTheDocument();
-    expect(screen.getByText("Documents · 0")).toBeInTheDocument();
+    expect(screen.getByText("0/12")).toBeInTheDocument();
   });
 });

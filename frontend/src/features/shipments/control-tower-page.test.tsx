@@ -11,6 +11,7 @@ import { ControlTowerPage } from "./control-tower-page";
 const apiMocks = vi.hoisted(() => ({
   getShipmentPage: vi.fn(),
   getShipmentSummary: vi.fn(),
+  getShipmentFacets: vi.fn(),
   exportShipmentsCsv: vi.fn(),
 }));
 
@@ -82,6 +83,7 @@ function page(overrides: Partial<ShipmentListResponse> = {}): ShipmentListRespon
       transport_mode: "",
       port_of_discharge: "",
       clearance_stage: "",
+      importer_client: "",
     },
     results: [shipment()],
     ...overrides,
@@ -105,30 +107,35 @@ describe("ControlTowerPage", () => {
   beforeEach(() => {
     apiMocks.getShipmentSummary.mockResolvedValue({ counts, filters: {}, generated_at: "" });
     apiMocks.getShipmentPage.mockResolvedValue(page());
+    apiMocks.getShipmentFacets.mockResolvedValue({
+      ports_of_discharge: [{ code: "KEMBA", shipments: 1 }],
+      transport_modes: [{ value: "sea", label: "Sea", shipments: 1 }],
+      clearance_stages: [{ value: "packet_received", label: "Packet received", shipments: 1 }],
+      generated_at: "2026-12-26T08:00:00Z",
+    });
     apiMocks.exportShipmentsCsv.mockResolvedValue(new Blob(["a,b"], { type: "text/csv" }));
   });
 
-  it("renders the triage counts and the audited rows", async () => {
+  it("renders the triage strip and the audited rows", async () => {
     renderTower();
 
     expect(await screen.findByText("SHP-2026-0007")).toBeInTheDocument();
-    const tabs = screen.getByRole("tablist");
     const expected = [
-      ["All active", "12"],
-      ["Missing paperwork", "4"],
-      ["Data mismatches", "3"],
-      ["Demurrage risk", "2"],
-      ["Ready to lodge", "5"],
+      ["All Active", "12"],
+      ["Missing Paperwork", "4"],
+      ["Data Mismatches", "3"],
+      ["Demurrage Risk ≤48h", "2"],
+      ["Ready to Lodge", "5"],
     ] as const;
     for (const [label, count] of expected) {
-      const tab = within(tabs).getByRole("tab", { name: new RegExp(label) });
-      expect(within(tab).getByText(count)).toBeInTheDocument();
+      const card = screen.getByRole("button", { name: new RegExp(label) });
+      await waitFor(() => expect(within(card).getByText(count)).toBeInTheDocument());
     }
 
     expect(screen.getByText("MSKU9048210")).toBeInTheDocument();
-    expect(screen.getByText("2d left")).toBeInTheDocument();
-    expect(screen.getByText("1 mismatch")).toBeInTheDocument();
-    expect(screen.getByText("Blocked")).toBeInTheDocument();
+    expect(screen.getByText("2d Free Left")).toBeInTheDocument();
+    expect(screen.getByText("1 Mismatch")).toBeInTheDocument();
+    expect(screen.getByText("Verify Docs")).toBeInTheDocument();
     expect(screen.getByText("Showing 1–1 of 12")).toBeInTheDocument();
     expect(apiMocks.getShipmentPage).toHaveBeenCalledWith(
       expect.objectContaining({ status: "all", page: 1, page_size: 25 }),
@@ -136,12 +143,13 @@ describe("ControlTowerPage", () => {
     );
   });
 
-  it("refetches the register when a bucket is selected", async () => {
+  it("refetches the register when a triage card is selected, and clears on a second click", async () => {
     const user = userEvent.setup();
     renderTower();
     await screen.findByText("SHP-2026-0007");
 
-    await user.click(screen.getByRole("tab", { name: /Missing paperwork/ }));
+    const card = screen.getByRole("button", { name: /Missing Paperwork/ });
+    await user.click(card);
 
     await waitFor(() =>
       expect(apiMocks.getShipmentPage).toHaveBeenLastCalledWith(
@@ -149,26 +157,15 @@ describe("ControlTowerPage", () => {
         expect.anything(),
       ),
     );
-  });
 
-  it("debounces the search term before querying", async () => {
-    const user = userEvent.setup();
-    renderTower();
-    await screen.findByText("SHP-2026-0007");
-    apiMocks.getShipmentPage.mockClear();
+    await user.click(card);
 
-    await user.type(screen.getByLabelText("Search shipments"), "MSKU");
-
-    expect(apiMocks.getShipmentPage).not.toHaveBeenCalled();
-    await waitFor(
-      () =>
-        expect(apiMocks.getShipmentPage).toHaveBeenCalledWith(
-          expect.objectContaining({ search: "MSKU" }),
-          expect.anything(),
-        ),
-      { timeout: 2000 },
+    await waitFor(() =>
+      expect(apiMocks.getShipmentPage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: "all" }),
+        expect.anything(),
+      ),
     );
-    expect(apiMocks.getShipmentPage).toHaveBeenCalledTimes(1);
   });
 
   it("surfaces the server error with a working retry", async () => {
@@ -179,7 +176,7 @@ describe("ControlTowerPage", () => {
     expect(await screen.findByText("Authentication credentials were not provided.")).toBeInTheDocument();
     apiMocks.getShipmentPage.mockClear();
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: "Retry Request" }));
 
     await waitFor(() => expect(apiMocks.getShipmentPage).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("SHP-2026-0007")).toBeInTheDocument();
@@ -238,7 +235,7 @@ describe("ControlTowerPage", () => {
 
     await waitFor(() =>
       expect(apiMocks.exportShipmentsCsv).toHaveBeenCalledWith(
-        expect.objectContaining({ status: "all", search: "" }),
+        expect.objectContaining({ status: "all" }),
       ),
     );
   });

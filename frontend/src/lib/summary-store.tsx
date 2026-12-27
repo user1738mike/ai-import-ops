@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 
 import { getShipmentSummary } from "./api";
 import type { TriageCounts } from "./types";
+import { useClientFilter } from "./workspace-store";
 
 export const emptyCounts: TriageCounts = {
   all_active: 0,
@@ -25,6 +26,7 @@ const SummaryContext = createContext<SummaryState | null>(null);
  * can never disagree with the list it points at.
  */
 export function SummaryProvider({ children }: { children: ReactNode }) {
+  const { clientFilter } = useClientFilter();
   const [counts, setCounts] = useState<TriageCounts>(emptyCounts);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -35,7 +37,7 @@ export function SummaryProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
-    getShipmentSummary(controller.signal)
+    getShipmentSummary({ importer_client: clientFilter?.id ?? null }, controller.signal)
       .then((response) => {
         setCounts(response.counts);
         setError(null);
@@ -50,7 +52,7 @@ export function SummaryProvider({ children }: { children: ReactNode }) {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [nonce]);
+  }, [clientFilter?.id, nonce]);
 
   const value = useMemo<SummaryState>(
     () => ({ counts, loading, error, refresh }),

@@ -15,7 +15,7 @@ export const PopoverContent = forwardRef<
     <PopoverPrimitive.Content
       align={align}
       className={cn(
-        "z-50 w-72 rounded-md border border-slate-200 bg-white p-1 text-slate-900 shadow-lg outline-none",
+        "z-50 w-72 rounded-md border border-stone-200 bg-white p-1 text-stone-900 shadow-[0_10px_30px_rgba(28,25,23,0.08)] outline-none",
         className,
       )}
       ref={ref}

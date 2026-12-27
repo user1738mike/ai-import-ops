@@ -17,6 +17,7 @@ from apps.shipments.views import (
     ShipmentExportCsvView,
     ShipmentExportPackView,
     ShipmentExportView,
+    ShipmentFacetsView,
     ShipmentIngestView,
     ShipmentStageView,
     ShipmentSummaryView,
@@ -28,6 +29,7 @@ shipment_router.register("", ShipmentViewSet, basename="shipment")
 
 urlpatterns = [
     path("summary/", ShipmentSummaryView.as_view(), name="shipment-summary"),
+    path("facets/", ShipmentFacetsView.as_view(), name="shipment-facets"),
     path("export/", ShipmentExportView.as_view(), name="shipment-export"),
     path("ingest/", ShipmentIngestView.as_view(), name="shipment-ingest"),
     path(

@@ -1,9 +1,12 @@
 import { FileText, Loader2, Plus, Trash2, UploadCloud } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
+import { Mono } from "../../components/data/mono";
 import { Alert } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
+import { DateField } from "../../components/ui/date-field";
 import { Input } from "../../components/ui/input";
+import { NumberInput } from "../../components/ui/number-input";
 import { Label } from "../../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Sheet } from "../../components/ui/sheet";
@@ -41,6 +44,8 @@ function guessDocumentType(filename: string): DocumentType {
   }
   return "commercial_invoice";
 }
+
+const MAX_DOCUMENTS = 12;
 
 interface QueuedFile {
   key: string;
@@ -105,7 +110,16 @@ export function IntakeSheet({ open, onOpenChange, onIngested }: IntakeSheetProps
 
   function addFiles(fileList: FileList | null) {
     if (!fileList?.length) return;
-    const additions = Array.from(fileList).map((file, index) => ({
+    const room = MAX_DOCUMENTS - queue.length;
+    if (room <= 0) {
+      setError(`A packet holds at most ${MAX_DOCUMENTS} documents. Remove one to add another.`);
+      return;
+    }
+    const chosen = Array.from(fileList).slice(0, room);
+    if (chosen.length < fileList.length) {
+      setError(`Only ${room} more document${room === 1 ? "" : "s"} fit in this packet.`);
+    }
+    const additions = chosen.map((file, index) => ({
       key: `${file.name}-${file.size}-${Date.now()}-${index}`,
       file,
       documentType: guessDocumentType(file.name),
@@ -199,7 +213,7 @@ export function IntakeSheet({ open, onOpenChange, onIngested }: IntakeSheetProps
         ) : null}
 
         <section className="space-y-2">
-          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
             Shipment
           </h3>
           <div className="grid grid-cols-2 gap-2">
@@ -312,23 +326,21 @@ export function IntakeSheet({ open, onOpenChange, onIngested }: IntakeSheetProps
               />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="intake-ata">ATA</Label>
-              <Input
-                id="intake-ata"
-                onChange={(event) => setMeta({ ...meta, ataDate: event.currentTarget.value })}
-                type="date"
+              <Label htmlFor="intake-ata">ATA · actual arrival</Label>
+              <DateField
+                ariaLabel="ATA · actual arrival"
+                onChange={(value) => setMeta({ ...meta, ataDate: value })}
+                placeholder="Select actual arrival"
                 value={meta.ataDate}
               />
             </div>
             <div className="space-y-1">
               <Label htmlFor="intake-free-days">Free days allowed</Label>
-              <Input
-                className="tabular-nums"
-                id="intake-free-days"
-                min={0}
-                onChange={(event) => setMeta({ ...meta, freeDays: event.currentTarget.value })}
-                placeholder="Route default (4 sea / 2 air)"
-                type="number"
+              <NumberInput
+                aria-label="Free days allowed"
+                decimals={0}
+                onValueChange={(value) => setMeta({ ...meta, freeDays: value })}
+                placeholder="Route default"
                 value={meta.freeDays}
               />
             </div>
@@ -337,8 +349,11 @@ export function IntakeSheet({ open, onOpenChange, onIngested }: IntakeSheetProps
 
         <section className="space-y-2">
           <div className="flex items-center justify-between">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Documents · {queue.length}
+            <h3 className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+              Documents
+              <Mono className="rounded border border-stone-200 bg-stone-50 px-1.5 py-0.5 text-[10px] text-stone-600">
+                {queue.length}/{MAX_DOCUMENTS}
+              </Mono>
             </h3>
             {queue.length ? (
               <Button onClick={() => setQueue([])} size="small" variant="ghost">
@@ -347,15 +362,15 @@ export function IntakeSheet({ open, onOpenChange, onIngested }: IntakeSheetProps
             ) : null}
           </div>
           <label
-            className="flex cursor-pointer flex-col items-center gap-1.5 rounded-md border border-dashed border-slate-300 bg-slate-50 px-3 py-6 text-center transition-colors hover:border-indigo-400 hover:bg-indigo-50/40"
+            className="flex cursor-pointer flex-col items-center gap-1.5 rounded-md border border-dashed border-stone-300 bg-stone-50 px-3 py-6 text-center transition-colors hover:border-stone-400 hover:bg-stone-100 focus-within:border-indigo-600 focus-within:ring-2 focus-within:ring-indigo-600/20"
             htmlFor={fileInputId}
           >
-            <UploadCloud aria-hidden="true" className="h-5 w-5 text-slate-400" />
-            <span className="text-[13px] font-medium text-slate-700">
+            <UploadCloud aria-hidden="true" className="h-5 w-5 text-stone-400" />
+            <span className="text-[13px] font-medium text-stone-700">
               Choose the packet PDFs
             </span>
-            <span className="text-[11px] text-slate-500">
-              PDF only until OCR lands · 25 MB per file · up to 12 documents
+            <span className="text-[11px] text-stone-500">
+              PDF only until OCR lands · 25 MB per file · up to {MAX_DOCUMENTS} documents
             </span>
             <Input
               accept="application/pdf,.pdf"
@@ -374,15 +389,15 @@ export function IntakeSheet({ open, onOpenChange, onIngested }: IntakeSheetProps
             <ul className="space-y-1.5">
               {queue.map((item) => (
                 <li
-                  className="flex items-center gap-2 rounded-md border border-slate-200 bg-white px-2 py-1.5"
+                  className="flex items-center gap-2 rounded-md border border-stone-200 bg-stone-50/60 px-2 py-1.5"
                   key={item.key}
                 >
-                  <FileText aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-400" />
+                  <FileText aria-hidden="true" className="h-4 w-4 shrink-0 text-stone-400" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-mono text-[11px] text-slate-700">
+                    <span className="block truncate font-mono text-[11px] text-stone-700">
                       {item.file.name}
                     </span>
-                    <span className="block font-mono text-[10px] tabular-nums text-slate-400">
+                    <span className="block font-mono text-[10px] tabular-nums text-stone-400">
                       {Math.max(1, Math.round(item.file.size / 1024))} KB
                     </span>
                   </span>
@@ -423,7 +438,7 @@ export function IntakeSheet({ open, onOpenChange, onIngested }: IntakeSheetProps
               ))}
             </ul>
           ) : (
-            <p className="flex items-center gap-1.5 px-0.5 text-[12px] text-slate-500">
+            <p className="flex items-center gap-1.5 px-0.5 text-[12px] text-stone-500">
               <Plus aria-hidden="true" className="h-3.5 w-3.5" />
               Each file needs exactly one canonical document type before the packet can be
               filed.

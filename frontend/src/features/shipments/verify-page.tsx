@@ -1,7 +1,6 @@
 import {
   ArrowLeftRight,
   Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   FileText,
@@ -11,26 +10,33 @@ import {
   RotateCcw,
   RotateCw,
   ShieldCheck,
+  UploadCloud,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { Document as PdfDocument, Page, pdfjs } from "react-pdf";
+import "react-pdf/dist/Page/AnnotationLayer.css";
+import "react-pdf/dist/Page/TextLayer.css";
 
 import { Mono } from "../../components/data/mono";
-import { StatusPill } from "../../components/data/status-pill";
+import { StatusPill, type PillTone } from "../../components/data/status-pill";
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "../../components/ui/accordion";
 import { Alert } from "../../components/ui/alert";
+import { BorderBeam } from "../../components/ui/border-beam";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
-import { Textarea } from "../../components/ui/textarea";
 import { addManualField, resolveDiscrepancy, reviewField } from "../../lib/api";
 import type { Discrepancy, FieldVerification, ShipmentDocument } from "../../lib/types";
 import { documentTypeLabel, formatTimestamp } from "../../lib/utils";
 import type { ShipmentFileContext } from "./shipment-file-shell";
-import "react-pdf/dist/Page/AnnotationLayer.css";
-import "react-pdf/dist/Page/TextLayer.css";
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   "pdfjs-dist/build/pdf.worker.min.mjs",
@@ -40,6 +46,36 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
 type FieldFilter = "all" | "needs_review" | "unconfirmed" | "manual";
 
 const ZOOM_STEPS = [0.75, 1, 1.25, 1.5];
+const LOW_CONFIDENCE = 0.6;
+
+const RULE_LABELS: Record<string, string> = {
+  gross_weight_mismatch: "WEIGHT MISMATCH · KG",
+  declared_value_mismatch: "TOTAL VALUE MISMATCH",
+  declared_currency_mismatch: "CURRENCY CONFLICT",
+  incoterm_mismatch: "INCOTERMS MISMATCH",
+  package_count_mismatch: "PACKAGE COUNT MISMATCH",
+  missing_document: "MISSING DOCUMENT",
+  missing_transport_document: "MISSING TRANSPORT DOCUMENT",
+  missing_field: "MISSING FIELD",
+  field_missing: "MISSING FIELD",
+  missing_weight_unit: "MISSING WEIGHT UNIT",
+  hs_code_invalid: "HS CODE INVALID",
+  invoice_reference_missing: "INVOICE REFERENCE MISSING",
+  mismatch: "FIELD MISMATCH",
+  field_mismatch: "FIELD MISMATCH",
+};
+
+function ruleLabel(discrepancy: Discrepancy): string {
+  const known = RULE_LABELS[discrepancy.code];
+  const field = discrepancy.field_name.replaceAll("_", " ").toUpperCase();
+  if (known) {
+    // A generic field mismatch still needs the field it was raised on.
+    return discrepancy.code === "mismatch" || discrepancy.code === "field_mismatch"
+      ? `${field} ${known}`
+      : known;
+  }
+  return `${discrepancy.code.replaceAll("_", " ").toUpperCase()}${field ? ` · ${field}` : ""}`;
+}
 
 function latestReview(document: ShipmentDocument, fieldName: string): FieldVerification | null {
   const reviews = (document.field_verifications ?? []).filter(
@@ -49,18 +85,23 @@ function latestReview(document: ShipmentDocument, fieldName: string): FieldVerif
 }
 
 function verificationStatus(document: ShipmentDocument, fieldName: string): string {
-  return latestReview(document, fieldName)?.status ?? document.verification_status?.[fieldName] ?? "unconfirmed";
+  return (
+    latestReview(document, fieldName)?.status ??
+    document.verification_status?.[fieldName] ??
+    "unconfirmed"
+  );
 }
 
-function statusTone(status: string) {
-  if (status === "confirmed") return "emerald" as const;
-  if (status === "overridden") return "red" as const;
-  if (status === "manual") return "indigo" as const;
-  return "amber" as const;
+function statusTone(status: string): PillTone {
+  if (status === "confirmed") return "emerald";
+  if (status === "overridden") return "red";
+  if (status === "manual") return "indigo";
+  return "amber";
 }
 
-function statusLabel(status: string) {
+function statusLabel(status: string): string {
   if (status === "confirmed") return "Confirmed";
+  if (status === "corrected") return "Corrected";
   if (status === "overridden") return "Overridden";
   if (status === "manual") return "Manual";
   return "Unconfirmed";
@@ -68,7 +109,7 @@ function statusLabel(status: string) {
 
 /** 50/50 workbench: the source PDF on the left, the audit verdict on the right. */
 export function VerifyPage() {
-  const { shipment, status, refresh } = useOutletContext<ShipmentFileContext>();
+  const { shipment, status, refresh, openUpload } = useOutletContext<ShipmentFileContext>();
   const [selectedDocumentId, setSelectedDocumentId] = useState<number | null>(
     shipment.documents[0]?.id ?? null,
   );
@@ -76,10 +117,11 @@ export function VerifyPage() {
   const [pageCount, setPageCount] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
-  const [pdfWidth, setPdfWidth] = useState<number | null>(null);
+  const [fitWidth, setFitWidth] = useState<number | null>(null);
   const [pinned, setPinned] = useState<{ field: string; page: number } | null>(null);
   const [fieldFilter, setFieldFilter] = useState<FieldFilter>("all");
   const [selectedField, setSelectedField] = useState(0);
+  const [focusedDiscrepancy, setFocusedDiscrepancy] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -87,6 +129,7 @@ export function VerifyPage() {
   const [editUnit, setEditUnit] = useState("");
   const [editReason, setEditReason] = useState("");
   const [overrideReason, setOverrideReason] = useState<Record<string, string>>({});
+  const [overrideOpen, setOverrideOpen] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [manual, setManual] = useState({
     field_name: "",
@@ -99,9 +142,20 @@ export function VerifyPage() {
 
   const selectedDocument =
     shipment.documents.find((document) => document.id === selectedDocumentId) ?? null;
+
   const fields = useMemo(
     () => Object.entries(selectedDocument?.latest_extraction?.fields ?? {}),
     [selectedDocument],
+  );
+
+  const discrepancies = useMemo(() => status?.discrepancies ?? [], [status]);
+  const openDiscrepancies = useMemo(
+    () => discrepancies.filter((item) => item.unresolved),
+    [discrepancies],
+  );
+  const resolvedDiscrepancies = useMemo(
+    () => discrepancies.filter((item) => !item.unresolved),
+    [discrepancies],
   );
 
   const filteredFields = useMemo(() => {
@@ -111,45 +165,21 @@ export function VerifyPage() {
       if (fieldFilter === "unconfirmed") return verification === "unconfirmed";
       if (fieldFilter === "manual") return verification === "manual";
       if (fieldFilter === "needs_review") {
-        return verification === "unconfirmed" || field.value === null || field.confidence < 0.6;
+        return verification === "unconfirmed" || field.value === null || field.confidence < LOW_CONFIDENCE;
       }
       return true;
     });
   }, [fieldFilter, fields, selectedDocument]);
 
-  const discrepancies = status?.discrepancies ?? [];
-  const openDiscrepancies = discrepancies.filter((item) => item.unresolved);
-  const resolvedDiscrepancies = discrepancies.filter((item) => !item.unresolved);
-
-  const jumpTo = useCallback(
-    (documentId: number, fieldName: string, pageNumber: number | null) => {
-      setSelectedDocumentId(documentId);
-      if (pageNumber && pageNumber >= 1) {
-        setPage(pageNumber);
-        setPinned({ field: fieldName, page: pageNumber });
-      }
-    },
-    [],
-  );
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      const target = event.target as HTMLElement | null;
-      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
-      if (event.key.toLowerCase() === "j") {
-        setSelectedField((current) => Math.min(filteredFields.length - 1, current + 1));
-      } else if (event.key.toLowerCase() === "k") {
-        setSelectedField((current) => Math.max(0, current - 1));
-      } else if (event.key === "Enter" && filteredFields[selectedField]) {
-        const [fieldName] = filteredFields[selectedField];
-        if (selectedDocument) void confirmField(fieldName);
-      }
+  const jumpTo = useCallback((documentId: number, fieldName: string, pageNumber: number | null) => {
+    setSelectedDocumentId(documentId);
+    if (pageNumber && pageNumber >= 1) {
+      setPage(pageNumber);
+      setPinned({ field: fieldName, page: pageNumber });
     }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  });
+  }, []);
 
-  async function confirmField(fieldName: string) {
+  const confirmField = useCallback(async (fieldName: string) => {
     if (!selectedDocument) return;
     setBusy(`confirm:${fieldName}`);
     setError(null);
@@ -161,7 +191,7 @@ export function VerifyPage() {
     } finally {
       setBusy(null);
     }
-  }
+  }, [refresh, selectedDocument]);
 
   async function saveField(fieldName: string, action: "correct" | "override") {
     if (!selectedDocument) return;
@@ -213,7 +243,10 @@ export function VerifyPage() {
     }
   }
 
-  async function resolve(discrepancy: Discrepancy, action: "accept_source_a" | "accept_source_b" | "override") {
+  async function resolve(
+    discrepancy: Discrepancy,
+    action: "accept_source_a" | "accept_source_b" | "override",
+  ) {
     const reason = overrideReason[discrepancy.finding_key]?.trim() ?? "";
     if (action === "override" && !reason) {
       setError("An override needs a written reason before it can be recorded.");
@@ -227,13 +260,43 @@ export function VerifyPage() {
         ...(action === "override" ? { reason } : {}),
       });
       setOverrideReason((current) => ({ ...current, [discrepancy.finding_key]: "" }));
+      setOverrideOpen(null);
       refresh();
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Could not record the resolution.");
+      setError(
+        requestError instanceof Error ? requestError.message : "Could not record the resolution.",
+      );
     } finally {
       setBusy(null);
     }
   }
+
+  // J / K move the inspector selection; Enter confirms the selected field.
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      if (target?.isContentEditable) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "j") {
+        event.preventDefault();
+        setSelectedField((current) => Math.min(filteredFields.length - 1, current + 1));
+      } else if (key === "k") {
+        event.preventDefault();
+        setSelectedField((current) => Math.max(0, current - 1));
+      } else if (event.key === "Enter" && filteredFields[selectedField]) {
+        const [fieldName] = filteredFields[selectedField]!;
+        if (!selectedDocument || editing === fieldName) return;
+        if (verificationStatus(selectedDocument, fieldName) !== "confirmed") {
+          event.preventDefault();
+          void confirmField(fieldName);
+        }
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmField, editing, filteredFields, selectedDocument, selectedField]);
 
   const auditEvents = useMemo(() => {
     const events: {
@@ -258,105 +321,126 @@ export function VerifyPage() {
         });
       }
     }
-    for (const resolution of status?.discrepancies ?? []) {
-      if (!resolution.resolution) continue;
+    for (const discrepancy of discrepancies) {
+      if (!discrepancy.resolution) continue;
       events.push({
-        key: `resolution-${resolution.resolution.id}`,
-        at: resolution.resolution.resolved_at,
-        actor: resolution.resolution.resolved_by_username ?? "system",
-        action: resolution.resolution.resolution_action,
-        subject: `${resolution.field_name.replaceAll("_", " ")} · ${resolution.finding_key.slice(0, 8)}`,
-        change: resolution.resolution.accepted_document
-          ? `accepted ${documentTypeLabel(resolution.resolution.accepted_document)}`
+        key: `resolution-${discrepancy.resolution.id}`,
+        at: discrepancy.resolution.resolved_at,
+        actor: discrepancy.resolution.resolved_by_username ?? "system",
+        action: discrepancy.resolution.resolution_action,
+        subject: `${discrepancy.field_name.replaceAll("_", " ")} · ${discrepancy.finding_key.slice(0, 8)}`,
+        change: discrepancy.resolution.accepted_document
+          ? `accepted ${documentTypeLabel(discrepancy.resolution.accepted_document)}`
           : "manual override",
-        reason: resolution.resolution.reason,
+        reason: discrepancy.resolution.reason,
       });
     }
     return events.sort((left, right) => right.at.localeCompare(left.at));
-  }, [shipment.documents, status]);
+  }, [discrepancies, shipment.documents]);
+
+  /** First unresolved card wears the beam until the reviewer focuses another. */
+  const beamKey = focusedDiscrepancy ?? openDiscrepancies[0]?.finding_key ?? null;
 
   return (
-    <div className="grid min-h-[calc(100vh-148px)] grid-cols-1 overflow-hidden lg:grid-cols-2">
-      <section aria-label="Source document" className="flex min-h-0 flex-col border-b border-stone-200 lg:border-b-0 lg:border-r">
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-stone-200 bg-white px-2 py-1">
+    <div className="grid grid-cols-1 overflow-hidden lg:h-[calc(100vh-148px)] lg:grid-cols-2">
+      {/* ------------------------------------------------ Left: source anchor */}
+      <section
+        aria-label="Source document"
+        className="flex min-h-[70vh] flex-col border-b border-stone-200 lg:min-h-0 lg:border-b-0 lg:border-r"
+      >
+        <div className="flex items-center gap-1 overflow-x-auto border-b border-stone-200 bg-stone-100 px-2 py-1.5">
           {shipment.documents.map((document) => {
             const active = document.id === selectedDocumentId;
             const hasDiscrepancy = openDiscrepancies.some((item) =>
               item.documents.includes(document.document_type),
             );
-            const unreadable = shipment.audit_status.unextractable_document_types.includes(
-              document.document_type,
-            );
+            const unreadable =
+              shipment.audit_status.unextractable_document_types.includes(document.document_type) ||
+              (document.latest_extraction
+                ? document.latest_extraction.extractor_used !== "llm" &&
+                  document.latest_extraction.extractor_used !== "manual"
+                : false);
+            const dot = hasDiscrepancy
+              ? "bg-red-500"
+              : unreadable
+                ? "bg-amber-500"
+                : "bg-emerald-500";
             return (
-              <Button
-                className={active ? "bg-indigo-50 text-indigo-800" : ""}
+              <button
+                aria-pressed={active}
+                className={[
+                  "inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
+                  active
+                    ? "bg-white text-stone-900 shadow-[0_1px_2px_rgba(28,25,23,0.06)] ring-1 ring-stone-200"
+                    : "text-stone-600 hover:bg-white/70 hover:text-stone-900",
+                ].join(" ")}
                 key={document.id}
                 onClick={() => {
                   setSelectedDocumentId(document.id);
                   setPage(1);
                   setPinned(null);
                 }}
-                size="small"
-                variant={active ? "subtle" : "ghost"}
+                title={`${documentTypeLabel(document.document_type)} · ${document.original_filename}`}
+                type="button"
               >
-                <span
-                  aria-hidden="true"
-                  className={[
-                    "h-1.5 w-1.5 rounded-full",
-                    unreadable ? "bg-amber-500" : hasDiscrepancy ? "bg-red-500" : "bg-emerald-500",
-                  ].join(" ")}
-                />
+                <span aria-hidden="true" className={["size-1.5 rounded-full", dot].join(" ")} />
                 {documentTypeLabel(document.document_type)}
-              </Button>
+              </button>
             );
           })}
           {shipment.documents.length === 0 ? (
-            <span className="px-2 py-1 text-[12px] text-stone-500">No documents filed</span>
+            <span className="px-2 py-1 text-[11px] text-stone-500">No documents filed</span>
           ) : null}
         </div>
 
         {selectedDocument ? (
           <>
-            <div className="flex flex-wrap items-center gap-1 border-b border-stone-200 bg-white px-2 py-1.5">
+            <div className="flex flex-wrap items-center gap-0.5 border-b border-stone-200 bg-white px-3 py-1.5">
               <Button
                 aria-label="Previous page"
                 disabled={page <= 1}
                 onClick={() => setPage((value) => Math.max(1, value - 1))}
-                size="icon"
+                size="icon-xs"
                 variant="ghost"
               >
                 <ChevronLeft aria-hidden="true" />
               </Button>
-              <span className="font-mono text-[11px] tabular-nums text-stone-600">
+              <span className="px-1 font-mono text-[11px] tabular-nums text-stone-600">
                 Page {page} of {pageCount || "—"}
               </span>
               <Button
                 aria-label="Next page"
                 disabled={pageCount > 0 && page >= pageCount}
                 onClick={() => setPage((value) => Math.min(pageCount || value + 1, value + 1))}
-                size="icon"
+                size="icon-xs"
                 variant="ghost"
               >
                 <ChevronRight aria-hidden="true" />
               </Button>
-              <span className="mx-1 h-5 w-px bg-stone-200" />
+              <span aria-hidden="true" className="mx-1 h-4 w-px bg-stone-200" />
               <Button
                 aria-label="Zoom out"
-                disabled={zoom <= ZOOM_STEPS[0]!}
-                onClick={() => setZoom((value) => Math.max(ZOOM_STEPS[0]!, value - 0.25))}
-                size="icon"
+                disabled={zoom <= ZOOM_STEPS[0]! && fitWidth === null}
+                onClick={() => {
+                  setFitWidth(null);
+                  setZoom((value) => Math.max(ZOOM_STEPS[0]!, value - 0.25));
+                }}
+                size="icon-xs"
                 variant="ghost"
               >
                 <ZoomOut aria-hidden="true" />
               </Button>
-              <span className="w-10 text-center font-mono text-[11px] tabular-nums text-stone-500">
-                {Math.round(zoom * 100)}%
+              <span className="w-9 text-center font-mono text-[11px] tabular-nums text-stone-500">
+                {fitWidth ? "Fit" : `${Math.round(zoom * 100)}%`}
               </span>
               <Button
                 aria-label="Zoom in"
-                disabled={zoom >= ZOOM_STEPS[3]!}
-                onClick={() => setZoom((value) => Math.min(ZOOM_STEPS[3]!, value + 0.25))}
-                size="icon"
+                disabled={zoom >= ZOOM_STEPS[3]! && fitWidth === null}
+                onClick={() => {
+                  setFitWidth(null);
+                  setZoom((value) => Math.min(ZOOM_STEPS[3]!, value + 0.25));
+                }}
+                size="icon-xs"
                 variant="ghost"
               >
                 <ZoomIn aria-hidden="true" />
@@ -366,11 +450,11 @@ export function VerifyPage() {
                 onClick={() => {
                   const width = canvasRef.current?.clientWidth ?? 0;
                   if (width > 0) {
-                    setPdfWidth(width - 32);
+                    setFitWidth(width - 32);
                     setZoom(1);
                   }
                 }}
-                size="icon"
+                size="icon-xs"
                 variant="ghost"
               >
                 <Maximize2 aria-hidden="true" />
@@ -378,7 +462,7 @@ export function VerifyPage() {
               <Button
                 aria-label="Rotate 90 degrees"
                 onClick={() => setRotation((value) => (value + 90) % 360)}
-                size="icon"
+                size="icon-xs"
                 variant="ghost"
               >
                 <RotateCw aria-hidden="true" />
@@ -387,7 +471,7 @@ export function VerifyPage() {
                 aria-label="Reset rotation"
                 disabled={rotation === 0}
                 onClick={() => setRotation(0)}
-                size="icon"
+                size="icon-xs"
                 variant="ghost"
               >
                 <RotateCcw aria-hidden="true" />
@@ -398,229 +482,328 @@ export function VerifyPage() {
                 rel="noreferrer"
                 target="_blank"
               >
-                <FileText aria-hidden="true" className="h-3.5 w-3.5" />
-                Open raw file
+                <FileText aria-hidden="true" className="size-3.5" />
+                Open Raw File
               </a>
             </div>
+
             {pinned ? (
-              <div className="border-b border-stone-200 bg-indigo-50/70 px-2 py-1">
-                <StatusPill tone="indigo">
+              <div className="border-b border-stone-200 bg-white px-3 py-1">
+                <button
+                  className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold tracking-tight text-indigo-800 transition-colors hover:bg-indigo-100"
+                  onClick={() => setPage(pinned.page)}
+                  type="button"
+                >
                   Pinned: {pinned.field.replaceAll("_", " ")} · Page {pinned.page}
-                </StatusPill>
+                </button>
               </div>
             ) : null}
-            <div
-              className="flex-1 overflow-auto bg-stone-200/70 p-4"
-              ref={canvasRef}
-            >
-              <div className="flex justify-center">
-                <PdfDocument
-                  file={{ url: `/api/documents/${selectedDocument.id}/file/` }}
-                  loading={<p className="p-6 text-[13px] text-stone-600">Rendering source PDF…</p>}
-                  onLoadError={(pdfError) => setError(pdfError.message)}
-                  onLoadSuccess={({ numPages }) => {
-                    setPageCount(numPages);
-                    setPage((value) => Math.min(value, numPages));
-                  }}
-                  options={{ withCredentials: true }}
-                >
-                  <Page
-                    pageNumber={page}
-                    rotate={rotation}
-                    scale={pdfWidth ? undefined : zoom}
-                    width={pdfWidth ?? undefined}
-                  />
-                </PdfDocument>
-              </div>
+
+            <div className="pdf-canvas flex flex-1 justify-center overflow-auto bg-stone-200/70 p-4" ref={canvasRef}>
+              <PdfDocument
+                file={{ url: `/api/documents/${selectedDocument.id}/file/` }}
+                loading={
+                  <p className="flex items-center gap-2 p-6 text-[12px] text-stone-600" role="status">
+                    <Loader2 aria-hidden="true" className="size-4 animate-spin text-indigo-600" />
+                    Rendering source PDF…
+                  </p>
+                }
+                onLoadError={(pdfError) => setError(pdfError.message)}
+                onLoadSuccess={({ numPages }) => {
+                  setPageCount(numPages);
+                  setPage((value) => Math.min(value, numPages));
+                }}
+                options={{ withCredentials: true }}
+              >
+                <Page
+                  pageNumber={page}
+                  renderAnnotationLayer
+                  renderTextLayer
+                  rotate={rotation}
+                  scale={fitWidth ? undefined : zoom}
+                  width={fitWidth ?? undefined}
+                />
+              </PdfDocument>
             </div>
           </>
         ) : (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 text-[13px] text-stone-500">
-            <FileText aria-hidden="true" className="h-6 w-6 text-stone-400" />
-            <p>No source PDF has been filed for this packet.</p>
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 border border-dashed border-stone-300 bg-white/60 p-8 text-center">
+            <FileText aria-hidden="true" className="size-5 text-stone-400" />
+            <p className="text-[13px] font-semibold text-stone-800">No source document yet</p>
+            <p className="max-w-sm text-[12px] text-stone-500">
+              File the commercial invoice, packing list, and transport document to start the
+              cross-document audit.
+            </p>
+            <Button onClick={() => openUpload()} size="small" variant="outline">
+              <UploadCloud aria-hidden="true" />
+              Upload document
+            </Button>
           </div>
         )}
       </section>
 
-      <section aria-label="Audit verdict" className="min-h-0 overflow-y-auto bg-stone-50">
+      {/* ----------------------------------------- Right: discrepancy + fields */}
+      <section
+        aria-label="Discrepancy and field inspector"
+        className="min-h-0 overflow-y-auto bg-stone-50"
+      >
         <div className="space-y-3 p-3">
           {error ? (
-            <Alert tone="error" title="Action failed">
+            <Alert action={<Button onClick={() => setError(null)} size="xs" variant="outline">Dismiss</Button>} title="Action failed" tone="error">
               {error}
             </Alert>
           ) : null}
 
-          {openDiscrepancies.length === 0 ? (
-            <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2.5">
-              <p className="flex items-center gap-1.5 text-[13px] font-semibold text-emerald-900">
-                <ShieldCheck aria-hidden="true" className="h-4 w-4" />
-                No unresolved cross-document conflict
-              </p>
-              <p className="mt-0.5 text-[11px] text-emerald-800">
-                {status?.check_run
-                  ? `Every field agrees across the packet under ${status.check_run.rules_version}.`
-                  : "Run the audit to compare the packet field by field."}
-              </p>
+          {/* Block 1 — cross-document conflicts, pinned first. */}
+          <div>
+            <div className="mb-2 flex items-center justify-between px-0.5">
+              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                Cross-document conflicts
+              </h2>
+              <span className="font-mono text-[10px] tabular-nums text-stone-500">
+                {openDiscrepancies.length} open · {resolvedDiscrepancies.length} resolved
+              </span>
             </div>
-          ) : (
-            openDiscrepancies.map((discrepancy) => (
-              <article
-                className="rounded-md border border-red-200 bg-white p-3 shadow-[0_1px_2px_rgba(28,25,23,0.04)]"
-                key={discrepancy.finding_key}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <StatusPill tone="red">
-                    {discrepancy.code.replaceAll("_", " ").toUpperCase()} ·{" "}
-                    {discrepancy.field_name.replaceAll("_", " ").toUpperCase()}
-                  </StatusPill>
-                  <span className="font-mono text-[10px] text-stone-400">
-                    {discrepancy.finding_key.slice(0, 8)}
-                  </span>
-                </div>
-                <p className="mt-1.5 text-[12px] text-stone-700">{discrepancy.message}</p>
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  {discrepancy.documents.map((documentType) => (
-                    <StatusPill key={documentType} tone="neutral">
-                      {documentTypeLabel(documentType)}
-                    </StatusPill>
-                  ))}
-                </div>
-                <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  {Object.entries(discrepancy.values).map(([documentType, value]) => (
-                    <Button
-                      className="h-auto flex-col items-start gap-0.5 border border-red-200 bg-red-50 px-2 py-1.5 text-left hover:bg-red-100"
-                      key={documentType}
-                      onClick={() => {
+
+            {openDiscrepancies.length === 0 ? (
+              <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2.5">
+                <p className="flex items-center gap-1.5 text-[12px] font-semibold text-emerald-900">
+                  <ShieldCheck aria-hidden="true" className="size-3.5" />
+                  No unresolved cross-document conflict
+                </p>
+                <p className="mt-0.5 text-[11px] text-emerald-800">
+                  {status?.check_run
+                    ? `Every field agrees across the packet under ${status.check_run.rules_version}.`
+                    : "Run the audit to compare the packet field by field."}
+                </p>
+              </div>
+            ) : (
+              openDiscrepancies.map((discrepancy) => {
+                const focused = discrepancy.finding_key === beamKey;
+                const reason = overrideReason[discrepancy.finding_key] ?? "";
+                const entries = Object.entries(discrepancy.values);
+                return (
+                  <article
+                    className={[
+                      "relative mb-3 rounded-md border border-red-200 bg-red-50/40 p-3 transition-shadow",
+                      focused ? "shadow-[0_1px_2px_rgba(28,25,23,0.06)]" : "",
+                    ].join(" ")}
+                    key={discrepancy.finding_key}
+                    onClick={() => setFocusedDiscrepancy(discrepancy.finding_key)}
+                  >
+                    {focused ? <BorderBeam duration={7} size={90} /> : null}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <StatusPill tone="red">{ruleLabel(discrepancy)}</StatusPill>
+                      {discrepancy.documents.map((documentType) => (
+                        <StatusPill key={documentType} tone="neutral">
+                          {documentTypeLabel(documentType)}
+                        </StatusPill>
+                      ))}
+                      <span className="ml-auto font-mono text-[10px] tabular-nums text-stone-400">
+                        {discrepancy.finding_key.slice(0, 8)}
+                      </span>
+                    </div>
+
+                    <p className="mt-1.5 text-[12px] leading-[1.4] text-stone-700">
+                      {discrepancy.message}
+                    </p>
+
+                    <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      {entries.map(([documentType, value]) => {
                         const document = shipment.documents.find(
                           (item) => item.document_type === documentType,
                         );
-                        if (!document) return;
-                        const field = document.latest_extraction?.fields[discrepancy.field_name];
-                        jumpTo(document.id, discrepancy.field_name, field?.page_number ?? null);
-                      }}
-                      variant="ghost"
-                    >
-                      <span className="text-[10px] text-stone-500">
-                        {documentTypeLabel(documentType)}
-                      </span>
-                      <Mono className="w-full truncate text-[11px] text-red-800">
-                        {String(value ?? "—")}
-                      </Mono>
-                    </Button>
-                  ))}
-                </div>
-                {discrepancy.resolvable ? (
-                  <div className="mt-2 space-y-1.5">
-                    <div className="flex flex-wrap gap-1.5">
-                      <Button
-                        disabled={busy !== null}
-                        onClick={() => void resolve(discrepancy, "accept_source_a")}
-                        size="small"
-                        variant="outline"
-                      >
-                        <ArrowLeftRight aria-hidden="true" className="h-3 w-3" />
-                        Accept {documentTypeLabel(discrepancy.documents[0] ?? "")}
-                      </Button>
-                      {discrepancy.documents[1] ? (
-                        <Button
-                          disabled={busy !== null}
-                          onClick={() => void resolve(discrepancy, "accept_source_b")}
-                          size="small"
-                          variant="outline"
-                        >
-                          Accept {documentTypeLabel(discrepancy.documents[1])}
-                        </Button>
-                      ) : null}
+                        const field = document?.latest_extraction?.fields[discrepancy.field_name];
+                        const isSourceA = documentType === discrepancy.documents[0];
+                        return (
+                          <button
+                            className="flex flex-col items-start gap-0.5 rounded-md border border-red-200 bg-white px-2 py-1.5 text-left transition-colors hover:border-red-300 hover:bg-red-50"
+                            key={documentType}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (!document) return;
+                              jumpTo(document.id, discrepancy.field_name, field?.page_number ?? null);
+                            }}
+                            type="button"
+                          >
+                            <span className="flex w-full items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-stone-500">
+                              {documentTypeLabel(documentType)}
+                              <span className="font-mono text-[9px] normal-case text-stone-400">
+                                {isSourceA ? "Doc A" : "Doc B"}
+                              </span>
+                            </span>
+                            <Mono className="w-full truncate text-[12px] text-red-800">
+                              {String(value ?? "—")}
+                            </Mono>
+                          </button>
+                        );
+                      })}
                     </div>
-                    <Textarea
-                      aria-label={`Override reason for ${discrepancy.field_name}`}
-                      className="min-h-[48px] text-[12px]"
-                      onChange={(event) =>
-                        setOverrideReason((current) => ({
-                          ...current,
-                          [discrepancy.finding_key]: event.currentTarget.value,
-                        }))
-                      }
-                      placeholder="Override reason (required)"
-                      value={overrideReason[discrepancy.finding_key] ?? ""}
-                    />
-                    <Button
-                      disabled={
-                        busy !== null || !(overrideReason[discrepancy.finding_key] ?? "").trim()
-                      }
-                      onClick={() => void resolve(discrepancy, "override")}
-                      size="small"
-                      variant="destructive"
-                    >
-                      {busy === `resolve:${discrepancy.finding_key}` ? (
-                        <Loader2 aria-hidden="true" className="animate-spin" />
-                      ) : null}
-                      Save override
-                    </Button>
-                  </div>
-                ) : (
-                  <p className="mt-2 text-[11px] text-amber-700">
-                    This finding is repaired, not acknowledged: upload or correct the document.
-                  </p>
-                )}
-              </article>
-            ))
-          )}
 
-          {resolvedDiscrepancies.length ? (
-            <details className="rounded-md border border-stone-200 bg-white px-3 py-2">
-              <summary className="cursor-pointer text-[12px] font-medium text-stone-700">
-                {resolvedDiscrepancies.length} resolved conflict
-                {resolvedDiscrepancies.length === 1 ? "" : "s"}
-              </summary>
-              <ul className="mt-2 space-y-1.5">
-                {resolvedDiscrepancies.map((discrepancy) => (
-                  <li className="text-[11px] text-stone-600" key={discrepancy.finding_key}>
-                    <span className="font-medium text-stone-800">
-                      {discrepancy.field_name.replaceAll("_", " ")}
-                    </span>{" "}
-                    · {discrepancy.resolution?.resolution_action.replaceAll("_", " ")} ·{" "}
-                    {discrepancy.resolution?.resolved_by_username ?? "system"} ·{" "}
-                    {discrepancy.resolution ? formatTimestamp(discrepancy.resolution.resolved_at) : ""}
-                    {discrepancy.resolution?.reason ? ` · “${discrepancy.resolution.reason}”` : ""}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ) : null}
+                    {discrepancy.resolvable ? (
+                      <div className="mt-2 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Button
+                            disabled={busy !== null}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void resolve(discrepancy, "accept_source_a");
+                            }}
+                            size="xs"
+                            variant="outline"
+                          >
+                            <ArrowLeftRight aria-hidden="true" />
+                            Accept {documentTypeLabel(discrepancy.documents[0] ?? "") || "Doc A"}
+                          </Button>
+                          {discrepancy.documents[1] ? (
+                            <Button
+                              disabled={busy !== null}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void resolve(discrepancy, "accept_source_b");
+                              }}
+                              size="xs"
+                              variant="outline"
+                            >
+                              <ArrowLeftRight aria-hidden="true" />
+                              Accept {documentTypeLabel(discrepancy.documents[1])}
+                            </Button>
+                          ) : null}
+                          <Button
+                            disabled={busy !== null}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setOverrideOpen(
+                                overrideOpen === discrepancy.finding_key
+                                  ? null
+                                  : discrepancy.finding_key,
+                              );
+                            }}
+                            size="xs"
+                            variant="destructive"
+                          >
+                            Override
+                          </Button>
+                        </div>
+                        {overrideOpen === discrepancy.finding_key ? (
+                          <div
+                            className="rounded-md border border-red-200 bg-white p-2"
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            <Label htmlFor={`override-${discrepancy.finding_key}`}>
+                              Override reason (required)
+                            </Label>
+                            <Input
+                              className="mt-1"
+                              id={`override-${discrepancy.finding_key}`}
+                              onChange={(event) =>
+                                setOverrideReason((current) => ({
+                                  ...current,
+                                  [discrepancy.finding_key]: event.currentTarget.value,
+                                }))
+                              }
+                              placeholder="Why the reviewer is settling this conflict"
+                              value={reason}
+                            />
+                            <div className="mt-1.5 flex gap-1.5">
+                              <Button
+                                disabled={busy !== null || !reason.trim()}
+                                onClick={() => void resolve(discrepancy, "override")}
+                                size="xs"
+                                variant="destructive"
+                              >
+                                {busy === `resolve:${discrepancy.finding_key}` ? (
+                                  <Loader2 aria-hidden="true" className="animate-spin" />
+                                ) : null}
+                                Save Override
+                              </Button>
+                              <Button
+                                onClick={() => setOverrideOpen(null)}
+                                size="xs"
+                                variant="ghost"
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-[11px] text-amber-800">
+                        This finding is repaired, not acknowledged: upload or correct the document.
+                      </p>
+                    )}
+                  </article>
+                );
+              })
+            )}
 
+            {resolvedDiscrepancies.length ? (
+              <Accordion collapsible type="single">
+                <AccordionItem className="rounded-md border border-stone-200 bg-white px-1" value="resolved">
+                  <AccordionTrigger>
+                    {resolvedDiscrepancies.length} resolved conflict
+                    {resolvedDiscrepancies.length === 1 ? "" : "s"}
+                  </AccordionTrigger>
+                  <AccordionContent>
+                    <ul className="space-y-1.5">
+                      {resolvedDiscrepancies.map((discrepancy) => (
+                        <li className="text-[11px] text-stone-600" key={discrepancy.finding_key}>
+                          <span className="font-medium text-stone-800">
+                            {discrepancy.field_name.replaceAll("_", " ")}
+                          </span>{" "}
+                          · {discrepancy.resolution?.resolution_action.replaceAll("_", " ")} ·{" "}
+                          {discrepancy.resolution?.resolved_by_username ?? "system"} ·{" "}
+                          {discrepancy.resolution
+                            ? formatTimestamp(discrepancy.resolution.resolved_at)
+                            : ""}
+                          {discrepancy.resolution?.reason
+                            ? ` · “${discrepancy.resolution.reason}”`
+                            : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  </AccordionContent>
+                </AccordionItem>
+              </Accordion>
+            ) : null}
+          </div>
+
+          {/* Block 2 — extracted and manual fields. */}
           <div className="rounded-md border border-stone-200 bg-white">
             <div className="flex flex-wrap items-center gap-1 border-b border-stone-200 px-2 py-1.5">
               {(
                 [
-                  ["all", "All fields"],
-                  ["needs_review", "Needs review"],
+                  ["all", "All"],
+                  ["needs_review", "Needs Review"],
                   ["unconfirmed", "Unconfirmed"],
-                  ["manual", "Manual entries"],
+                  ["manual", "Manual Entries"],
                 ] as [FieldFilter, string][]
               ).map(([value, label]) => (
-                <Button
+                <button
+                  aria-pressed={fieldFilter === value}
+                  className={[
+                    "rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
+                    fieldFilter === value
+                      ? "bg-indigo-50 text-indigo-800 ring-1 ring-indigo-200"
+                      : "text-stone-600 hover:bg-stone-100 hover:text-stone-900",
+                  ].join(" ")}
                   key={value}
                   onClick={() => {
                     setFieldFilter(value);
                     setSelectedField(0);
                   }}
-                  size="small"
-                  variant={fieldFilter === value ? "subtle" : "ghost"}
+                  type="button"
                 >
                   {label}
-                </Button>
+                </button>
               ))}
-              <span className="ml-auto font-mono text-[10px] text-stone-400">
-                J / K · Enter confirms
+              <span className="ml-auto hidden font-mono text-[10px] tabular-nums text-stone-400 sm:inline">
+                J / K move · Enter confirms
               </span>
-              <Button
-                onClick={() => setManualOpen((value) => !value)}
-                size="small"
-                variant="outline"
-              >
+              <Button onClick={() => setManualOpen((value) => !value)} size="xs" variant="outline">
                 <Plus aria-hidden="true" />
-                Add manual field
+                Add Manual Field
               </Button>
             </div>
 
@@ -641,11 +824,9 @@ export function VerifyPage() {
                   <div className="space-y-1">
                     <Label htmlFor="manual-value">Value</Label>
                     <Input
-                      className="font-mono text-[12px]"
+                      className="font-mono text-[12px] tabular-nums"
                       id="manual-value"
-                      onChange={(event) =>
-                        setManual({ ...manual, value: event.currentTarget.value })
-                      }
+                      onChange={(event) => setManual({ ...manual, value: event.currentTarget.value })}
                       placeholder="15000.00"
                       value={manual.value}
                     />
@@ -654,9 +835,7 @@ export function VerifyPage() {
                     <Label htmlFor="manual-unit">Unit</Label>
                     <Input
                       id="manual-unit"
-                      onChange={(event) =>
-                        setManual({ ...manual, unit: event.currentTarget.value })
-                      }
+                      onChange={(event) => setManual({ ...manual, unit: event.currentTarget.value })}
                       placeholder="KG"
                       value={manual.unit}
                     />
@@ -664,7 +843,7 @@ export function VerifyPage() {
                   <div className="space-y-1">
                     <Label htmlFor="manual-page">Source page</Label>
                     <Input
-                      className="font-mono text-[12px]"
+                      className="font-mono text-[12px] tabular-nums"
                       id="manual-page"
                       min={1}
                       onChange={(event) =>
@@ -679,18 +858,12 @@ export function VerifyPage() {
                   <Label htmlFor="manual-reason">Reason</Label>
                   <Input
                     id="manual-reason"
-                    onChange={(event) =>
-                      setManual({ ...manual, reason: event.currentTarget.value })
-                    }
+                    onChange={(event) => setManual({ ...manual, reason: event.currentTarget.value })}
                     placeholder="Why this value is entered by hand"
                     value={manual.reason}
                   />
                 </div>
-                <Button
-                  disabled={busy !== null}
-                  onClick={() => void submitManualField()}
-                  size="small"
-                >
+                <Button disabled={busy !== null} onClick={() => void submitManualField()} size="xs">
                   {busy === "manual" ? <Loader2 aria-hidden="true" className="animate-spin" /> : null}
                   Save manual field
                 </Button>
@@ -712,36 +885,43 @@ export function VerifyPage() {
                   const review = selectedDocument ? latestReview(selectedDocument, fieldName) : null;
                   const value = review?.verified_value ?? field.value;
                   const active = index === selectedField;
+                  const unit = review?.unit;
                   return (
                     <li
                       className={[
-                        "px-2.5 py-2",
-                        active ? "border-l-2 border-l-indigo-600 bg-indigo-50/70" : "",
+                        "px-2.5 py-2 transition-colors",
+                        active ? "border-l-2 border-l-indigo-600 bg-indigo-50/60" : "border-l-2 border-l-transparent",
                       ].join(" ")}
                       key={fieldName}
                       onClick={() => setSelectedField(index)}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-stone-500">
                             {fieldName.replaceAll("_", " ")}
                           </p>
                           <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                            <Mono className="text-[12px] text-stone-900">
+                            <Mono className="text-[12px] font-medium text-stone-900">
                               {value === null || value === "" ? "No value" : String(value)}
                             </Mono>
-                            <Button
-                              className="h-5 gap-1 px-1.5 text-[10px]"
+                            {unit ? (
+                              <span className="font-mono text-[10px] uppercase text-stone-500">
+                                {unit}
+                              </span>
+                            ) : null}
+                            <button
+                              className="inline-flex items-center gap-1 rounded border border-stone-200 bg-stone-50 px-1.5 py-0 font-mono text-[10px] tabular-nums text-stone-600 transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800 disabled:opacity-50"
                               disabled={!field.page_number || !selectedDocument}
-                              onClick={() => {
+                              onClick={(event) => {
+                                event.stopPropagation();
                                 if (!selectedDocument) return;
                                 jumpTo(selectedDocument.id, fieldName, field.page_number);
                               }}
-                              variant="outline"
+                              type="button"
                             >
                               p.{field.page_number ?? "—"} ·{" "}
                               {Math.round((field.confidence ?? 0) * 100)}%
-                            </Button>
+                            </button>
                           </div>
                           {field.source_snippet ? (
                             <p className="mt-1 line-clamp-2 text-[11px] text-stone-500">
@@ -757,22 +937,26 @@ export function VerifyPage() {
                             {verification !== "confirmed" ? (
                               <Button
                                 disabled={busy !== null}
-                                onClick={() => void confirmField(fieldName)}
-                                size="small"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void confirmField(fieldName);
+                                }}
+                                size="xs"
                                 variant="outline"
                               >
-                                <Check aria-hidden="true" className="h-3 w-3" />
+                                <Check aria-hidden="true" />
                                 Confirm
                               </Button>
                             ) : null}
                             <Button
-                              onClick={() => {
+                              onClick={(event) => {
+                                event.stopPropagation();
                                 setEditing(editing === fieldName ? null : fieldName);
                                 setEditValue(String(value ?? ""));
                                 setEditUnit("");
                                 setEditReason("");
                               }}
-                              size="small"
+                              size="xs"
                               variant="ghost"
                             >
                               Edit
@@ -780,41 +964,56 @@ export function VerifyPage() {
                           </div>
                         </div>
                       </div>
+
                       {editing === fieldName ? (
-                        <div className="mt-2 space-y-1.5 rounded-md border border-stone-200 bg-white p-2">
+                        <div
+                          className="mt-2 space-y-1.5 rounded-md border border-stone-200 bg-white p-2"
+                          onClick={(event) => event.stopPropagation()}
+                        >
                           <div className="grid grid-cols-2 gap-1.5">
+                            <div className="space-y-1">
+                              <Label htmlFor={`value-${fieldName}`}>Value</Label>
+                              <Input
+                                className="font-mono text-[12px] tabular-nums"
+                                id={`value-${fieldName}`}
+                                onChange={(event) => setEditValue(event.currentTarget.value)}
+                                value={editValue}
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <Label htmlFor={`unit-${fieldName}`}>Unit</Label>
+                              <Input
+                                id={`unit-${fieldName}`}
+                                onChange={(event) => setEditUnit(event.currentTarget.value)}
+                                placeholder="KG, USD…"
+                                value={editUnit}
+                              />
+                            </div>
+                          </div>
+                          <div className="space-y-1">
+                            <Label htmlFor={`reason-${fieldName}`}>Reason (required)</Label>
                             <Input
-                              aria-label={`Corrected value for ${fieldName}`}
-                              className="font-mono text-[12px]"
-                              onChange={(event) => setEditValue(event.currentTarget.value)}
-                              value={editValue}
-                            />
-                            <Input
-                              aria-label={`Unit for ${fieldName}`}
-                              onChange={(event) => setEditUnit(event.currentTarget.value)}
-                              placeholder="Unit (KG, USD…)"
-                              value={editUnit}
+                              id={`reason-${fieldName}`}
+                              onChange={(event) => setEditReason(event.currentTarget.value)}
+                              placeholder="What the source document actually says"
+                              value={editReason}
                             />
                           </div>
-                          <Input
-                            aria-label={`Reason for ${fieldName}`}
-                            onChange={(event) => setEditReason(event.currentTarget.value)}
-                            placeholder="Reason (required)"
-                            value={editReason}
-                          />
                           <div className="flex gap-1.5">
                             <Button
-                              disabled={busy !== null}
+                              disabled={busy !== null || !editValue.trim() || !editReason.trim()}
                               onClick={() => void saveField(fieldName, "correct")}
-                              size="small"
-                              variant="primary"
+                              size="xs"
                             >
-                              Save correction
+                              {busy === `correct:${fieldName}` ? (
+                                <Loader2 aria-hidden="true" className="animate-spin" />
+                              ) : null}
+                              Save Correction
                             </Button>
                             <Button
                               disabled={busy !== null || !editReason.trim()}
                               onClick={() => void saveField(fieldName, "override")}
-                              size="small"
+                              size="xs"
                               variant="destructive"
                             >
                               Override
@@ -829,36 +1028,50 @@ export function VerifyPage() {
             </ul>
           </div>
 
-          <details className="rounded-md border border-stone-200 bg-white">
-            <summary className="flex cursor-pointer items-center gap-1.5 px-3 py-2 text-[12px] font-medium text-stone-700">
-              <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />
-              Audit trail · {auditEvents.length} event{auditEvents.length === 1 ? "" : "s"}
-            </summary>
-            <ul className="divide-y divide-stone-100 border-t border-stone-100">
-              {auditEvents.length === 0 ? (
-                <li className="px-3 py-4 text-[12px] text-stone-500">
-                  No review decision has been recorded yet.
-                </li>
-              ) : (
-                auditEvents.map((event) => (
-                  <li className="px-3 py-2" key={event.key}>
-                    <div className="flex flex-wrap items-baseline gap-1.5">
-                      <Mono className="text-[11px] text-stone-500">
-                        {formatTimestamp(event.at)}
-                      </Mono>
-                      <span className="text-[11px] font-medium text-stone-800">{event.actor}</span>
-                      <StatusPill tone="neutral">{event.action.replaceAll("_", " ")}</StatusPill>
-                    </div>
-                    <p className="mt-0.5 text-[12px] text-stone-700">{event.subject}</p>
-                    <p className="font-mono text-[11px] text-stone-500">{event.change}</p>
-                    {event.reason ? (
-                      <p className="text-[11px] text-stone-500">Reason: {event.reason}</p>
-                    ) : null}
-                  </li>
-                ))
-              )}
-            </ul>
-          </details>
+          {/* Block 3 — immutable audit trail. */}
+          <div className="rounded-md border border-stone-200 bg-white">
+            <div className="flex items-center justify-between border-b border-stone-200 px-3 py-2">
+              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                Audit trail
+              </h2>
+              <span className="font-mono text-[10px] tabular-nums text-stone-500">
+                {auditEvents.length} event{auditEvents.length === 1 ? "" : "s"}
+              </span>
+            </div>
+            {auditEvents.length === 0 ? (
+              <p className="px-3 py-4 text-[12px] text-stone-500">
+                No review decision has been recorded yet.
+              </p>
+            ) : (
+              <Accordion collapsible defaultValue="audit-trail" type="single">
+                <AccordionItem value="audit-trail">
+                  <AccordionTrigger>Review decisions, newest first</AccordionTrigger>
+                  <AccordionContent className="space-y-2">
+                    {auditEvents.map((event) => (
+                      <div className="border-l-2 border-stone-200 pl-2" key={event.key}>
+                        <div className="flex flex-wrap items-baseline gap-1.5">
+                          <Mono className="text-[10px] text-stone-500">
+                            {formatTimestamp(event.at)}
+                          </Mono>
+                          <span className="text-[11px] font-medium text-stone-800">
+                            {event.actor}
+                          </span>
+                          <StatusPill tone="neutral">
+                            {event.action.replaceAll("_", " ")}
+                          </StatusPill>
+                        </div>
+                        <p className="mt-0.5 text-[12px] text-stone-700">{event.subject}</p>
+                        <Mono className="block text-[10px] text-stone-500">{event.change}</Mono>
+                        {event.reason ? (
+                          <p className="text-[11px] text-stone-500">Reason: {event.reason}</p>
+                        ) : null}
+                      </div>
+                    ))}
+                  </AccordionContent>
+                </AccordionItem>
+              </Accordion>
+            )}
+          </div>
         </div>
       </section>
     </div>

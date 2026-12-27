@@ -1,6 +1,7 @@
 """Shipment and compliance-run HTTP endpoints."""
 
 from django.db import transaction
+from django.db.models import Count
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -17,7 +18,7 @@ from apps.documents.extractors.errors import ExtractionError
 from apps.documents.services.upload import save_uploaded_document
 from apps.shipments.access import shipments_for_request
 from apps.shipments.filters import PageRequest, ShipmentFilters
-from apps.shipments.models import CheckRun, Shipment
+from apps.shipments.models import CheckRun, ClearanceStage, Shipment, ShipmentTransportMode
 from apps.shipments.serializers import (
     CheckRunRequestSerializer,
     CheckRunSerializer,
@@ -217,7 +218,77 @@ class ShipmentSummaryView(APIView):
                     "transport_mode": filters.transport_mode,
                     "port_of_discharge": filters.port_of_discharge,
                     "clearance_stage": filters.clearance_stage,
+                    "importer_client": filters.importer_client,
                 },
+                "generated_at": timezone.now(),
+            }
+        )
+
+
+class ShipmentFacetsView(APIView):
+    """Distinct register values that seed the control-tower toolbar selects.
+
+    Only values that actually occur in the caller's workspace are returned, so a
+    filter can never offer an option that matches nothing.
+    """
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(responses={status.HTTP_200_OK: dict}, tags=["Shipments"])
+    def get(self, request):
+        queryset = shipments_for_request(request)
+
+        ports = (
+            queryset.exclude(port_of_discharge="")
+            .values("port_of_discharge")
+            .annotate(shipments=Count("id"))
+            .order_by("-shipments", "port_of_discharge")
+        )
+        modes = (
+            queryset.exclude(transport_mode="")
+            .values("transport_mode")
+            .annotate(shipments=Count("id"))
+        )
+        stages = (
+            queryset.values("clearance_stage")
+            .annotate(shipments=Count("id"))
+            .order_by("clearance_stage")
+        )
+
+        def stage_label(value: str) -> str:
+            try:
+                return ClearanceStage(value).label
+            except ValueError:
+                return value
+
+        def mode_label(value: str) -> str:
+            try:
+                return ShipmentTransportMode(value).label
+            except ValueError:
+                return value
+
+        return Response(
+            {
+                "ports_of_discharge": [
+                    {"code": row["port_of_discharge"], "shipments": row["shipments"]}
+                    for row in ports
+                ],
+                "transport_modes": [
+                    {
+                        "value": row["transport_mode"],
+                        "label": mode_label(row["transport_mode"]),
+                        "shipments": row["shipments"],
+                    }
+                    for row in sorted(modes, key=lambda row: row["transport_mode"])
+                ],
+                "clearance_stages": [
+                    {
+                        "value": row["clearance_stage"],
+                        "label": stage_label(row["clearance_stage"]),
+                        "shipments": row["shipments"],
+                    }
+                    for row in stages
+                ],
                 "generated_at": timezone.now(),
             }
         )

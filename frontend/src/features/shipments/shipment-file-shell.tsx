@@ -1,8 +1,9 @@
-import { ArrowLeft, FilePlus2, PackageCheck, RefreshCw } from "lucide-react";
+import { FilePlus2, PackageCheck, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, NavLink, Outlet, useParams } from "react-router-dom";
+import { NavLink, Outlet, useParams } from "react-router-dom";
 
 import { CopyButton } from "../../components/data/copy-button";
+import { useRegisterPageMeta } from "../../components/layout/page-meta";
 import { Mono } from "../../components/data/mono";
 import { ErrorState, LoadingState } from "../../components/data/states";
 import { StatusPill, type PillTone } from "../../components/data/status-pill";
@@ -59,6 +60,8 @@ export function ShipmentFileShell() {
   const [exportOpen, setExportOpen] = useState(false);
 
   const refresh = useCallback(() => setNonce((value) => value + 1), []);
+
+  useRegisterPageMeta({ reference: shipment?.reference });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -174,14 +177,7 @@ export function ShipmentFileShell() {
 
   return (
     <div>
-      <header className="sticky top-12 z-10 flex h-14 items-center gap-3 border-b border-stone-200 bg-white px-4">
-        <Link
-          className="inline-flex shrink-0 items-center gap-1.5 text-[12px] font-medium text-indigo-700 hover:underline"
-          to="/shipments"
-        >
-          <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
-          Control Tower
-        </Link>
+      <header className="flex h-14 items-center gap-3 border-b border-stone-200 bg-white px-3">
         <div className="flex min-w-0 items-center gap-2">
           <Mono className="truncate text-[13px] font-semibold text-stone-900">
             {shipment.reference}
@@ -228,12 +224,12 @@ export function ShipmentFileShell() {
         </div>
       </header>
 
-      <div className="flex items-center gap-1 border-b border-stone-200 bg-white px-4">
+      <div className="flex h-11 items-center gap-1 overflow-x-auto border-b border-stone-200 bg-white px-3">
         {tabs.map((tab) => (
           <NavLink
             className={({ isActive }) =>
               [
-                "-mb-px flex items-center gap-2 border-b-2 px-2.5 py-2.5 text-[13px] font-medium transition-colors",
+                "-mb-px flex h-11 shrink-0 items-center gap-2 border-b-2 px-2.5 text-[12px] font-medium transition-colors",
                 isActive
                   ? "border-indigo-600 text-indigo-700"
                   : "border-transparent text-stone-500 hover:text-stone-900",

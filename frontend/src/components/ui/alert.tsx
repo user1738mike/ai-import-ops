@@ -6,8 +6,8 @@ import { cn } from "../../lib/utils";
 type AlertTone = "error" | "info" | "success" | "warning";
 
 const tones: Record<AlertTone, string> = {
-  error: "border-red-200 bg-red-50 text-red-800",
-  info: "border-slate-200 bg-slate-50 text-slate-700",
+  error: "border-red-300 bg-red-50 text-red-900",
+  info: "border-stone-200 bg-stone-50 text-stone-700",
   success: "border-emerald-200 bg-emerald-50 text-emerald-800",
   warning: "border-amber-200 bg-amber-50 text-amber-900",
 };

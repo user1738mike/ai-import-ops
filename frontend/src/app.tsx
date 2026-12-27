@@ -37,12 +37,22 @@ const SimulatorPage = lazy(() =>
 const BillingPage = lazy(() =>
   import("./features/billing/billing-page").then((module) => ({ default: module.BillingPage })),
 );
+const ImporterClientsPage = lazy(() =>
+  import("./features/clients/importer-clients-page").then((module) => ({
+    default: module.ImporterClientsPage,
+  })),
+);
+const SettingsPage = lazy(() =>
+  import("./features/settings/settings-page").then((module) => ({
+    default: module.SettingsPage,
+  })),
+);
 
 function FullScreenStatus({ label }: { label: string }) {
   return (
-    <main className="grid min-h-screen place-items-center bg-indigo-50 text-slate-600">
+    <main className="grid min-h-screen place-items-center bg-stone-50 text-stone-500">
       <div className="flex items-center gap-2 text-[13px]" role="status">
-        <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
+        <Loader2 aria-hidden="true" className="size-4 animate-spin text-indigo-600" />
         {label}
       </div>
     </main>
@@ -103,10 +113,12 @@ export function App() {
 
   if (sessionError) {
     return (
-      <main className="grid min-h-screen place-items-center bg-indigo-50 p-6">
-        <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-          <h1 className="text-[15px] font-semibold text-slate-900">Could not check your session</h1>
-          <p className="mt-2 text-[13px] text-slate-500">{sessionError}</p>
+      <main className="grid min-h-screen place-items-center bg-stone-50 p-6">
+        <div className="w-full max-w-md rounded-lg border border-stone-200 bg-white p-6 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
+          <h1 className="text-[15px] font-semibold text-stone-900">
+            Could not check your session
+          </h1>
+          <p className="mt-2 text-[13px] text-stone-500">{sessionError}</p>
           <Button className="mt-4" onClick={refreshSession}>
             Retry session check
           </Button>
@@ -155,15 +167,20 @@ export function App() {
       <Route
         path="/shipments"
         element={
-          <Protected session={activeSession}>
-            <AppShell onSessionChange={setSession} session={activeSession}>
-              <ControlTowerPage />
-            </AppShell>
-          </Protected>
+          <ShellRoute session={activeSession}>
+            <ControlTowerPage />
+          </ShellRoute>
         }
       />
 
-      <Route path="/shipments/:shipmentId" element={<ShellRoute session={activeSession}><ShipmentFileShell /></ShellRoute>}>
+      <Route
+        path="/shipments/:shipmentId"
+        element={
+          <ShellRoute session={activeSession}>
+            <ShipmentFileShell />
+          </ShellRoute>
+        }
+      >
         <Route element={<Navigate replace to="verify" />} index />
         <Route
           path="verify"
@@ -204,6 +221,22 @@ export function App() {
         element={
           <ShellRoute session={activeSession}>
             <BillingPage />
+          </ShellRoute>
+        }
+      />
+      <Route
+        path="/clients"
+        element={
+          <ShellRoute session={activeSession}>
+            <ImporterClientsPage />
+          </ShellRoute>
+        }
+      />
+      <Route
+        path="/settings"
+        element={
+          <ShellRoute session={activeSession}>
+            <SettingsPage />
           </ShellRoute>
         }
       />

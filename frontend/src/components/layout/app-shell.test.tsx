@@ -9,6 +9,7 @@ import { AppShell } from "./app-shell";
 const apiMocks = vi.hoisted(() => ({
   getShipmentSummary: vi.fn(),
   getImporterClients: vi.fn(),
+  getMe: vi.fn(),
   signOut: vi.fn(),
   activateWorkspace: vi.fn(),
   getShipmentPage: vi.fn(),
@@ -27,6 +28,21 @@ const session: Session = {
     { id: 2, name: "Nairobi Retail" },
     { id: 5, name: "Mombasa Imports" },
   ],
+};
+
+const me = {
+  ...session,
+  profile: { company_name: "Nairobi Retail", phone: "+254700000000" },
+  plan: {
+    configured: true,
+    tier: "Agency",
+    label: "Agency",
+    subscription_amount: "15000.00",
+    per_shipment_amount: null,
+    currency: "KES",
+    cycle_day: 1,
+  },
+  usage: { processed_shipments: 3, cycle_start: "2026-12-01", cycle_end: "2026-12-31" },
 };
 
 function renderShell() {
@@ -64,6 +80,7 @@ describe("AppShell", () => {
       generated_at: "2026-12-26T08:00:00Z",
     });
     apiMocks.getImporterClients.mockResolvedValue([]);
+    apiMocks.getMe.mockResolvedValue(me);
   });
 
   it("badges the rail with unresolved mismatches and missing paperwork", async () => {
@@ -71,11 +88,25 @@ describe("AppShell", () => {
 
     expect(await screen.findByText("Register body")).toBeInTheDocument();
     const rail = screen.getByLabelText("Workspace navigation");
-    // 2 missing paperwork + 1 mismatch; demurrage risk is money, not a document exception.
-    expect(await screen.findByText("3")).toBeInTheDocument();
     expect(rail).toHaveTextContent("Control Tower");
-    expect(rail).toHaveTextContent("Simulator");
-    expect(rail).toHaveTextContent("Billing");
+    expect(rail).toHaveTextContent("Cost Simulator");
+    expect(rail).toHaveTextContent("Billing & Usage");
+    // 2 missing paperwork + 1 mismatch; demurrage risk is money, not a document exception.
+    expect(await screen.findByLabelText("3 open exceptions")).toHaveTextContent("3");
+  });
+
+  it("shows the workspace and plan inside the switcher", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await screen.findByText("Register body");
+
+    expect(screen.getByRole("button", { name: "Workspace menu" })).toHaveTextContent(
+      "Nairobi Retail",
+    );
+    await user.click(screen.getByRole("button", { name: "Workspace menu" }));
+
+    expect((await screen.findAllByText("Plan: Agency")).length).toBeGreaterThan(0);
+    expect(screen.getByRole("menuitem", { name: /Filter by importer client/ })).toBeInTheDocument();
   });
 
   it("collapses the rail and remembers the choice", async () => {
@@ -83,7 +114,7 @@ describe("AppShell", () => {
     renderShell();
     await screen.findByText("Register body");
 
-    const toggle = screen.getByTitle("Hide sidebar");
+    const toggle = screen.getByRole("button", { name: /Collapse/ });
     expect(toggle).toHaveAttribute("aria-expanded", "true");
 
     await user.click(toggle);
@@ -91,10 +122,13 @@ describe("AppShell", () => {
     await waitFor(() =>
       expect(window.localStorage.getItem("ai-import-ops.sidebar.collapsed")).toBe("true"),
     );
-    expect(screen.getByTitle("Show sidebar")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: /Expand/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
   });
 
-  it("opens the packet drawer from the context header", async () => {
+  it("opens the packet drawer from the global header", async () => {
     const user = userEvent.setup();
     renderShell();
     await screen.findByText("Register body");
@@ -102,20 +136,15 @@ describe("AppShell", () => {
     await user.click(screen.getByRole("button", { name: /New Shipment Packet/ }));
 
     expect(await screen.findByText("New shipment packet")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Every file is filed under its canonical document type and audited as one packet.",
-      ),
-    ).toBeInTheDocument();
   });
 
-  it("signs out from the account dialog", async () => {
+  it("signs out from the workspace switcher", async () => {
     const user = userEvent.setup();
     const { onSessionChange } = renderShell();
     await screen.findByText("Register body");
 
-    await user.click(screen.getByRole("button", { name: /wafula/ }));
-    await user.click(await screen.findByRole("button", { name: /Sign out/ }));
+    await user.click(screen.getByRole("button", { name: "Workspace menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Sign out/ }));
 
     await waitFor(() => expect(apiMocks.signOut).toHaveBeenCalledTimes(1));
     expect(onSessionChange).toHaveBeenCalledWith({

@@ -15,6 +15,7 @@ import type {
   Session,
   Shipment,
   ShipmentDocument,
+  ShipmentFacets,
   ShipmentListResponse,
   ShipmentSummaryResponse,
   SimulationResponse,
@@ -92,6 +93,7 @@ export interface ShipmentListParams {
   transport_mode?: string;
   port_of_discharge?: string;
   clearance_stage?: string;
+  importer_client?: number | null;
   page?: number;
   page_size?: number;
 }
@@ -114,8 +116,18 @@ export function getShipmentPage(
   return request<ShipmentListResponse>(`/api/shipments/${suffix}`, { signal });
 }
 
-export function getShipmentSummary(signal?: AbortSignal): Promise<ShipmentSummaryResponse> {
-  return request<ShipmentSummaryResponse>("/api/shipments/summary/", { signal });
+export function getShipmentSummary(
+  params: { importer_client?: number | null } = {},
+  signal?: AbortSignal,
+): Promise<ShipmentSummaryResponse> {
+  const query = toQuery(params);
+  const suffix = query.size ? `?${query.toString()}` : "";
+  return request<ShipmentSummaryResponse>(`/api/shipments/summary/${suffix}`, { signal });
+}
+
+/** Distinct ports, modes, and stages that actually occur in this workspace. */
+export function getShipmentFacets(signal?: AbortSignal): Promise<ShipmentFacets> {
+  return request<ShipmentFacets>("/api/shipments/facets/", { signal });
 }
 
 export function getShipment(id: number, signal?: AbortSignal): Promise<Shipment> {
@@ -163,6 +175,24 @@ export function activateWorkspace(id: number): Promise<Session> {
 
 export function getImporterClients(signal?: AbortSignal): Promise<ImporterClient[]> {
   return request<ImporterClient[]>("/api/accounts/importer-clients/", { signal });
+}
+
+export function createImporterClient(input: {
+  name: string;
+  email?: string;
+  phone?: string;
+  tax_id?: string;
+  address?: string;
+}): Promise<ImporterClient> {
+  return request<ImporterClient>("/api/accounts/importer-clients/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export function archiveImporterClient(id: number): Promise<void> {
+  return request<void>(`/api/accounts/importer-clients/${id}/`, { method: "DELETE" });
 }
 
 export function getComplianceStatus(

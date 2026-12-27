@@ -42,6 +42,13 @@ export interface Session {
 export interface ImporterClient {
   id: number;
   name: string;
+  email?: string;
+  phone?: string;
+  tax_id?: string;
+  address?: string;
+  is_active?: boolean;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface ExtractedField {
@@ -229,6 +236,7 @@ export interface ShipmentListResponse {
     transport_mode: string;
     port_of_discharge: string;
     clearance_stage: string;
+    importer_client: string;
   };
   results: Shipment[];
 }
@@ -236,6 +244,14 @@ export interface ShipmentListResponse {
 export interface ShipmentSummaryResponse {
   counts: TriageCounts;
   filters: Record<string, string>;
+  generated_at: string;
+}
+
+/** Distinct register values behind the control-tower toolbar selects. */
+export interface ShipmentFacets {
+  ports_of_discharge: { code: string; shipments: number }[];
+  transport_modes: { value: string; label: string; shipments: number }[];
+  clearance_stages: { value: string; label: string; shipments: number }[];
   generated_at: string;
 }
 
@@ -530,6 +546,10 @@ export interface BillingUsage {
     cycle_day: number | null;
   };
   cycle: { start: string; end: string; processed_shipments: number };
+  comparison: {
+    previous_cycle: { start: string; end: string; processed_shipments: number };
+    delta: number;
+  };
   fee: {
     configured: boolean;
     total: string | null;

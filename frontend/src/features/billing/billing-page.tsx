@@ -1,14 +1,17 @@
+import { AreaChart, BadgeDelta } from "@tremor/react";
 import { CreditCard, Download, FileWarning } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { Mono } from "../../components/data/mono";
-import { ErrorState, LoadingState } from "../../components/data/states";
+import { EmptyState, LoadingState } from "../../components/data/states";
 import { StatusPill } from "../../components/data/status-pill";
 import { Button } from "../../components/ui/button";
+import { Card } from "../../components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { getBillingUsage } from "../../lib/api";
 import type { BillingUsage } from "../../lib/types";
-import { formatTimestamp } from "../../lib/utils";
+import { formatShortDate, formatTimestamp } from "../../lib/utils";
 
 const BILLING_LABELS: Record<string, string> = {
   included: "Included in subscription",
@@ -16,11 +19,45 @@ const BILLING_LABELS: Record<string, string> = {
   unconfigured: "Pricing not configured",
 };
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+interface CyclePoint {
+  day: string;
+  "Processed shipments": number;
+}
+
+/** Cumulative processed shipments per day of the cycle, from the register itself. */
+function buildCycleSeries(usage: BillingUsage): CyclePoint[] {
+  const start = new Date(`${usage.cycle.start}T00:00:00`);
+  const end = new Date(`${usage.cycle.end}T00:00:00`);
+  const today = new Date();
+  const last = end.getTime() > today.getTime() ? today : end;
+  const counts = new Map<string, number>();
+  for (const row of usage.shipments) {
+    const key = row.processed_at.slice(0, 10);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
+  const points: CyclePoint[] = [];
+  let running = 0;
+  for (let time = start.getTime(); time <= last.getTime(); time += DAY_MS) {
+    const cursor = new Date(time);
+    const iso = `${cursor.getFullYear()}-${`${cursor.getMonth() + 1}`.padStart(2, "0")}-${`${cursor.getDate()}`.padStart(2, "0")}`;
+    running += counts.get(iso) ?? 0;
+    points.push({
+      day: new Intl.DateTimeFormat("en-KE", { day: "2-digit", month: "short" }).format(cursor),
+      "Processed shipments": running,
+    });
+  }
+  return points;
+}
+
 /** Plan, this cycle's register, and the fee the workspace configured. */
 export function BillingPage() {
   const [usage, setUsage] = useState<BillingUsage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [nonce, setNonce] = useState(0);
 
   const load = useCallback(
     (signal?: AbortSignal) =>
@@ -45,7 +82,9 @@ export function BillingPage() {
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
-  }, [load]);
+  }, [load, nonce]);
+
+  const series = useMemo(() => (usage ? buildCycleSeries(usage) : []), [usage]);
 
   function exportRegister() {
     if (!usage) return;
@@ -70,45 +109,71 @@ export function BillingPage() {
     URL.revokeObjectURL(url);
   }
 
+  const comparison = usage?.comparison;
+  const previousCount = comparison?.previous_cycle.processed_shipments ?? 0;
+  const deltaType =
+    !comparison || comparison.delta === 0
+      ? "unchanged"
+      : comparison.delta > 0
+        ? "increase"
+        : "decrease";
+  const deltaCopy = comparison
+    ? previousCount === 0
+      ? `${comparison.delta >= 0 ? "+" : ""}${comparison.delta} vs 0`
+      : `${comparison.delta >= 0 ? "+" : ""}${Math.round((comparison.delta / previousCount) * 100)}%`
+    : "";
+
   return (
-    <div>
-      <header className="flex h-14 items-center gap-3 border-b border-stone-200 bg-white px-4">
+    <div className="w-full px-3 py-3">
+      <div className="flex flex-wrap items-end justify-between gap-2 px-1">
         <div>
-          <h1 className="text-[13px] font-semibold text-stone-900">Billing</h1>
-          <p className="text-[11px] text-stone-500">
+          <h1 className="text-[16px] font-semibold tracking-tight text-stone-900">
+            Billing &amp; Usage
+          </h1>
+          <p className="mt-0.5 text-[12px] text-stone-500">
             {usage?.workspace ? usage.workspace.name : "Workspace"} · plan and processed-shipment
             register
           </p>
         </div>
-        <div className="ml-auto">
-          <Button
-            disabled={!usage || usage.shipments.length === 0}
-            onClick={exportRegister}
-            size="small"
-            variant="outline"
-          >
-            <Download aria-hidden="true" />
-            Export register
-          </Button>
-        </div>
-      </header>
+        <Button
+          disabled={!usage || usage.shipments.length === 0}
+          onClick={exportRegister}
+          size="small"
+          variant="outline"
+        >
+          <Download aria-hidden="true" />
+          Export register
+        </Button>
+      </div>
 
-      <div className="space-y-3 p-3">
-        {loading ? (
-          <LoadingState label="Reading the billing register…" />
+      <div className="mt-3 space-y-2">
+        {loading && !usage ? (
+          <Card>
+            <LoadingState label="Reading the billing register…" />
+          </Card>
         ) : error && !usage ? (
-          <ErrorState message={error} onRetry={() => void load()} />
+          <div className="flex items-start justify-between gap-3 rounded-lg border border-red-300 bg-red-50 p-4 text-red-900" role="alert">
+            <div>
+              <p className="text-[13px] font-semibold">Billing register unavailable</p>
+              <p className="mt-0.5 text-[12px]">{error}</p>
+            </div>
+            <Button onClick={() => setNonce((value) => value + 1)} size="small" variant="outline">
+              Retry Request
+            </Button>
+          </div>
         ) : usage ? (
           <>
-            <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-              <section className="rounded-md border border-stone-200 bg-white p-3">
-                <div className="flex items-center justify-between">
-                  <p className="text-[10px] uppercase tracking-wider text-stone-500">Plan</p>
+            <div className="grid grid-cols-1 gap-2 lg:grid-cols-3">
+              <Card className="p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                    Plan
+                  </p>
                   <StatusPill tone={usage.plan.configured ? "indigo" : "amber"}>
                     {usage.plan.configured ? usage.plan.label : "Not configured"}
                   </StatusPill>
                 </div>
-                <Mono className="mt-1 block text-[18px] font-semibold text-stone-900">
+                <Mono className="mt-1 block text-[20px] font-semibold text-stone-900">
                   {usage.plan.subscription_amount
                     ? `${usage.plan.currency ?? ""} ${usage.plan.subscription_amount}`
                     : "—"}
@@ -118,92 +183,136 @@ export function BillingPage() {
                     ? `plus ${usage.plan.currency ?? ""} ${usage.plan.per_shipment_amount} per processed shipment`
                     : "No per-shipment price configured"}
                 </p>
-              </section>
+              </Card>
 
-              <section className="rounded-md border border-stone-200 bg-white p-3">
-                <p className="text-[10px] uppercase tracking-wider text-stone-500">
-                  This cycle
-                </p>
-                <Mono className="mt-1 block text-[18px] font-semibold text-stone-900">
+              <Card className="p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                    This cycle
+                  </p>
+                  {comparison ? (
+                    <BadgeDelta deltaType={deltaType} isIncreasePositive size="xs">
+                      {deltaCopy}
+                    </BadgeDelta>
+                  ) : null}
+                </div>
+                <Mono className="mt-1 block text-[20px] font-semibold text-stone-900">
                   {usage.cycle.processed_shipments}
                 </Mono>
-                <p className="mt-0.5 font-mono text-[11px] text-stone-500">
-                  {usage.cycle.start} → {usage.cycle.end}
+                <p className="mt-0.5 font-mono text-[11px] tabular-nums text-stone-500">
+                  {formatShortDate(usage.cycle.start)} → {formatShortDate(usage.cycle.end)}
+                  {comparison
+                    ? ` · prev ${comparison.previous_cycle.processed_shipments}`
+                    : ""}
                 </p>
-              </section>
+              </Card>
 
-              <section className="rounded-md border border-stone-200 bg-white p-3">
-                <p className="text-[10px] uppercase tracking-wider text-stone-500">
+              <Card className="p-4">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
                   Cycle fee
                 </p>
-                <Mono className="mt-1 block text-[18px] font-semibold text-stone-900">
+                <Mono className="mt-1 block text-[20px] font-semibold text-stone-900">
                   {usage.fee.total ? `${usage.fee.currency ?? ""} ${usage.fee.total}` : "—"}
                 </Mono>
                 <p className="mt-0.5 text-[11px] text-stone-500">{usage.fee.message}</p>
-              </section>
+              </Card>
             </div>
 
             {!usage.fee.configured ? (
-              <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3">
-                <FileWarning aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+              <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                <FileWarning aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-amber-700" />
                 <div>
                   <p className="text-[12px] font-semibold text-amber-900">
                     No plan pricing is stored for this workspace
                   </p>
                   <p className="mt-0.5 text-[11px] text-amber-800">
-                    Arena never invents a subscription or per-shipment amount. The register below
-                    is still complete; only the money is withheld until pricing is configured.
+                    Nothing is invented: the register below is complete, and only the money is
+                    withheld until pricing is configured.
                   </p>
                 </div>
               </div>
             ) : null}
 
-            <section className="rounded-md border border-stone-200 bg-white">
+            <Card className="p-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                    Shipment count over the billing cycle
+                  </h2>
+                  <p className="mt-0.5 text-[11px] text-stone-500">
+                    Cumulative packets processed, counted from this cycle&apos;s register.
+                  </p>
+                </div>
+                <Mono className="text-[11px] text-stone-500">
+                  {usage.cycle.processed_shipments} total
+                </Mono>
+              </div>
+              <div className="mt-2">
+                <AreaChart
+                  categories={["Processed shipments"]}
+                  className="h-52"
+                  color="indigo"
+                  data={series}
+                  index="day"
+                  showAnimation={false}
+                  showGridLines
+                  showLegend={false}
+                  yAxisWidth={28}
+                />
+              </div>
+            </Card>
+
+            <Card className="overflow-hidden">
               <header className="flex items-center justify-between gap-2 border-b border-stone-200 px-3 py-2">
                 <h2 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
                   Processed shipments this cycle
                 </h2>
-                <span className="font-mono text-[10px] text-stone-500">
+                <span className="font-mono text-[10px] tabular-nums text-stone-500">
                   {usage.shipments.length} record{usage.shipments.length === 1 ? "" : "s"}
                 </span>
               </header>
               {usage.shipments.length === 0 ? (
-                <p className="px-3 py-6 text-center text-[12px] text-stone-500">
-                  Nothing has been processed in this cycle yet.
-                </p>
+                <div className="p-3">
+                  <EmptyState
+                    description="Nothing has been processed in this cycle yet. Filed packets appear here the moment they are audited."
+                    title="No shipments this cycle"
+                  />
+                </div>
               ) : (
-                <table className="w-full">
-                  <thead>
-                    <tr className="border-b border-stone-100 text-left text-[10px] uppercase tracking-wider text-stone-500">
-                      <th className="px-3 py-1.5 font-semibold">Reference</th>
-                      <th className="px-3 py-1.5 font-semibold">Importer</th>
-                      <th className="px-3 py-1.5 font-semibold">Processed</th>
-                      <th className="px-3 py-1.5 text-right font-semibold">Docs</th>
-                      <th className="px-3 py-1.5 font-semibold">Compliance</th>
-                      <th className="px-3 py-1.5 font-semibold">Billing</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Reference</TableHead>
+                      <TableHead>Importer</TableHead>
+                      <TableHead>Processed</TableHead>
+                      <TableHead className="text-right">Docs</TableHead>
+                      <TableHead>Compliance</TableHead>
+                      <TableHead>Billing</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {usage.shipments.map((row) => (
-                      <tr className="border-b border-stone-50 last:border-b-0" key={row.id}>
-                        <td className="px-3 py-1.5">
+                      <TableRow key={row.id}>
+                        <TableCell>
                           <Link
-                            className="font-mono text-[11px] text-indigo-700 hover:underline"
+                            className="font-mono text-[11px] tabular-nums text-indigo-700 hover:underline"
                             to={`/shipments/${row.id}/verify`}
                           >
                             {row.reference}
                           </Link>
-                        </td>
-                        <td className="px-3 py-1.5 text-[12px] text-stone-700">
+                        </TableCell>
+                        <TableCell className="text-[12px] text-stone-800">
                           {row.importer_name}
-                        </td>
-                        <td className="px-3 py-1.5 font-mono text-[11px] text-stone-500">
-                          {formatTimestamp(row.processed_at)}
-                        </td>
-                        <td className="px-3 py-1.5 text-right">
+                        </TableCell>
+                        <TableCell>
+                          <Mono className="text-[10px] text-stone-500">
+                            {formatTimestamp(row.processed_at)}
+                          </Mono>
+                        </TableCell>
+                        <TableCell className="text-right">
                           <Mono className="text-[11px]">{row.documents_audited}</Mono>
-                        </td>
-                        <td className="px-3 py-1.5">
+                        </TableCell>
+                        <TableCell>
                           <StatusPill
                             tone={
                               row.compliance_status === "ready"
@@ -215,21 +324,21 @@ export function BillingPage() {
                           >
                             {row.compliance_status.replaceAll("_", " ")}
                           </StatusPill>
-                        </td>
-                        <td className="px-3 py-1.5 text-[11px] text-stone-600">
+                        </TableCell>
+                        <TableCell className="text-[11px] text-stone-600">
                           {BILLING_LABELS[row.billing_status] ?? row.billing_status}
-                        </td>
-                      </tr>
+                        </TableCell>
+                      </TableRow>
                     ))}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               )}
-            </section>
+            </Card>
 
-            <p className="flex items-center gap-1.5 text-[11px] text-stone-500">
-              <CreditCard aria-hidden="true" className="h-3.5 w-3.5 text-stone-400" />
-              No card is charged here: amounts are configuration, and the register is the source
-              of truth for the cycle.
+            <p className="flex items-center gap-1.5 px-1 text-[11px] text-stone-500">
+              <CreditCard aria-hidden="true" className="size-3.5 text-stone-400" />
+              No card is charged here: amounts are configuration, and the register is the source of
+              truth for the cycle.
             </p>
           </>
         ) : null}

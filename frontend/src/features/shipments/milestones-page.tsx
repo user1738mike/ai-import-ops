@@ -1,3 +1,4 @@
+import { ProgressBar } from "@tremor/react";
 import { Check, ChevronRight, CircleAlert, Clock, Loader2, UploadCloud } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useOutletContext } from "react-router-dom";
@@ -7,8 +8,10 @@ import { ErrorState, LoadingState } from "../../components/data/states";
 import { StatusPill } from "../../components/data/status-pill";
 import { Alert } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
-import { Input } from "../../components/ui/input";
+import { Card } from "../../components/ui/card";
+import { DateField } from "../../components/ui/date-field";
 import { Label } from "../../components/ui/label";
+import { NumberInput } from "../../components/ui/number-input";
 import {
   advanceStage,
   getDemurrageSettings,
@@ -100,8 +103,8 @@ function DemurrageCard({
   }
 
   return (
-    <section className="rounded-md border border-stone-200 bg-white">
-      <header className="flex items-center justify-between gap-2 border-b border-stone-200 px-3 py-2">
+    <Card className="overflow-hidden">
+      <header className="flex items-center justify-between gap-2 border-b border-stone-200 px-4 py-2.5">
         <h2 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
           Demurrage clock
         </h2>
@@ -115,7 +118,7 @@ function DemurrageCard({
           <ErrorState message={error} onRetry={() => void load()} />
         </div>
       ) : data ? (
-        <div className="space-y-3 p-3">
+        <div className="space-y-3 p-4">
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-md border border-stone-200 bg-stone-50 p-2">
               <p className="text-[10px] uppercase tracking-wider text-stone-500">
@@ -129,6 +132,30 @@ function DemurrageCard({
                   ? "Free time not set"
                   : `${data.free_days_allowed} free days from ATA`}
               </p>
+              {data.free_days_allowed && data.free_days_remaining !== null ? (
+                <div className="mt-1.5">
+                  <ProgressBar
+                    color={
+                      data.status === "overdue"
+                        ? "red"
+                        : data.status === "tight"
+                          ? "amber"
+                          : "emerald"
+                    }
+                    showAnimation={false}
+                    value={Math.max(
+                      0,
+                      Math.min(
+                        100,
+                        Math.round((data.free_days_remaining / data.free_days_allowed) * 100),
+                      ),
+                    )}
+                  />
+                  <p className="mt-0.5 font-mono text-[10px] tabular-nums text-stone-500">
+                    {Math.max(0, data.free_days_remaining)} / {data.free_days_allowed} days left
+                  </p>
+                </div>
+              ) : null}
             </div>
             <div className="rounded-md border border-stone-200 bg-stone-50 p-2">
               <p className="text-[10px] uppercase tracking-wider text-stone-500">Days overdue</p>
@@ -155,35 +182,32 @@ function DemurrageCard({
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1">
               <Label htmlFor="ata-date">ATA (actual time of arrival)</Label>
-              <Input
-                className="font-mono text-[12px]"
+              <DateField
+                ariaLabel="ATA (actual time of arrival)"
                 id="ata-date"
-                onChange={(event) => setAtaDate(event.currentTarget.value)}
-                type="date"
+                onChange={setAtaDate}
+                placeholder="Select ATA"
                 value={ataDate}
               />
             </div>
             <div className="space-y-1">
               <Label htmlFor="free-days">Free days allowed</Label>
-              <Input
-                className="font-mono text-[12px]"
+              <NumberInput
+                decimals={0}
                 id="free-days"
-                inputMode="numeric"
                 max={60}
                 min={0}
-                onChange={(event) => setFreeDays(event.currentTarget.value)}
+                onValueChange={setFreeDays}
                 placeholder="4"
-                type="number"
                 value={freeDays}
               />
             </div>
             <div className="col-span-2 space-y-1">
               <Label htmlFor="daily-rate">Daily demurrage rate (optional)</Label>
-              <Input
-                className="font-mono text-[12px]"
+              <NumberInput
+                decimals={2}
                 id="daily-rate"
-                inputMode="decimal"
-                onChange={(event) => setRate(event.currentTarget.value)}
+                onValueChange={setRate}
                 placeholder="Leave blank: the fee is never estimated"
                 value={rate}
               />
@@ -202,7 +226,7 @@ function DemurrageCard({
           </Button>
         </div>
       ) : null}
-    </section>
+    </Card>
   );
 }
 
@@ -271,8 +295,8 @@ export function MilestonesPage() {
   return (
     <div className="grid grid-cols-1 gap-3 p-3 xl:grid-cols-[minmax(0,1fr)_23rem]">
       <div className="space-y-3">
-        <section className="rounded-md border border-stone-200 bg-white">
-          <header className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 px-3 py-2">
+        <Card className="overflow-hidden">
+          <header className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 px-4 py-2.5">
             <div>
               <h2 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
                 Clearance milestones
@@ -303,7 +327,7 @@ export function MilestonesPage() {
               <ErrorState message={error} onRetry={() => void load()} />
             </div>
           ) : milestones ? (
-            <div className="p-3">
+            <div className="p-4">
               <ol className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:grid-cols-6">
                 {milestones.stages.map((stage, index) => (
                   <li
@@ -398,10 +422,10 @@ export function MilestonesPage() {
               ) : null}
             </div>
           ) : null}
-        </section>
+        </Card>
 
-        <section className="rounded-md border border-stone-200 bg-white">
-          <header className="border-b border-stone-200 px-3 py-2">
+        <Card className="overflow-hidden">
+          <header className="border-b border-stone-200 px-4 py-2.5">
             <h2 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
               Document checklist
             </h2>
@@ -456,7 +480,7 @@ export function MilestonesPage() {
               </li>
             ) : null}
           </ul>
-        </section>
+        </Card>
       </div>
 
       <DemurrageCard onChanged={refresh} shipmentId={shipment.id} />

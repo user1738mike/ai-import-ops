@@ -426,3 +426,47 @@ def test_control_tower_is_tenant_scoped(client_for, broker):
     assert [row["reference"] for row in body["results"]] == ["SHP-TOWER-MINE"]
     assert _summary(client_for)["all_active"] == 1
     assert b"SHP-TOWER-FOREIGN" not in client_for.get(reverse("shipment-export")).content
+
+
+@pytest.mark.django_db
+def test_importer_client_filter_scopes_the_register_summary_and_export(client_for, broker):
+    from apps.accounts.models import ImporterClient
+    from apps.accounts.services import create_workspace_for_user
+
+    workspace = create_workspace_for_user(broker, "Tower Desk")
+    alpha = ImporterClient.objects.create(
+        workspace=workspace, name="Alpha Imports", created_by=broker
+    )
+    beta = ImporterClient.objects.create(
+        workspace=workspace, name="Beta Traders", created_by=broker
+    )
+    _shipment(broker, "SHP-FILTER-ALPHA", importer_client=alpha)
+    _shipment(broker, "SHP-FILTER-BETA", importer_client=beta)
+
+    body = _list(client_for, importer_client=alpha.pk)
+    assert [row["reference"] for row in body["results"]] == ["SHP-FILTER-ALPHA"]
+    assert body["filters"]["importer_client"] == str(alpha.pk)
+
+    summary = client_for.get(reverse("shipment-summary"), {"importer_client": alpha.pk})
+    assert summary.data["counts"]["all_active"] == 1
+
+    export = client_for.get(reverse("shipment-export"), {"importer_client": alpha.pk})
+    assert b"SHP-FILTER-ALPHA" in export.content
+    assert b"SHP-FILTER-BETA" not in export.content
+
+    invalid = client_for.get(reverse("shipment-list"), {"importer_client": "alpha"})
+    assert invalid.status_code == 400
+
+
+@pytest.mark.django_db
+def test_facets_lists_only_values_present_in_the_register(client_for, broker):
+    _shipment(broker, "SHP-FACET-SEA", transport_mode="sea", port_of_discharge="KEMBA")
+    _shipment(broker, "SHP-FACET-AIR", transport_mode="air", port_of_discharge="HKHKG")
+
+    response = client_for.get(reverse("shipment-facets"))
+
+    assert response.status_code == 200
+    assert {row["code"] for row in response.data["ports_of_discharge"]} == {"KEMBA", "HKHKG"}
+    assert {row["value"] for row in response.data["transport_modes"]} == {"sea", "air"}
+    assert all(row["shipments"] == 1 for row in response.data["ports_of_discharge"])
+    assert all(row["label"] for row in response.data["clearance_stages"])

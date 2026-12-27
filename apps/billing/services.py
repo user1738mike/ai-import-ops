@@ -84,9 +84,15 @@ def usage_payload(
     plan = plan_payload(workspace)
     start, end = cycle_window(today)
     cycle_start, cycle_end = _cycle_bounds(start, end)
+    previous_end = start - timedelta(days=1)
+    previous_start = previous_end.replace(day=1)
+    previous_cycle_start, previous_cycle_end = _cycle_bounds(previous_start, previous_end)
 
     rows = []
+    previous_processed = 0
     for shipment in shipments:
+        if previous_cycle_start <= shipment.created_at < previous_cycle_end:
+            previous_processed += 1
         in_cycle = cycle_start <= shipment.created_at < cycle_end
         if not in_cycle:
             continue
@@ -145,6 +151,14 @@ def usage_payload(
             "message": (
                 "" if plan["configured"] else "Pricing not configured in workspace settings."
             ),
+        },
+        "comparison": {
+            "previous_cycle": {
+                "start": previous_start,
+                "end": previous_end,
+                "processed_shipments": previous_processed,
+            },
+            "delta": len(rows) - previous_processed,
         },
         "shipments": rows,
     }

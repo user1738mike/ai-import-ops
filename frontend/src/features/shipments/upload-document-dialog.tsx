@@ -108,7 +108,7 @@ export function UploadDocumentDialog({
           <div className="space-y-1">
             <Label htmlFor={inputId}>Source PDF</Label>
             <label
-              className="flex cursor-pointer items-center gap-2 rounded-md border border-dashed border-stone-300 bg-stone-50 px-3 py-4 text-[12px] text-stone-600 hover:border-indigo-400 hover:bg-indigo-50/40"
+              className="flex cursor-pointer items-center gap-2 rounded-md border border-dashed border-stone-300 bg-stone-50 px-3 py-4 text-[12px] text-stone-600 hover:border-stone-400 hover:bg-stone-100"
               htmlFor={inputId}
             >
               <UploadCloud aria-hidden="true" className="h-4 w-4 text-stone-400" />

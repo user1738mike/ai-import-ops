@@ -8,7 +8,7 @@ export const Command = forwardRef<
   ComponentPropsWithoutRef<typeof CommandPrimitive>
 >(({ className, ...props }, ref) => (
   <CommandPrimitive
-    className={cn("flex h-full w-full flex-col overflow-hidden text-slate-900", className)}
+    className={cn("flex h-full w-full flex-col overflow-hidden text-stone-900", className)}
     ref={ref}
     {...props}
   />
@@ -22,7 +22,7 @@ export const CommandInput = forwardRef<
 >(({ className, ...props }, ref) => (
   <CommandPrimitive.Input
     className={cn(
-      "h-9 w-full min-w-0 bg-transparent px-2.5 text-[13px] outline-none placeholder:text-slate-400 disabled:opacity-50",
+      "h-9 w-full min-w-0 bg-transparent px-2.5 text-[13px] outline-none placeholder:text-stone-400 disabled:opacity-50",
       className,
     )}
     ref={ref}
@@ -50,7 +50,7 @@ export const CommandEmpty = forwardRef<
   ComponentPropsWithoutRef<typeof CommandPrimitive.Empty>
 >(({ className, ...props }, ref) => (
   <CommandPrimitive.Empty
-    className={cn("px-2.5 py-6 text-center text-[13px] text-slate-500", className)}
+    className={cn("px-2.5 py-6 text-center text-[13px] text-stone-500", className)}
     ref={ref}
     {...props}
   />
@@ -64,7 +64,7 @@ export const CommandGroup = forwardRef<
 >(({ className, ...props }, ref) => (
   <CommandPrimitive.Group
     className={cn(
-      "overflow-hidden py-1 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-slate-500",
+      "overflow-hidden py-1 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-stone-500",
       className,
     )}
     ref={ref}
