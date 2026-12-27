@@ -142,6 +142,11 @@ export function ShipmentsPage({ session, onSessionChange }: {
   const [exporting, setExporting] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
 
+  function selectTriage(next: Triage) {
+    setTriage(next);
+    setPage(1);
+  }
+
   function toggleSidebar() {
     setSidebarCollapsed((current) => {
       const next = !current;
@@ -241,24 +246,37 @@ export function ShipmentsPage({ session, onSessionChange }: {
 
   return <div className="min-h-screen bg-[#F4F6FA] text-slate-900">
     <aside className={`app-sidebar ${sidebarCollapsed ? "app-sidebar-collapsed" : ""}`}>
-      <Link aria-label="METIS Control Tower" className="sidebar-brand" to="/shipments"><img alt="METIS" className="h-9 w-auto object-contain" src="/metis-logo.png" /></Link>
-      {!sidebarCollapsed && <div className="sidebar-overline">WORKSPACE</div>}
-      <nav aria-label="Main navigation" className="space-y-1">
-        <Link aria-current="page" aria-label="Control Tower" className="sidebar-link sidebar-link-active" title={sidebarCollapsed ? "Control Tower" : undefined} to="/shipments"><LayoutDashboard aria-hidden="true" className="h-[18px] w-[18px]" />{!sidebarCollapsed && "Control Tower"}</Link>
+      <nav aria-label="Quick navigation" className="sidebar-rail">
+        <Link aria-label="METIS Control Tower" className="rail-brand" title="METIS Control Tower" to="/shipments"><span aria-hidden="true">M</span></Link>
+        <span className="rail-rule" />
+        <Button aria-label="Quick search" className="rail-button" onClick={() => searchRef.current?.focus()} title="Quick search" type="button" variant="ghost"><Search aria-hidden="true" /></Button>
+        <Button aria-label={`Unresolved exceptions: ${summary.exceptions}`} className={`rail-button ${triage === "missing" ? "rail-button-active" : ""}`} onClick={() => selectTriage("missing")} title={`Unresolved exceptions: ${summary.exceptions}`} type="button" variant="ghost"><Bell aria-hidden="true" />{summary.exceptions > 0 && <span className="rail-badge">{summary.exceptions}</span>}</Button>
+        <span className="rail-rule" />
+        <Button aria-label="Control Tower" className={`rail-button ${triage === "all" ? "rail-button-active" : ""}`} onClick={() => selectTriage("all")} title="Control Tower" type="button" variant="ghost"><LayoutDashboard aria-hidden="true" /></Button>
+        <Button aria-label={`Missing paperwork: ${summary.missing}`} className={`rail-button ${triage === "missing" ? "rail-button-active" : ""}`} onClick={() => selectTriage("missing")} title={`Missing paperwork: ${summary.missing}`} type="button" variant="ghost"><FileWarning aria-hidden="true" /></Button>
+        <Button aria-label={`Document mismatches: ${summary.mismatches}`} className={`rail-button ${triage === "mismatches" ? "rail-button-active" : ""}`} onClick={() => selectTriage("mismatches")} title={`Document mismatches: ${summary.mismatches}`} type="button" variant="ghost"><AlertTriangle aria-hidden="true" /></Button>
+        <Button aria-label={`Demurrage risk: ${summary.demurrage}`} className={`rail-button ${triage === "demurrage" ? "rail-button-active" : ""}`} onClick={() => selectTriage("demurrage")} title={`Demurrage risk: ${summary.demurrage}`} type="button" variant="ghost"><CalendarClock aria-hidden="true" /></Button>
+        <Button aria-label={`Ready to lodge: ${summary.ready}`} className={`rail-button ${triage === "ready" ? "rail-button-active" : ""}`} onClick={() => selectTriage("ready")} title={`Ready to lodge: ${summary.ready}`} type="button" variant="ghost"><CheckCircle2 aria-hidden="true" /></Button>
+        <div className="rail-spacer" />
+        <Button aria-label="Upload shipment packet" className="rail-button rail-upload" onClick={openNewShipment} title="Upload shipment packet" type="button" variant="ghost"><FilePlus2 aria-hidden="true" /></Button>
+        <Button aria-label={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"} className="rail-button" onClick={toggleSidebar} title={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"} type="button" variant="ghost">{sidebarCollapsed ? <ChevronsRight aria-hidden="true" /> : <ChevronsLeft aria-hidden="true" />}</Button>
       </nav>
-      {!sidebarCollapsed && <div className="sidebar-spacer" />}
-      {!sidebarCollapsed && <section className="sidebar-quick-action">
-        <div className="mb-3 grid h-9 w-9 place-items-center rounded-lg bg-white/10"><FilePlus2 aria-hidden="true" className="h-[18px] w-[18px]" /></div>
-        <h2 className="text-sm font-semibold">Start a shipment packet</h2>
-        <p className="mt-1 text-xs leading-5 text-blue-100/80">Create a shipment and attach its PDF documents.</p>
-        <Button className="mt-4 w-full justify-center border border-white/15 bg-white text-[#1E2E68] hover:bg-blue-50" onClick={openNewShipment}><span className="text-lg leading-none">+</span> Upload packet</Button>
+      {!sidebarCollapsed && <section aria-label="METIS navigation" className="sidebar-panel">
+        <header className="sidebar-panel-header"><Link aria-label="METIS Control Tower" className="sidebar-brand" to="/shipments"><img alt="METIS" className="h-9 w-auto object-contain" src="/metis-logo.png" /></Link><Button aria-label="Collapse navigation" className="panel-collapse" onClick={toggleSidebar} size="icon" title="Collapse navigation" type="button" variant="ghost"><ChevronsLeft aria-hidden="true" className="h-4 w-4" /></Button></header>
+        <Button className="sidebar-utility" onClick={() => searchRef.current?.focus()} type="button" variant="ghost"><Search aria-hidden="true" className="h-4 w-4" /><span className="flex-1 text-left">Quick search</span><kbd>Ctrl K</kbd></Button>
+        <Button className="sidebar-utility" onClick={() => selectTriage("missing")} type="button" variant="ghost"><Bell aria-hidden="true" className="h-4 w-4" /><span className="flex-1 text-left">Unresolved exceptions</span><span className="sidebar-count">{summary.exceptions}</span></Button>
+        <div className="sidebar-overline">OPERATIONS</div>
+        <nav aria-label="Shipment views" className="sidebar-menu">
+          <Button aria-current={triage === "all" ? "page" : undefined} className={`sidebar-link ${triage === "all" ? "sidebar-link-active" : ""}`} onClick={() => selectTriage("all")} type="button" variant="ghost"><LayoutDashboard aria-hidden="true" className="h-[18px] w-[18px]" />Control Tower<span>{summary.active}</span></Button>
+          <Button aria-current={triage === "missing" ? "page" : undefined} className={`sidebar-link ${triage === "missing" ? "sidebar-link-active" : ""}`} onClick={() => selectTriage("missing")} type="button" variant="ghost"><FileWarning aria-hidden="true" className="h-[18px] w-[18px]" />Missing Paperwork<span>{summary.missing}</span></Button>
+          <Button aria-current={triage === "mismatches" ? "page" : undefined} className={`sidebar-link ${triage === "mismatches" ? "sidebar-link-active" : ""}`} onClick={() => selectTriage("mismatches")} type="button" variant="ghost"><AlertTriangle aria-hidden="true" className="h-[18px] w-[18px]" />Document Mismatches<span>{summary.mismatches}</span></Button>
+          <Button aria-current={triage === "demurrage" ? "page" : undefined} className={`sidebar-link ${triage === "demurrage" ? "sidebar-link-active" : ""}`} onClick={() => selectTriage("demurrage")} type="button" variant="ghost"><CalendarClock aria-hidden="true" className="h-[18px] w-[18px]" />Demurrage Risk<span>{summary.demurrage}</span></Button>
+          <Button aria-current={triage === "ready" ? "page" : undefined} className={`sidebar-link ${triage === "ready" ? "sidebar-link-active" : ""}`} onClick={() => selectTriage("ready")} type="button" variant="ghost"><CheckCircle2 aria-hidden="true" className="h-[18px] w-[18px]" />Ready to Lodge<span>{summary.ready}</span></Button>
+        </nav>
+        <div className="sidebar-panel-spacer" />
+        <section className="sidebar-quick-action"><div className="sidebar-action-heading"><span className="sidebar-action-icon"><FilePlus2 aria-hidden="true" className="h-[17px] w-[17px]" /></span><div><p className="text-[11px] text-blue-100/75">SHIPMENT WORKFLOW</p><h2 className="text-sm font-semibold">Upload packet</h2></div></div><p className="mt-3 text-xs leading-5 text-blue-100/80">Create a shipment and add its source documents.</p><Button className="mt-4 w-full justify-center border border-white/15 bg-white text-[#1E2E68] hover:bg-blue-50" onClick={openNewShipment}><span className="text-lg leading-none">+</span> New Shipment Packet</Button></section>
+        <footer className="sidebar-user"><span className="sidebar-avatar">{session.user?.username.slice(0, 1).toUpperCase()}</span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{session.user?.username}</span><span className="block truncate text-[11px] text-blue-100/70">{session.active_workspace?.name ?? "Personal workspace"}</span></span><Button aria-label="Sign out" className="text-white hover:bg-white/10" onClick={logout} size="icon" title="Sign out" type="button" variant="ghost"><LogOut aria-hidden="true" className="h-4 w-4" /></Button></footer>
       </section>}
-      <div className={`sidebar-user mt-5 flex items-center gap-3 border-t border-white/15 pt-4 ${sidebarCollapsed ? "sidebar-user-collapsed" : ""}`}>
-        {!sidebarCollapsed && <><span className="grid h-8 w-8 place-items-center rounded-full bg-white/15 text-xs font-semibold">{session.user?.username.slice(0, 1).toUpperCase()}</span>
-        <span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{session.user?.username}</span><span className="block truncate text-[11px] text-blue-100/70">{session.active_workspace?.name ?? "Personal workspace"}</span></span></>}
-        <Button aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} className="text-white hover:bg-white/10" onClick={toggleSidebar} size="icon" title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} type="button" variant="ghost">{sidebarCollapsed ? <ChevronsRight aria-hidden="true" className="h-4 w-4" /> : <ChevronsLeft aria-hidden="true" className="h-4 w-4" />}</Button>
-        {!sidebarCollapsed && <Button aria-label="Sign out" className="text-white hover:bg-white/10" onClick={logout} size="icon" title="Sign out" type="button" variant="ghost"><LogOut aria-hidden="true" className="h-4 w-4" /></Button>}
-      </div>
     </aside>
 
     <div className={`app-main-content ${sidebarCollapsed ? "app-main-content-collapsed" : ""}`}>
