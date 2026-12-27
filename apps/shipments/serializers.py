@@ -5,8 +5,17 @@ from rest_framework import serializers
 from apps.accounts.models import ImporterClient
 from apps.accounts.services import active_workspace_for_request
 from apps.compliance.rules.registry import current_version
+from apps.documents.models import EXTRACTABLE_DOCUMENT_TYPE_CHOICES
 from apps.documents.schemas import normalize_incoterm
-from apps.shipments.models import CheckRun, Shipment
+from apps.shipments.models import (
+    CheckRun,
+    Shipment,
+    ShipmentTransportMode,
+)
+from apps.shipments.services.triage import triage_shipment
+
+MAX_INGEST_FILES = 12
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
 
 class ShipmentSerializer(serializers.ModelSerializer):
@@ -14,6 +23,8 @@ class ShipmentSerializer(serializers.ModelSerializer):
 
     documents = serializers.SerializerMethodField()
     latest_check = serializers.SerializerMethodField()
+    audit_status = serializers.SerializerMethodField()
+    free_days = serializers.SerializerMethodField()
     importer_client = serializers.PrimaryKeyRelatedField(
         queryset=ImporterClient.objects.none(),
         required=False,
@@ -50,6 +61,8 @@ class ShipmentSerializer(serializers.ModelSerializer):
             "created_at",
             "documents",
             "latest_check",
+            "audit_status",
+            "free_days",
         )
         read_only_fields = ("id", "workspace", "clearance_stage", "created_at")
 
@@ -91,6 +104,32 @@ class ShipmentSerializer(serializers.ModelSerializer):
             return None
         return CheckRunSerializer(check_run).data
 
+    def _triage(self, obj: Shipment):
+        """Reuse the triage the list view already computed for this row."""
+        return getattr(obj, "triage", None) or triage_shipment(obj)
+
+    def get_audit_status(self, obj: Shipment) -> dict:
+        triage = self._triage(obj)
+        return {
+            "has_check": triage.has_check,
+            "mismatch_count": triage.mismatch_count,
+            "unresolved_mismatch_count": triage.unresolved_mismatch_count,
+            "unresolved_count": triage.unresolved_count,
+            "missing_document_types": triage.missing_document_types,
+            "unextractable_document_types": triage.unextractable_document_types,
+            "ready_to_lodge": triage.ready_to_lodge,
+        }
+
+    def get_free_days(self, obj: Shipment) -> dict:
+        free = self._triage(obj).free_days
+        return {
+            "ata_date": free.ata_date,
+            "free_days_allowed": free.free_days_allowed,
+            "free_days_remaining": free.free_days_remaining,
+            "days_overdue": free.days_overdue,
+            "status": free.status,
+        }
+
 
 class CheckRunSerializer(serializers.ModelSerializer):
     """Return the complete persisted check result without reshaping its JSON."""
@@ -106,3 +145,101 @@ class CheckRunRequestSerializer(serializers.Serializer):
 
     shipment = serializers.PrimaryKeyRelatedField(queryset=Shipment.objects.all())
     rules_version = serializers.CharField(required=False, default=current_version)
+
+
+class ShipmentIngestSerializer(serializers.Serializer):
+    """Shipment metadata plus a queued packet of labelled documents."""
+
+    importer_name = serializers.CharField(max_length=255, trim_whitespace=True)
+    importer_client = serializers.PrimaryKeyRelatedField(
+        queryset=ImporterClient.objects.none(),
+        required=False,
+        allow_null=True,
+    )
+    reference = serializers.CharField(
+        max_length=64,
+        required=False,
+        allow_blank=True,
+    )
+    bill_or_awb_number = serializers.CharField(
+        max_length=128,
+        required=False,
+        allow_blank=True,
+    )
+    transport_mode = serializers.ChoiceField(
+        choices=ShipmentTransportMode.choices,
+        required=False,
+        allow_blank=True,
+    )
+    incoterm = serializers.CharField(max_length=3, required=False, allow_blank=True)
+    port_of_loading = serializers.RegexField(
+        regex=r"^[A-Z]{2}[A-Z0-9]{3}$",
+        required=False,
+        allow_blank=True,
+    )
+    port_of_discharge = serializers.RegexField(
+        regex=r"^[A-Z]{2}[A-Z0-9]{3}$",
+        required=False,
+        allow_blank=True,
+    )
+    ata_date = serializers.DateField(required=False, allow_null=True)
+    free_days_allowed = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        min_value=0,
+        max_value=60,
+    )
+    document_types = serializers.ListField(
+        child=serializers.ChoiceField(choices=EXTRACTABLE_DOCUMENT_TYPE_CHOICES),
+        allow_empty=False,
+    )
+    files = serializers.ListField(child=serializers.FileField(), allow_empty=False)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        request = self.context.get("request")
+        workspace = (
+            active_workspace_for_request(request)
+            if request is not None and request.user.is_authenticated
+            else None
+        )
+        if workspace is not None:
+            fields["importer_client"].queryset = ImporterClient.objects.filter(
+                workspace=workspace,
+                is_active=True,
+            )
+        return fields
+
+    def validate_incoterm(self, value: str) -> str:
+        if not value:
+            return value
+        try:
+            return normalize_incoterm(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+
+    def validate(self, attrs):
+        if len(attrs["files"]) != len(attrs["document_types"]):
+            raise serializers.ValidationError(
+                {"document_types": "Choose one document type for every queued file."}
+            )
+        if len(attrs["files"]) > MAX_INGEST_FILES:
+            raise serializers.ValidationError(
+                {"files": f"Upload at most {MAX_INGEST_FILES} documents at a time."}
+            )
+        duplicates = len(attrs["document_types"]) - len(set(attrs["document_types"]))
+        if duplicates:
+            raise serializers.ValidationError(
+                {
+                    "document_types": (
+                        "Each canonical document type may appear once per packet; "
+                        "upload the replacement separately."
+                    )
+                }
+            )
+        for uploaded_file in attrs["files"]:
+            if not str(uploaded_file.name or "").lower().endswith(".pdf"):
+                raise serializers.ValidationError(
+                    {"files": "Only PDF intake is supported until OCR lands."}
+                )
+        return attrs

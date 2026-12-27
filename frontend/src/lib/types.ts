@@ -9,6 +9,24 @@ export type DocumentType =
   | "idf_permit"
   | "freight_invoice";
 
+export type TransportMode = "sea" | "air" | "road" | "rail" | "";
+
+export type ClearanceStage =
+  | "packet_received"
+  | "verified"
+  | "entry_lodged"
+  | "duties_paid"
+  | "customs_release"
+  | "gate_out";
+
+/** The five landing buckets the control tower is organised around. */
+export type TriageStatus =
+  | "all"
+  | "missing_paperwork"
+  | "data_mismatches"
+  | "demurrage_risk"
+  | "ready_to_lodge";
+
 export interface Workspace {
   id: number;
   name: string;
@@ -143,23 +161,82 @@ export interface CheckRun {
   created_at: string;
 }
 
+/** Server-computed audit posture: nothing here is guessed on the client. */
+export interface ShipmentAuditStatus {
+  has_check: boolean;
+  mismatch_count: number;
+  unresolved_mismatch_count: number;
+  unresolved_count: number;
+  missing_document_types: DocumentType[];
+  unextractable_document_types: DocumentType[];
+  ready_to_lodge: boolean;
+}
+
+export type FreeDaysStatus = "awaiting_ata" | "overdue" | "tight" | "healthy";
+
+export interface ShipmentFreeDays {
+  ata_date: string | null;
+  free_days_allowed: number | null;
+  free_days_remaining: number | null;
+  days_overdue: number;
+  status: FreeDaysStatus;
+}
+
 export interface Shipment {
   id: number;
   reference: string;
   importer_name: string;
   importer_client: number | null;
   bill_or_awb_number: string;
-  transport_mode: "sea" | "air" | "road" | "rail" | "";
+  transport_mode: TransportMode;
   incoterm: string;
   port_of_loading: string;
   port_of_discharge: string;
   ata_date: string | null;
   free_days_allowed: number | null;
   daily_demurrage_rate: string | null;
-  clearance_stage: "packet_received" | "verified" | "entry_lodged" | "duties_paid" | "customs_release" | "gate_out";
+  clearance_stage: ClearanceStage;
   created_at: string;
   documents: ShipmentDocument[];
   latest_check: CheckRun | null;
+  audit_status: ShipmentAuditStatus;
+  free_days: ShipmentFreeDays;
+}
+
+export interface TriageCounts {
+  all_active: number;
+  missing_paperwork: number;
+  data_mismatches: number;
+  demurrage_risk: number;
+  ready_to_lodge: number;
+}
+
+export interface PaginationMeta {
+  count: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  showing_from: number;
+  showing_to: number;
+}
+
+export interface ShipmentListResponse {
+  summary: TriageCounts;
+  pagination: PaginationMeta;
+  filters: {
+    search: string;
+    status: TriageStatus;
+    transport_mode: string;
+    port_of_discharge: string;
+    clearance_stage: string;
+  };
+  results: Shipment[];
+}
+
+export interface ShipmentSummaryResponse {
+  counts: TriageCounts;
+  filters: Record<string, string>;
+  generated_at: string;
 }
 
 export interface CreateShipmentInput {
@@ -167,7 +244,7 @@ export interface CreateShipmentInput {
   importer_name: string;
   importer_client?: number | null;
   bill_or_awb_number?: string;
-  transport_mode?: "sea" | "air" | "road" | "rail" | "";
+  transport_mode?: TransportMode;
   incoterm?: string;
   port_of_loading?: string;
   port_of_discharge?: string;
@@ -178,4 +255,29 @@ export interface CreateShipmentInput {
 export interface UploadDocumentInput {
   document_type: DocumentType;
   file: File;
+}
+
+export interface IngestDocument {
+  document_type: DocumentType;
+  file: File;
+}
+
+export interface IngestShipmentInput {
+  importer_name: string;
+  reference?: string;
+  importer_client?: number | null;
+  bill_or_awb_number?: string;
+  transport_mode?: TransportMode;
+  incoterm?: string;
+  port_of_loading?: string;
+  port_of_discharge?: string;
+  ata_date?: string | null;
+  free_days_allowed?: number | null;
+  documents: IngestDocument[];
+}
+
+export interface IngestShipmentResponse {
+  shipment: Shipment;
+  check_run: CheckRun;
+  documents_uploaded: number;
 }

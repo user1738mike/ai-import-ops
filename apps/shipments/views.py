@@ -1,21 +1,37 @@
 """Shipment and compliance-run HTTP endpoints."""
 
+from django.db import transaction
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
-from drf_spectacular.utils import extend_schema, extend_schema_view
+from django.utils import timezone
+from django.utils.text import slugify
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import mixins, status, viewsets
 from rest_framework.exceptions import ValidationError
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.documents.extractors.errors import ExtractionError
+from apps.documents.services.upload import save_uploaded_document
 from apps.shipments.access import shipments_for_request
+from apps.shipments.filters import PageRequest, ShipmentFilters
 from apps.shipments.models import CheckRun, Shipment
 from apps.shipments.serializers import (
     CheckRunRequestSerializer,
     CheckRunSerializer,
+    ShipmentIngestSerializer,
     ShipmentSerializer,
 )
+from apps.shipments.services.control_tower import (
+    export_csv,
+    filtered_rows,
+    list_payload,
+    triaged_rows,
+)
 from apps.shipments.services.orchestration import run_check_for_shipment
+from apps.shipments.services.references import next_shipment_reference
 
 
 @extend_schema_view(
@@ -34,15 +50,40 @@ class ShipmentViewSet(
     queryset = Shipment.objects.prefetch_related(
         "documents__extraction_runs",
         "check_runs__documents",
+        "discrepancy_resolutions",
     )
     serializer_class = ShipmentSerializer
     permission_classes = (IsAuthenticated,)
 
     def get_queryset(self):
-        return shipments_for_request(self.request).prefetch_related(
-            "documents__extraction_runs",
-            "check_runs__documents",
+        return (
+            shipments_for_request(self.request)
+            .prefetch_related(
+                "documents__extraction_runs",
+                "check_runs__documents",
+                "discrepancy_resolutions",
+            )
+            .select_related("importer_client")
         )
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter("status", str, description="Triage bucket"),
+            OpenApiParameter("search", str, description="Reference, B/L, invoice, importer"),
+            OpenApiParameter("transport_mode", str, description="sea | air | road | rail"),
+            OpenApiParameter("port_of_discharge", str, description="UN/LOCODE"),
+            OpenApiParameter("clearance_stage", str, description="Clearance stage"),
+            OpenApiParameter("page", int, description="1-based page number"),
+            OpenApiParameter("page_size", int, description="10 | 25 | 50"),
+        ],
+        responses={status.HTTP_200_OK: dict},
+    )
+    def list(self, request, *args, **kwargs):
+        filters = ShipmentFilters.parse(request.query_params)
+        page_request = PageRequest.parse(request.query_params)
+        payload, rows = list_payload(self.get_queryset(), filters, page_request)
+        payload["results"] = self.get_serializer(rows, many=True).data
+        return Response(payload)
 
     def perform_create(self, serializer):
         from apps.accounts.services import active_workspace_for_request
@@ -131,3 +172,164 @@ class CheckRunView(APIView):
             CheckRunSerializer(check_run).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+class ShipmentSummaryView(APIView):
+    """Live triage counts for the sidebar badge and the five filter cards."""
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(responses={status.HTTP_200_OK: dict}, tags=["Shipments"])
+    def get(self, request):
+        filters = ShipmentFilters.parse(request.query_params)
+        queryset = filters.apply(
+            shipments_for_request(request)
+            .prefetch_related(
+                "documents__extraction_runs",
+                "check_runs__documents",
+                "discrepancy_resolutions",
+            )
+            .select_related("importer_client")
+        )
+        rows = triaged_rows(queryset)
+        from apps.shipments.services.control_tower import summary_payload
+
+        return Response(
+            {
+                "counts": summary_payload(rows),
+                "filters": {
+                    "search": filters.search,
+                    "transport_mode": filters.transport_mode,
+                    "port_of_discharge": filters.port_of_discharge,
+                    "clearance_stage": filters.clearance_stage,
+                },
+                "generated_at": timezone.now(),
+            }
+        )
+
+
+class ShipmentExportView(APIView):
+    """Download the filtered register as CSV, honouring the active triage bucket."""
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(responses={status.HTTP_200_OK: bytes}, tags=["Shipments"])
+    def get(self, request):
+        filters = ShipmentFilters.parse(request.query_params)
+        queryset = filters.apply(
+            shipments_for_request(request)
+            .prefetch_related(
+                "documents__extraction_runs",
+                "check_runs__documents",
+                "discrepancy_resolutions",
+            )
+            .select_related("importer_client")
+        )
+        rows = triaged_rows(queryset)
+        visible = filtered_rows(rows, filters)
+        visible_map = {shipment.pk: triage for shipment, triage in rows}
+        body = export_csv([(shipment, visible_map[shipment.pk]) for shipment in visible])
+        stamp = timezone.now().strftime("%Y%m%d-%H%M")
+        filename = f"shipments-{stamp}.csv"
+        response = HttpResponse(body, content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = f'attachment; filename="{slugify(filename)}"'
+        return response
+
+
+class ShipmentIngestView(APIView):
+    """Create a shipment from a labelled multi-document packet and audit it."""
+
+    permission_classes = (IsAuthenticated,)
+    parser_classes = (MultiPartParser,)
+
+    @extend_schema(
+        request=ShipmentIngestSerializer,
+        responses={status.HTTP_201_CREATED: ShipmentSerializer},
+        tags=["Shipments"],
+    )
+    def post(self, request):
+        payload = {
+            "importer_name": request.data.get("importer_name", ""),
+            "files": request.data.getlist("files"),
+            "document_types": request.data.getlist("document_types"),
+        }
+        for field in (
+            "reference",
+            "bill_or_awb_number",
+            "transport_mode",
+            "incoterm",
+            "port_of_loading",
+            "port_of_discharge",
+            "ata_date",
+            "free_days_allowed",
+        ):
+            value = request.data.get(field)
+            if value not in (None, ""):
+                payload[field] = value
+        importer_client = request.data.get("importer_client")
+        if importer_client not in (None, ""):
+            payload["importer_client"] = importer_client
+
+        serializer = ShipmentIngestSerializer(data=payload, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        from apps.accounts.services import active_workspace_for_request
+
+        reference = data.get("reference") or next_shipment_reference()
+        if Shipment.objects.filter(reference=reference).exists():
+            raise ValidationError({"reference": "A shipment with this reference already exists."})
+
+        try:
+            with transaction.atomic():
+                shipment = Shipment.objects.create(
+                    reference=reference,
+                    importer_name=data["importer_name"],
+                    importer_client=data.get("importer_client"),
+                    bill_or_awb_number=data.get("bill_or_awb_number", ""),
+                    transport_mode=data.get("transport_mode", ""),
+                    incoterm=data.get("incoterm", ""),
+                    port_of_loading=data.get("port_of_loading", ""),
+                    port_of_discharge=data.get("port_of_discharge", ""),
+                    ata_date=data.get("ata_date"),
+                    free_days_allowed=data.get("free_days_allowed"),
+                    created_by=request.user,
+                    workspace=active_workspace_for_request(request),
+                )
+                for document_type, uploaded_file in zip(
+                    data["document_types"],
+                    data["files"],
+                    strict=True,
+                ):
+                    save_uploaded_document(
+                        shipment,
+                        document_type,
+                        uploaded_file,
+                        uploaded_by=request.user,
+                    )
+                check_run = run_check_for_shipment(shipment)
+        except ExtractionError as exc:
+            raise ValidationError({"files": str(exc)}) from exc
+
+        return Response(
+            {
+                "shipment": self._shipment_payload(request, shipment),
+                "check_run": CheckRunSerializer(check_run).data,
+                "documents_uploaded": len(data["files"]),
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    @staticmethod
+    def _shipment_payload(request, shipment: Shipment) -> dict:
+        refreshed = (
+            Shipment.objects.filter(pk=shipment.pk)
+            .prefetch_related(
+                "documents__extraction_runs",
+                "check_runs__documents",
+                "discrepancy_resolutions",
+            )
+            .select_related("importer_client")
+            .first()
+        )
+        return ShipmentSerializer(refreshed, context={"request": request}).data

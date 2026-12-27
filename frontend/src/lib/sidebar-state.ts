@@ -1,4 +1,4 @@
-const SIDEBAR_COLLAPSED_KEY = "metis.sidebar.collapsed";
+const SIDEBAR_COLLAPSED_KEY = "ai-import-ops.sidebar.collapsed";
 
 export function readSidebarCollapsed(): boolean {
   try {

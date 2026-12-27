@@ -1,51 +1,66 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Loader2 } from "lucide-react";
+import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
 import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
-import { LoaderCircle } from "lucide-react";
 
-import { getSession } from "./lib/api";
-import type { Session } from "./lib/types";
+import { AppShell } from "./components/layout/app-shell";
+import { Alert } from "./components/ui/alert";
 import { Button } from "./components/ui/button";
 import { LoginPage } from "./features/auth/login-page";
-import { ShipmentsPage } from "./features/shipments/shipments-page";
+import { RegisterPage } from "./features/auth/register-page";
+import { ControlTowerPage } from "./features/shipments/control-tower-page";
+import { getSession } from "./lib/api";
+import type { Session } from "./lib/types";
 
-const ShipmentAuditPage = lazy(() => import("./features/shipments/shipment-audit-page").then((module) => ({ default: module.ShipmentAuditPage })));
+const ShipmentAuditPage = lazy(() =>
+  import("./features/shipments/shipment-audit-page").then((module) => ({
+    default: module.ShipmentAuditPage,
+  })),
+);
 
-function LoginRoute({ onAuthenticated }: { onAuthenticated: (session: Session) => void }) {
-  const navigate = useNavigate();
+function FullScreenStatus({ label }: { label: string }) {
   return (
-    <LoginPage
-      onAuthenticated={(session) => {
-        onAuthenticated(session);
-        navigate("/shipments", { replace: true });
-      }}
-    />
+    <main className="grid min-h-screen place-items-center bg-indigo-50 text-slate-600">
+      <div className="flex items-center gap-2 text-[13px]" role="status">
+        <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
+        {label}
+      </div>
+    </main>
   );
 }
 
+function Protected({ session, children }: { session: Session; children: ReactNode }) {
+  if (!session.authenticated) return <Navigate replace to="/login" />;
+  return <>{children}</>;
+}
+
 export function App() {
+  const navigate = useNavigate();
   const [session, setSession] = useState<Session | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
 
-  const refreshSession = () => {
+  const refreshSession = useCallback(() => {
     setCheckingSession(true);
     setSessionError(null);
     getSession()
       .then(setSession)
       .catch((error: unknown) => {
-        setSessionError(error instanceof Error ? error.message : "Could not check your session.");
+        setSessionError(
+          error instanceof Error ? error.message : "Could not check your session.",
+        );
       })
       .finally(() => setCheckingSession(false));
-  };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
     getSession(controller.signal)
       .then(setSession)
       .catch((error: unknown) => {
-        if (!controller.signal.aborted) {
-          setSessionError(error instanceof Error ? error.message : "Could not check your session.");
-        }
+        if (controller.signal.aborted) return;
+        setSessionError(
+          error instanceof Error ? error.message : "Could not check your session.",
+        );
       })
       .finally(() => {
         if (!controller.signal.aborted) setCheckingSession(false);
@@ -53,27 +68,32 @@ export function App() {
     return () => controller.abort();
   }, []);
 
-  if (checkingSession) {
+  if (checkingSession) return <FullScreenStatus label="Loading your workspace" />;
+
+  if (sessionError) {
     return (
-      <main className="grid min-h-screen place-items-center bg-[#F4F6FA] text-slate-600">
-        <div className="flex items-center gap-2 text-sm" role="status">
-          <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
-          Loading your workspace
+      <main className="grid min-h-screen place-items-center bg-indigo-50 p-6">
+        <div className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <h1 className="text-[15px] font-semibold text-slate-900">Could not check your session</h1>
+          <p className="mt-2 text-[13px] text-slate-500">{sessionError}</p>
+          <Button className="mt-4" onClick={refreshSession}>
+            Retry session check
+          </Button>
         </div>
       </main>
     );
   }
 
-  if (sessionError) {
-    return (
-      <main className="grid min-h-screen place-items-center bg-[#F4F6FA] p-6 text-slate-700">
-        <section className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h1 className="text-base font-semibold">Could not check your session</h1>
-          <p className="mt-2 text-sm text-slate-500">{sessionError}</p>
-          <Button className="mt-5" onClick={refreshSession} type="button">Retry session check</Button>
-        </section>
-      </main>
-    );
+  const activeSession = session ?? {
+    authenticated: false,
+    user: null,
+    active_workspace: null,
+    workspaces: [],
+  };
+
+  function handleAuthenticated(next: Session) {
+    setSession(next);
+    navigate("/shipments", { replace: true });
   }
 
   return (
@@ -81,35 +101,53 @@ export function App() {
       <Route
         path="/login"
         element={
-          session?.authenticated ? (
+          activeSession.authenticated ? (
             <Navigate replace to="/shipments" />
           ) : (
-            <LoginRoute onAuthenticated={setSession} />
+            <LoginPage onAuthenticated={handleAuthenticated} />
+          )
+        }
+      />
+      <Route
+        path="/register"
+        element={
+          activeSession.authenticated ? (
+            <Navigate replace to="/shipments" />
+          ) : (
+            <RegisterPage onAuthenticated={handleAuthenticated} />
           )
         }
       />
       <Route
         path="/shipments"
         element={
-          session?.authenticated ? (
-            <ShipmentsPage session={session} onSessionChange={setSession} />
-          ) : (
-            <Navigate replace to="/login" />
-          )
+          <Protected session={activeSession}>
+            <AppShell onSessionChange={setSession} session={activeSession}>
+              <ControlTowerPage />
+            </AppShell>
+          </Protected>
         }
       />
       <Route
         path="/shipments/:shipmentId/verify"
         element={
-          session?.authenticated ? (
-            <Suspense fallback={<main aria-busy="true" className="min-h-screen bg-[#F4F6FA] p-8 text-sm text-slate-500" role="status">Loading document viewer…</main>}><ShipmentAuditPage /></Suspense>
-          ) : (
-            <Navigate replace to="/login" />
-          )
+          <Protected session={activeSession}>
+            <AppShell onSessionChange={setSession} session={activeSession}>
+              <Suspense fallback={<Alert tone="info">Loading the document workbench…</Alert>}>
+                <ShipmentAuditPage />
+              </Suspense>
+            </AppShell>
+          </Protected>
         }
       />
-      <Route path="/" element={<Navigate replace to={session?.authenticated ? "/shipments" : "/login"} />} />
-      <Route path="*" element={<Navigate replace to={session?.authenticated ? "/shipments" : "/login"} />} />
+      <Route
+        path="/"
+        element={<Navigate replace to={activeSession.authenticated ? "/shipments" : "/login"} />}
+      />
+      <Route
+        path="*"
+        element={<Navigate replace to={activeSession.authenticated ? "/shipments" : "/login"} />}
+      />
     </Routes>
   );
 }

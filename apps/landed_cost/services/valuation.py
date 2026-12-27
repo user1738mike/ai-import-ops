@@ -24,6 +24,7 @@ from apps.landed_cost.models import (
     ValuationLine,
 )
 from apps.shipments.models import Shipment
+from apps.shipments.services.references import next_shipment_reference
 
 
 class QuoteConversionError(ValueError):
@@ -131,21 +132,6 @@ def save_quote(
     return _apply(valuation, request, result)
 
 
-def _next_reference() -> str:
-    """A unique shipment reference for a converted quote."""
-    year = timezone.now().year
-    prefix = f"SHP-{year}-"
-    sequences = [
-        int(reference.removeprefix(prefix))
-        for reference in Shipment.objects.filter(reference__startswith=prefix).values_list(
-            "reference",
-            flat=True,
-        )
-        if reference.removeprefix(prefix).isdigit()
-    ]
-    return f"{prefix}{(max(sequences) + 1) if sequences else 1:04d}"
-
-
 def convert_quote(
     quote: LandedCostValuation,
     *,
@@ -162,7 +148,7 @@ def convert_quote(
 
     with transaction.atomic():
         shipment = Shipment.objects.create(
-            reference=_next_reference(),
+            reference=next_shipment_reference(),
             importer_name=importer_name,
             workspace=quote.workspace,
             importer_client=importer_client,

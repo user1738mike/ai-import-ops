@@ -187,7 +187,7 @@ def test_workspace_members_can_access_shared_shipments_but_not_other_tenants():
     assert (
         member_client.get(reverse("shipment-detail", kwargs={"pk": shipment.pk})).status_code == 200
     )
-    assert outsider_client.get(reverse("shipment-list")).data == []
+    assert outsider_client.get(reverse("shipment-list")).data["results"] == []
     assert (
         outsider_client.get(reverse("shipment-detail", kwargs={"pk": shipment.pk})).status_code
         == 404
