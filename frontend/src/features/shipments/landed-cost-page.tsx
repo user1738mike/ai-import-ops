@@ -5,6 +5,7 @@ import { useOutletContext } from "react-router-dom";
 import { EmptyState } from "../../components/data/states";
 import { StatusPill } from "../../components/data/status-pill";
 import { Alert } from "../../components/ui/alert";
+import { Card } from "../../components/ui/card";
 import { saveLandedCost } from "../../lib/api";
 import type { LandedCostValuation } from "../../lib/types";
 import { ValuationForm } from "../landed-cost/valuation-form";
@@ -77,8 +78,10 @@ export function LandedCostPage() {
               </Alert>
             ) : null}
             <ValuationWaterfall valuation={saved} />
-            <div className="rounded-md border border-stone-200 bg-white p-3">
-              <p className="text-[10px] uppercase tracking-wider text-stone-500">CET duty bands</p>
+            <Card className="p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                CET duty bands
+              </p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {(["0", "10", "25", "35"] as const).map((band) => (
                   <StatusPill key={band} tone="indigo">
@@ -90,10 +93,10 @@ export function LandedCostPage() {
                 EAC CET bands configured for this workspace. A line whose heading has no
                 configured rate keeps a null duty and is flagged in the waterfall warnings.
               </p>
-            </div>
+            </Card>
           </>
         ) : (
-          <div className="rounded-md border border-stone-200 bg-white">
+          <Card>
             <EmptyState
               description="Add at least one HS-coded line, enter the invoice basis and this cycle's exchange rate, then calculate. Nothing is estimated before that."
               title="No valuation on this shipment yet"
@@ -104,7 +107,7 @@ export function LandedCostPage() {
                 </span>
               }
             />
-          </div>
+          </Card>
         )}
       </div>
     </div>

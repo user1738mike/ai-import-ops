@@ -11,138 +11,176 @@ import {
   ArrowUpDown,
   ChevronLeft,
   ChevronRight,
-  CircleSlash,
-  Copy,
   FileSearch,
   Loader2,
   Plane,
   RefreshCw,
-  Search,
   Ship,
   TrainFront,
   Truck,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
+import { CopyButton } from "../../components/data/copy-button";
+import { Mono } from "../../components/data/mono";
+import { StatusPill, type PillTone } from "../../components/data/status-pill";
 import { useShellActions } from "../../components/layout/shell-actions";
-import { Alert } from "../../components/ui/alert";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "../../components/ui/dropdown-menu";
-import { Input } from "../../components/ui/input";
+import { NumberTicker } from "../../components/ui/number-ticker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
-import { Tabs, TabsList, TabsTrigger } from "../../components/ui/tabs";
-import { exportShipmentsCsv, getShipmentPage } from "../../lib/api";
+import { exportShipmentsCsv, getShipmentFacets, getShipmentPage } from "../../lib/api";
 import { useTriageSummary } from "../../lib/summary-store";
 import type {
   ClearanceStage,
-  PaginationMeta,
   Shipment,
+  ShipmentFacets,
   ShipmentListResponse,
   TriageCounts,
   TriageStatus,
 } from "../../lib/types";
 import { clearanceStageLabels, formatShortDate, transportModeLabels } from "../../lib/utils";
-
-const SEARCH_DEBOUNCE_MS = 250;
-
-const BUCKETS: { value: TriageStatus; label: string; key: keyof TriageCounts }[] = [
-  { value: "all", label: "All active", key: "all_active" },
-  { value: "missing_paperwork", label: "Missing paperwork", key: "missing_paperwork" },
-  { value: "data_mismatches", label: "Data mismatches", key: "data_mismatches" },
-  { value: "demurrage_risk", label: "Demurrage risk", key: "demurrage_risk" },
-  { value: "ready_to_lodge", label: "Ready to lodge", key: "ready_to_lodge" },
-];
+import { useClientFilter } from "../../lib/workspace-store";
 
 const MODE_ICONS = { sea: Ship, air: Plane, road: Truck, rail: TrainFront };
 
 const PAGE_SIZES = [10, 25, 50];
 
-interface Filters {
-  status: TriageStatus;
-  search: string;
-  transportMode: string;
-  portOfDischarge: string;
-  clearanceStage: string;
+const STAGE_TONES: Record<ClearanceStage, PillTone> = {
+  packet_received: "indigo",
+  verified: "emerald",
+  entry_lodged: "indigo",
+  duties_paid: "emerald",
+  customs_release: "emerald",
+  gate_out: "neutral",
+};
+
+interface TriageCard {
+  value: TriageStatus;
+  label: string;
+  key: keyof TriageCounts;
+  pill: string;
+  tone: PillTone;
+  test: (value: number) => PillTone;
 }
 
-const INITIAL_FILTERS: Filters = {
-  status: "all",
-  search: "",
-  transportMode: "",
-  portOfDischarge: "",
-  clearanceStage: "",
-};
+const TRIAGE_CARDS: TriageCard[] = [
+  {
+    value: "all",
+    label: "All Active",
+    key: "all_active",
+    pill: "In register",
+    tone: "neutral",
+    test: () => "neutral",
+  },
+  {
+    value: "missing_paperwork",
+    label: "Missing Paperwork",
+    key: "missing_paperwork",
+    pill: "Needs filing",
+    tone: "amber",
+    test: () => "amber",
+  },
+  {
+    value: "data_mismatches",
+    label: "Data Mismatches",
+    key: "data_mismatches",
+    pill: "Unresolved",
+    tone: "red",
+    test: () => "red",
+  },
+  {
+    value: "demurrage_risk",
+    label: "Demurrage Risk ≤48h",
+    key: "demurrage_risk",
+    pill: "Free time",
+    tone: "red",
+    test: (value) => (value > 0 ? "red" : "emerald"),
+  },
+  {
+    value: "ready_to_lodge",
+    label: "Ready to Lodge",
+    key: "ready_to_lodge",
+    pill: "Lodgeable",
+    tone: "emerald",
+    test: () => "emerald",
+  },
+];
+
+function grossWeightLabel(shipment: Shipment): string {
+  const fieldValues = shipment.latest_check?.result?.field_values ?? {};
+  for (const values of Object.values(fieldValues)) {
+    const weight = values?.["gross_weight"];
+    if (weight === null || weight === undefined || weight === "") continue;
+    const numeric = Number(weight);
+    if (Number.isFinite(numeric)) return `${numeric.toLocaleString("en-KE")} KG`;
+    return `${String(weight)}`;
+  }
+  const documents = shipment.documents.length;
+  return `${documents} doc${documents === 1 ? "" : "s"}`;
+}
 
 function freeDaysCell(shipment: Shipment) {
   const free = shipment.free_days;
   if (free.status === "awaiting_ata" || free.free_days_remaining === null) {
-    return <span className="text-[11px] text-slate-400">No ATA recorded</span>;
-  }
-  if (free.status === "overdue") {
     return (
-      <span className="flex flex-col gap-0.5">
-        <span className="font-mono text-[12px] font-semibold tabular-nums text-red-700">
-          {free.days_overdue}d over
-        </span>
-        <span className="text-[11px] text-slate-500">{free.free_days_allowed} free days</span>
+      <span className="text-[11px] text-stone-400" title="No arrival date has been recorded">
+        No ATA
       </span>
     );
   }
+  const remaining = free.free_days_remaining;
+  const tone: PillTone = remaining <= 0 ? "red" : remaining <= 3 ? "amber" : "emerald";
+  const label = remaining > 0 ? `${remaining}d Free Left` : `Overdue +${free.days_overdue}d`;
   return (
-    <span className="flex flex-col gap-0.5">
+    <span className="flex flex-col items-start gap-0.5">
       <span
         className={[
-          "font-mono text-[12px] font-semibold tabular-nums",
-          free.status === "tight" ? "text-amber-700" : "text-slate-900",
+          "inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums",
+          tone === "red"
+            ? "border-red-200 bg-red-50 text-red-800"
+            : tone === "amber"
+              ? "border-amber-200 bg-amber-50 text-amber-800"
+              : "border-emerald-200 bg-emerald-50 text-emerald-800",
         ].join(" ")}
       >
-        {free.free_days_remaining}d left
+        {label}
       </span>
-      <span className="text-[11px] text-slate-500">
+      <span className="font-mono text-[10px] tabular-nums text-stone-400">
         ATA {formatShortDate(free.ata_date)}
       </span>
     </span>
   );
 }
 
-function auditCell(shipment: Shipment) {
-  const { audit_status: audit } = shipment;
+function auditExceptionsCell(shipment: Shipment) {
+  const audit = shipment.audit_status;
   if (!audit.has_check) {
     return <Badge tone="outline">Not audited</Badge>;
   }
+  const missing = audit.missing_document_types.length;
+  const mismatches = audit.unresolved_mismatch_count;
+  const unreadable = audit.unextractable_document_types.length;
+  if (!missing && !mismatches && !unreadable) {
+    return <Badge tone="emerald">Verified · Ready</Badge>;
+  }
   return (
     <span className="flex flex-wrap items-center gap-1">
-      {audit.missing_document_types.length ? (
-        <Badge tone="amber">{audit.missing_document_types.length} missing</Badge>
-      ) : null}
-      {audit.unresolved_mismatch_count ? (
-        <Badge tone="red">{audit.unresolved_mismatch_count} mismatch</Badge>
-      ) : null}
-      {audit.unextractable_document_types.length ? (
-        <Badge tone="amber">
-          {audit.unextractable_document_types.length} unreadable
+      {mismatches ? (
+        <Badge tone="red">
+          {mismatches} Mismatch{mismatches === 1 ? "" : "es"}
         </Badge>
       ) : null}
-      {!audit.missing_document_types.length &&
-      !audit.unresolved_mismatch_count &&
-      !audit.unextractable_document_types.length ? (
-        <Badge tone="emerald">Clean</Badge>
+      {missing ? (
+        <Badge tone="amber">
+          {missing} Missing Doc{missing === 1 ? "" : "s"}
+        </Badge>
       ) : null}
-      {audit.unresolved_count > 0 ? (
-        <span className="font-mono text-[11px] tabular-nums text-slate-500">
-          {audit.unresolved_count} open
-        </span>
-      ) : null}
+      {unreadable ? <Badge tone="amber">{unreadable} Unreadable</Badge> : null}
     </span>
   );
 }
@@ -152,11 +190,20 @@ export function ControlTowerPage() {
   const navigate = useNavigate();
   const { openIntake } = useShellActions();
   const summary = useTriageSummary();
-  const [filters, setFilters] = useState<Filters>(INITIAL_FILTERS);
-  const [searchDraft, setSearchDraft] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const { clientFilter } = useClientFilter();
+  const [params, setParams] = useSearchParams();
+
+  const status = (params.get("status") as TriageStatus | null) ?? "all";
+  const transportMode = params.get("transport_mode") ?? "";
+  const portOfDischarge = params.get("port_of_discharge") ?? "";
+  const clearanceStage = params.get("clearance_stage") ?? "";
+  const page = Math.max(1, Number(params.get("page") ?? 1) || 1);
+  const pageSize = PAGE_SIZES.includes(Number(params.get("page_size")))
+    ? Number(params.get("page_size"))
+    : 25;
+
   const [data, setData] = useState<ShipmentListResponse | null>(null);
+  const [facets, setFacets] = useState<ShipmentFacets | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
@@ -164,31 +211,39 @@ export function ControlTowerPage() {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setFilters((current) =>
-        current.search === searchDraft.trim()
-          ? current
-          : { ...current, search: searchDraft.trim() },
-      );
-    }, SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [searchDraft]);
+  const setParam = useCallback(
+    (patch: Record<string, string | null>) => {
+      const next = new URLSearchParams(params);
+      for (const [key, value] of Object.entries(patch)) {
+        if (!value) next.delete(key);
+        else next.set(key, value);
+      }
+      next.delete("page");
+      setParams(next, { replace: true });
+    },
+    [params, setParams],
+  );
 
   useEffect(() => {
-    setPage(1);
-  }, [filters.status, filters.search, filters.transportMode, filters.portOfDischarge, filters.clearanceStage]);
+    const controller = new AbortController();
+    getShipmentFacets(controller.signal)
+      .then(setFacets)
+      .catch(() => {
+        // The toolbar degrades to "no options"; the register itself still loads.
+      });
+    return () => controller.abort();
+  }, [clientFilter?.id]);
 
   const load = useCallback(
     (signal: AbortSignal) => {
       setLoading(true);
       return getShipmentPage(
         {
-          status: filters.status,
-          search: filters.search,
-          transport_mode: filters.transportMode,
-          port_of_discharge: filters.portOfDischarge,
-          clearance_stage: filters.clearanceStage,
+          status,
+          transport_mode: transportMode,
+          port_of_discharge: portOfDischarge,
+          clearance_stage: clearanceStage,
+          importer_client: clientFilter?.id ?? null,
           page,
           page_size: pageSize,
         },
@@ -211,13 +266,13 @@ export function ControlTowerPage() {
         });
     },
     [
-      filters.clearanceStage,
-      filters.search,
-      filters.status,
-      filters.transportMode,
-      filters.portOfDischarge,
+      clearanceStage,
+      clientFilter?.id,
       page,
       pageSize,
+      portOfDischarge,
+      status,
+      transportMode,
     ],
   );
 
@@ -233,109 +288,111 @@ export function ControlTowerPage() {
     () => [
       {
         accessorKey: "reference",
-        header: "Shipment",
+        header: "Shipment Ref",
         cell: ({ row }) => (
-          <span className="flex flex-col gap-0.5">
-            <Link
-              className="font-mono text-[12px] font-semibold text-indigo-700 hover:underline"
-              to={`/shipments/${row.original.id}/verify`}
-            >
-              {row.original.reference}
-            </Link>
-            <span className="font-mono text-[11px] tabular-nums text-slate-400">
-              {formatShortDate(row.original.created_at)}
-            </span>
-          </span>
+          <Link
+            className="font-mono text-[12px] font-semibold tabular-nums text-indigo-700 hover:underline"
+            to={`/shipments/${row.original.id}/verify`}
+          >
+            {row.original.reference}
+          </Link>
         ),
       },
       {
         accessorKey: "importer_name",
-        header: "Importer",
+        header: "Importer / Client",
         cell: ({ row }) => (
-          <span className="flex flex-col gap-0.5">
-            <span className="truncate text-[13px] text-slate-900">{row.original.importer_name}</span>
-            <span className="text-[11px] text-slate-500">
-              {clearanceStageLabels[row.original.clearance_stage] ?? row.original.clearance_stage}
+          <span className="flex min-w-0 flex-col leading-tight">
+            <span className="max-w-52 truncate text-[13px] font-medium text-stone-900">
+              {row.original.importer_name}
             </span>
+            <Mono className="text-[10px] text-stone-500">{grossWeightLabel(row.original)}</Mono>
           </span>
         ),
       },
       {
         accessorKey: "bill_or_awb_number",
         header: "B/L or AWB",
-        cell: ({ row }) => (
-          <span className="font-mono text-[12px] tabular-nums text-slate-700">
-            {row.original.bill_or_awb_number || "—"}
-          </span>
-        ),
+        cell: ({ row }) =>
+          row.original.bill_or_awb_number ? (
+            <span className="flex items-center gap-0.5">
+              <Mono className="text-[11px] text-stone-700">{row.original.bill_or_awb_number}</Mono>
+              <CopyButton
+                className="h-5 w-5 opacity-0 transition-opacity group-hover/row:opacity-100"
+                label="B/L or AWB"
+                value={row.original.bill_or_awb_number}
+              />
+            </span>
+          ) : (
+            <span className="text-[11px] text-stone-400">—</span>
+          ),
       },
       {
         accessorKey: "transport_mode",
-        header: "Mode",
+        header: "Mode & Route",
         cell: ({ row }) => {
           const mode = row.original.transport_mode;
           const Icon = MODE_ICONS[mode as keyof typeof MODE_ICONS];
           return (
-            <span className="flex items-center gap-1.5 text-[12px] text-slate-600">
-              {Icon ? <Icon aria-hidden="true" className="h-3.5 w-3.5 text-slate-400" /> : null}
-              {transportModeLabels[mode] ?? "Unset"}
+            <span className="flex flex-col gap-0.5">
+              <span className="flex items-center gap-1.5">
+                {Icon ? (
+                  <Icon aria-hidden="true" className="size-3.5 shrink-0 text-stone-400" />
+                ) : null}
+                <Mono className="text-[11px] text-stone-700">
+                  {row.original.port_of_loading || "—"} → {row.original.port_of_discharge || "—"}
+                </Mono>
+              </span>
+              <span className="flex items-center gap-1 text-[10px] text-stone-500">
+                {transportModeLabels[mode] ?? "Unset"}
+                {row.original.incoterm ? (
+                  <Badge className="px-1.5 py-0 text-[10px]" tone="outline">
+                    {row.original.incoterm}
+                  </Badge>
+                ) : null}
+              </span>
             </span>
           );
         },
       },
       {
-        accessorKey: "port_of_discharge",
-        header: "POD",
-        cell: ({ row }) => (
-          <span className="font-mono text-[12px] uppercase tabular-nums text-slate-700">
-            {row.original.port_of_discharge || "—"}
-          </span>
-        ),
+        accessorKey: "clearance_stage",
+        header: "Clearance Stage",
+        cell: ({ row }) => {
+          const stage = row.original.clearance_stage;
+          return (
+            <StatusPill tone={STAGE_TONES[stage] ?? "indigo"}>
+              {clearanceStageLabels[stage] ?? stage}
+            </StatusPill>
+          );
+        },
+      },
+      {
+        id: "audit",
+        header: "Audit Exceptions",
+        cell: ({ row }) => auditExceptionsCell(row.original),
       },
       {
         id: "free_days",
-        header: "Free days",
+        header: "Port Free Days / ATA",
         cell: ({ row }) => freeDaysCell(row.original),
       },
       {
-        id: "audit_status",
-        header: "Audit",
-        cell: ({ row }) => auditCell(row.original),
-      },
-      {
-        id: "ready",
-        header: "Lodgement",
-        cell: ({ row }) =>
-          row.original.audit_status.ready_to_lodge ? (
-            <Badge tone="emerald">Ready</Badge>
-          ) : (
-            <Badge tone="red">Blocked</Badge>
-          ),
-      },
-      {
-        id: "actions",
-        header: "",
-        cell: ({ row }) => (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button aria-label={`Actions for ${row.original.reference}`} size="icon" variant="ghost">
-                <span className="text-[15px] leading-none">···</span>
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent>
-              <DropdownMenuItem onSelect={() => navigate(`/shipments/${row.original.id}/verify`)}>
-                <FileSearch aria-hidden="true" className="h-3.5 w-3.5" />
-                Open document audit
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={() => void navigator.clipboard?.writeText(row.original.reference)}
-              >
-                <Copy aria-hidden="true" className="h-3.5 w-3.5" />
-                Copy reference
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ),
+        id: "action",
+        header: "Action",
+        cell: ({ row }) => {
+          const flagged = !row.original.audit_status.ready_to_lodge;
+          return (
+            <Button
+              onClick={() => navigate(`/shipments/${row.original.id}/verify`)}
+              size="xs"
+              variant={flagged ? "primary" : "outline"}
+            >
+              <FileSearch aria-hidden="true" />
+              {flagged ? "Verify Docs" : "Open File"}
+            </Button>
+          );
+        },
       },
     ],
     [navigate],
@@ -350,23 +407,20 @@ export function ControlTowerPage() {
     getSortedRowModel: getSortedRowModel(),
   });
 
-  const pagination: PaginationMeta | null = data?.pagination ?? null;
+  const pagination = data?.pagination ?? null;
   const filtersActive =
-    filters.search !== "" ||
-    filters.transportMode !== "" ||
-    filters.portOfDischarge !== "" ||
-    filters.clearanceStage !== "";
+    transportMode !== "" || portOfDischarge !== "" || clearanceStage !== "" || status !== "all";
 
   async function handleExport() {
     setExporting(true);
     setExportError(null);
     try {
       const blob = await exportShipmentsCsv({
-        status: filters.status,
-        search: filters.search,
-        transport_mode: filters.transportMode,
-        port_of_discharge: filters.portOfDischarge,
-        clearance_stage: filters.clearanceStage,
+        status,
+        transport_mode: transportMode,
+        port_of_discharge: portOfDischarge,
+        clearance_stage: clearanceStage,
+        importer_client: clientFilter?.id ?? null,
       });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
@@ -383,77 +437,147 @@ export function ControlTowerPage() {
     }
   }
 
-  const exceptions = counts.missing_paperwork + counts.data_mismatches;
-  const blocked = Math.max(0, counts.all_active - counts.ready_to_lodge);
-  const readyShare = counts.all_active
-    ? Math.round((counts.ready_to_lodge / counts.all_active) * 100)
-    : 0;
-
-  const stats = [
-    { label: "Active packets", value: counts.all_active, caption: "In the register now" },
-    { label: "Ready to lodge", value: counts.ready_to_lodge, caption: `${readyShare}% of active` },
-    { label: "Blocked packets", value: blocked, caption: "Cannot lodge yet" },
-    { label: "Exceptions", value: exceptions, caption: "Paperwork + mismatch" },
-    { label: "Demurrage risk", value: counts.demurrage_risk, caption: "Free time running out" },
-  ];
-
   return (
-    <div className="mx-auto w-full max-w-[1400px] px-4 pt-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="w-full px-3 py-3">
+      <div className="flex flex-wrap items-end justify-between gap-2 px-1">
         <div>
-          <h1 className="text-[17px] font-semibold tracking-tight text-slate-900">Control Tower</h1>
-          <p className="mt-0.5 text-[13px] text-slate-500">
-            Every packet, ranked by what stops it from lodging.
+          <h1 className="text-[16px] font-semibold tracking-tight text-stone-900">Control Tower</h1>
+          <p className="mt-0.5 text-[12px] text-stone-500">
+            Every packet ranked by what stops it from lodging
+            {clientFilter ? ` · ${clientFilter.name}` : ""}.
           </p>
         </div>
         {pagination ? (
-          <p className="font-mono text-[11px] tabular-nums text-slate-500">
+          <p className="font-mono text-[11px] tabular-nums text-stone-500">
             {pagination.count} packet{pagination.count === 1 ? "" : "s"} under this filter
           </p>
         ) : null}
       </div>
 
-      <section aria-label="Register posture" className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
-        {stats.map((stat) => (
-          <Card className="px-3 py-2.5" key={stat.label}>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              {stat.label}
-            </p>
-            <p className="mt-1 font-mono text-[20px] font-semibold tabular-nums leading-none text-slate-900">
-              {loading && !data ? "—" : stat.value}
-            </p>
-            <p className="mt-1 text-[11px] text-slate-500">{stat.caption}</p>
-          </Card>
-        ))}
+      <section aria-label="Triage strip" className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-5">
+        {TRIAGE_CARDS.map((card) => {
+          const count = counts[card.key];
+          const active = status === card.value;
+          return (
+            <button
+              aria-pressed={active}
+              className={[
+                "rounded-lg border border-stone-200 bg-white p-4 text-left shadow-[0_1px_2px_rgba(28,25,23,0.04)] transition-shadow hover:border-stone-300",
+                active ? "ring-2 ring-indigo-600 ring-offset-0" : "",
+              ].join(" ")}
+              key={card.value}
+              onClick={() =>
+                setParam({
+                  status: card.value === "all" || card.value === status ? null : card.value,
+                })
+              }
+              type="button"
+            >
+              <span className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                {card.label}
+              </span>
+              <span className="mt-1.5 flex items-baseline justify-between gap-2">
+                <span className="text-[24px] font-semibold leading-none text-stone-900">
+                  {loading && !data ? (
+                    <span className="text-stone-300">—</span>
+                  ) : (
+                    <NumberTicker value={count} />
+                  )}
+                </span>
+                <StatusPill tone={card.test(count)}>{card.pill}</StatusPill>
+              </span>
+            </button>
+          );
+        })}
       </section>
 
       <Card className="mt-3 overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2">
-          <Tabs
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-stone-200 px-3 py-2">
+          <Select
             onValueChange={(value) =>
-              setFilters((current) => ({ ...current, status: value as TriageStatus }))
+              setParam({ transport_mode: value === "all" ? null : value })
             }
-            value={filters.status}
+            value={transportMode || "all"}
           >
-            <TabsList>
-              {BUCKETS.map((bucket) => (
-                <TabsTrigger key={bucket.value} value={bucket.value}>
-                  {bucket.label}
-                  <span
-                    className={[
-                      "rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums",
-                      filters.status === bucket.value
-                        ? "bg-indigo-100 text-indigo-800"
-                        : "bg-slate-100 text-slate-600",
-                    ].join(" ")}
-                  >
-                    {counts[bucket.key]}
-                  </span>
-                </TabsTrigger>
+            <SelectTrigger aria-label="Filter by transport mode" className="h-7 w-[136px] text-xs">
+              <SelectValue placeholder="All modes" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All modes</SelectItem>
+              {(facets?.transport_modes ?? []).map((mode) => (
+                <SelectItem key={mode.value} value={mode.value}>
+                  {mode.label} · {mode.shipments}
+                </SelectItem>
               ))}
-            </TabsList>
-          </Tabs>
-          <div className="flex items-center gap-1.5">
+            </SelectContent>
+          </Select>
+
+          <Select
+            onValueChange={(value) =>
+              setParam({ port_of_discharge: value === "all" ? null : value })
+            }
+            value={portOfDischarge || "all"}
+          >
+            <SelectTrigger aria-label="Filter by port of discharge" className="h-7 w-[168px] text-xs">
+              <SelectValue placeholder="All ports" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All ports of discharge</SelectItem>
+              {(facets?.ports_of_discharge ?? []).map((port) => (
+                <SelectItem key={port.code} value={port.code}>
+                  {port.code} · {port.shipments}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          <Select
+            onValueChange={(value) =>
+              setParam({ clearance_stage: value === "all" ? null : value })
+            }
+            value={clearanceStage || "all"}
+          >
+            <SelectTrigger aria-label="Filter by clearance stage" className="h-7 w-[168px] text-xs">
+              <SelectValue placeholder="All stages" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All clearance stages</SelectItem>
+              {(facets?.clearance_stages ?? []).map((stage) => (
+                <SelectItem key={stage.value} value={stage.value}>
+                  {stage.label} · {stage.shipments}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          {filtersActive ? (
+            <Button
+              onClick={() =>
+                setParam({
+                  status: null,
+                  transport_mode: null,
+                  port_of_discharge: null,
+                  clearance_stage: null,
+                })
+              }
+              size="xs"
+              variant="ghost"
+            >
+              <X aria-hidden="true" />
+              Clear filters
+            </Button>
+          ) : null}
+
+          <div className="ml-auto flex items-center gap-1.5">
+            <Button
+              aria-label="Refresh register"
+              disabled={loading}
+              onClick={() => setRefreshNonce((value) => value + 1)}
+              size="xs"
+              variant="ghost"
+            >
+              <RefreshCw aria-hidden="true" className={loading ? "animate-spin" : ""} />
+            </Button>
             <Button
               disabled={exporting || loading}
               onClick={() => void handleExport()}
@@ -467,161 +591,74 @@ export function ControlTowerPage() {
               )}
               Export CSV
             </Button>
-            <Button
-              aria-label="Refresh register"
-              disabled={loading}
-              onClick={() => setRefreshNonce((value) => value + 1)}
-              size="small"
-              variant="ghost"
-            >
-              {loading ? (
-                <Loader2 aria-hidden="true" className="animate-spin" />
-              ) : (
-                <RefreshCw aria-hidden="true" />
-              )}
-            </Button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 bg-slate-50/60 px-3 py-2">
-          <label className="relative w-72" htmlFor="tower-search">
-            <Search
-              aria-hidden="true"
-              className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
-            />
-            <Input
-              className="pl-7"
-              id="tower-search"
-              onChange={(event) => setSearchDraft(event.currentTarget.value)}
-              placeholder="Reference, B/L, invoice, container, importer"
-              value={searchDraft}
-            />
-            <span className="sr-only">Search shipments</span>
-          </label>
-          <Select
-            onValueChange={(value) =>
-              setFilters((current) => ({ ...current, transportMode: value === "all" ? "" : value }))
-            }
-            value={filters.transportMode || "all"}
-          >
-            <SelectTrigger aria-label="Filter by transport mode" className="w-32">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All modes</SelectItem>
-              <SelectItem value="sea">Sea</SelectItem>
-              <SelectItem value="air">Air</SelectItem>
-              <SelectItem value="road">Road</SelectItem>
-              <SelectItem value="rail">Rail</SelectItem>
-            </SelectContent>
-          </Select>
-          <Input
-            aria-label="Filter by port of discharge"
-            className="w-32 font-mono text-[12px] uppercase"
-            maxLength={5}
-            onChange={(event) =>
-              setFilters((current) => ({
-                ...current,
-                portOfDischarge: event.currentTarget.value.toUpperCase(),
-              }))
-            }
-            placeholder="POD"
-            value={filters.portOfDischarge}
-          />
-          <Select
-            onValueChange={(value) =>
-              setFilters((current) => ({
-                ...current,
-                clearanceStage: value === "all" ? "" : value,
-              }))
-            }
-            value={filters.clearanceStage || "all"}
-          >
-            <SelectTrigger aria-label="Filter by clearance stage" className="w-40">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All stages</SelectItem>
-              {(Object.keys(clearanceStageLabels) as ClearanceStage[]).map((stage) => (
-                <SelectItem key={stage} value={stage}>
-                  {clearanceStageLabels[stage]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {filtersActive || filters.status !== "all" ? (
-            <Button
-              onClick={() => {
-                setFilters(INITIAL_FILTERS);
-                setSearchDraft("");
-              }}
-              size="small"
-              variant="ghost"
-            >
-              <X aria-hidden="true" />
-              Clear
-            </Button>
-          ) : null}
-        </div>
-
         {exportError ? (
-          <div className="px-3 pt-2">
-            <Alert tone="error" title="Export failed">
-              {exportError}
-            </Alert>
+          <div className="border-b border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-900">
+            Export failed: {exportError}
           </div>
         ) : null}
 
         {error ? (
           <div className="p-3">
-            <Alert
-              action={
-                <Button onClick={() => setRefreshNonce((value) => value + 1)} size="small" variant="outline">
-                  Retry
-                </Button>
-              }
-              title="Register unavailable"
-              tone="error"
+            <div
+              className="flex items-start justify-between gap-3 rounded-lg border border-red-300 bg-red-50 p-4 text-red-900"
+              role="alert"
             >
-              {error}
-            </Alert>
+              <div>
+                <p className="text-[13px] font-semibold">Register unavailable</p>
+                <p className="mt-0.5 text-[12px]">{error}</p>
+              </div>
+              <Button
+                onClick={() => setRefreshNonce((value) => value + 1)}
+                size="small"
+                variant="outline"
+              >
+                Retry Request
+              </Button>
+            </div>
           </div>
         ) : loading && !data ? (
-          <div className="flex items-center justify-center gap-2 px-3 py-16 text-[13px] text-slate-500" role="status">
-            <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
-            Auditing the register…
+          <div
+            className="flex items-center justify-center gap-2 px-3 py-16 text-[13px] text-stone-500"
+            role="status"
+          >
+            <Loader2 aria-hidden="true" className="size-4 animate-spin text-indigo-600" />
+            Fetching shipment compliance matrix…
           </div>
         ) : table.getRowModel().rows.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-2 px-4 py-14 text-center">
-            <span className="grid h-10 w-10 place-items-center rounded-lg border border-slate-200 bg-slate-50">
-              <CircleSlash aria-hidden="true" className="h-4 w-4 text-slate-400" />
-            </span>
-            <p className="text-[13px] font-medium text-slate-800">
-              {filtersActive || filters.status !== "all"
-                ? "No packet matches this filter"
-                : "No shipment packets yet"}
-            </p>
-            <p className="max-w-sm text-[12px] text-slate-500">
-              {filtersActive || filters.status !== "all"
-                ? "Widen the filter, or clear it to see the whole register."
-                : "File the first packet to start auditing invoices, packing lists, and transport documents against each other."}
-            </p>
-            <div className="mt-1 flex gap-2">
-              {filtersActive || filters.status !== "all" ? (
-                <Button
-                  onClick={() => {
-                    setFilters(INITIAL_FILTERS);
-                    setSearchDraft("");
-                  }}
-                  size="small"
-                  variant="outline"
-                >
-                  Clear filters
+          <div className="p-3">
+            <div className="rounded-lg border border-dashed border-stone-300 bg-white/60 p-8 text-center">
+              <p className="text-[13px] font-semibold text-stone-800">
+                {filtersActive ? "No packet matches these filters" : "No shipment packets yet"}
+              </p>
+              <p className="mx-auto mt-1 max-w-md text-[12px] leading-relaxed text-stone-500">
+                {filtersActive
+                  ? "Widen the filter, or reset it to see the whole register."
+                  : "File the first packet to start auditing invoices, packing lists, and transport documents against each other."}
+              </p>
+              <div className="mt-3 flex justify-center gap-2">
+                {filtersActive ? (
+                  <Button
+                    onClick={() =>
+                      setParam({
+                        status: null,
+                        transport_mode: null,
+                        port_of_discharge: null,
+                        clearance_stage: null,
+                      })
+                    }
+                    size="small"
+                    variant="outline"
+                  >
+                    Reset Filters
+                  </Button>
+                ) : null}
+                <Button onClick={openIntake} size="small">
+                  New shipment packet
                 </Button>
-              ) : null}
-              <Button onClick={openIntake} size="small">
-                New shipment packet
-              </Button>
+              </div>
             </div>
           </div>
         ) : (
@@ -631,18 +668,22 @@ export function ControlTowerPage() {
                 {table.getHeaderGroups().map((headerGroup) => (
                   <TableRow key={headerGroup.id}>
                     {headerGroup.headers.map((header) => {
-                      const sortable = header.column.getCanSort() && header.column.id !== "actions";
+                      const sortable =
+                        header.column.getCanSort() &&
+                        header.column.id !== "action" &&
+                        header.column.id !== "audit" &&
+                        header.column.id !== "free_days";
                       return (
                         <TableHead key={header.id}>
                           {sortable ? (
-                            <Button
-                              className="-ml-2 h-7 px-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500"
+                            <button
+                              className="-ml-1 inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-stone-500 transition-colors hover:text-stone-800"
                               onClick={header.column.getToggleSortingHandler()}
-                              variant="ghost"
+                              type="button"
                             >
                               {flexRender(header.column.columnDef.header, header.getContext())}
-                              <ArrowUpDown aria-hidden="true" className="h-3 w-3" />
-                            </Button>
+                              <ArrowUpDown aria-hidden="true" className="size-3 text-stone-300" />
+                            </button>
                           ) : (
                             flexRender(header.column.columnDef.header, header.getContext())
                           )}
@@ -654,9 +695,9 @@ export function ControlTowerPage() {
               </TableHeader>
               <TableBody>
                 {table.getRowModel().rows.map((row) => (
-                  <TableRow key={row.id}>
+                  <TableRow className="group/row" key={row.id}>
                     {row.getVisibleCells().map((cell) => (
-                      <TableCell key={cell.id} className="py-2">
+                      <TableCell key={cell.id}>
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </TableCell>
                     ))}
@@ -667,8 +708,8 @@ export function ControlTowerPage() {
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-3 py-2">
-          <p className="font-mono text-[11px] tabular-nums text-slate-500" aria-live="polite">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-200 px-3 py-2">
+          <p aria-live="polite" className="font-mono text-[11px] tabular-nums text-stone-500">
             {pagination && pagination.count > 0
               ? `Showing ${pagination.showing_from}–${pagination.showing_to} of ${pagination.count}`
               : "Nothing to show"}
@@ -676,12 +717,14 @@ export function ControlTowerPage() {
           <div className="flex items-center gap-1.5">
             <Select
               onValueChange={(value) => {
-                setPageSize(Number(value));
-                setPage(1);
+                const next = new URLSearchParams(params);
+                next.set("page_size", value);
+                next.delete("page");
+                setParams(next, { replace: true });
               }}
               value={String(pageSize)}
             >
-              <SelectTrigger aria-label="Rows per page" className="w-[104px]">
+              <SelectTrigger aria-label="Rows per page" className="h-7 w-[112px] text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -695,22 +738,28 @@ export function ControlTowerPage() {
             <Button
               aria-label="Previous page"
               disabled={!pagination || pagination.page <= 1 || loading}
-              onClick={() => setPage((value) => Math.max(1, value - 1))}
-              size="icon"
+              onClick={() => {
+                const next = new URLSearchParams(params);
+                next.set("page", String(Math.max(1, page - 1)));
+                setParams(next, { replace: true });
+              }}
+              size="icon-xs"
               variant="outline"
             >
               <ChevronLeft aria-hidden="true" />
             </Button>
-            <span className="min-w-14 text-center font-mono text-[11px] tabular-nums text-slate-600">
+            <span className="min-w-14 text-center font-mono text-[11px] tabular-nums text-stone-600">
               {pagination ? `${pagination.page} / ${pagination.total_pages || 1}` : "— / —"}
             </span>
             <Button
               aria-label="Next page"
-              disabled={
-                !pagination || pagination.page >= pagination.total_pages || loading
-              }
-              onClick={() => setPage((value) => value + 1)}
-              size="icon"
+              disabled={!pagination || pagination.page >= pagination.total_pages || loading}
+              onClick={() => {
+                const next = new URLSearchParams(params);
+                next.set("page", String(page + 1));
+                setParams(next, { replace: true });
+              }}
+              size="icon-xs"
               variant="outline"
             >
               <ChevronRight aria-hidden="true" />
@@ -719,7 +768,7 @@ export function ControlTowerPage() {
         </div>
       </Card>
 
-      <p className="mt-2 px-1 text-[11px] text-slate-500">
+      <p className="mt-2 px-1 text-[11px] text-stone-500">
         A packet needs a commercial invoice, a packing list, and the transport document for its
         mode: bill of lading by sea, airway bill by air.
       </p>

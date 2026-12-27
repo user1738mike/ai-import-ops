@@ -12,7 +12,7 @@ export const TooltipContent = forwardRef<
   <TooltipPrimitive.Portal>
     <TooltipPrimitive.Content
       className={cn(
-        "z-50 rounded-md bg-slate-900 px-2 py-1 text-[11px] font-medium text-white shadow-md",
+        "z-50 rounded-md bg-stone-900 px-2 py-1 text-[11px] font-medium text-white shadow-md",
         className,
       )}
       ref={ref}

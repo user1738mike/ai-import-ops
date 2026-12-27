@@ -3,6 +3,7 @@ import { TriangleAlert } from "lucide-react";
 import { Mono } from "../../components/data/mono";
 import { StatusPill } from "../../components/data/status-pill";
 import { Alert } from "../../components/ui/alert";
+import { Card } from "../../components/ui/card";
 import type { LandedCostValuation } from "../../lib/types";
 import { money } from "./valuation-draft";
 
@@ -42,8 +43,8 @@ export function ValuationWaterfall({ valuation }: { valuation: LandedCostValuati
   const kes = totals.kes;
 
   return (
-    <section className="rounded-md border border-stone-200 bg-white">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 px-3 py-2">
+    <Card className="overflow-hidden">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 px-4 py-2.5">
         <h2 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
           Landed cost waterfall
         </h2>
@@ -53,6 +54,9 @@ export function ValuationWaterfall({ valuation }: { valuation: LandedCostValuati
           </StatusPill>
           {kes ? <StatusPill tone="neutral">{kes.rate_source || "Source unstated"}</StatusPill> : null}
           {kes ? <StatusPill tone="neutral">{kes.rate_date}</StatusPill> : null}
+          <span className="font-mono text-[10px] tabular-nums text-stone-400">
+            {valuation.currency} · KES
+          </span>
         </div>
       </header>
 
@@ -137,7 +141,7 @@ export function ValuationWaterfall({ valuation }: { valuation: LandedCostValuati
         </div>
       ) : null}
 
-      <div className="border-t border-stone-100 px-3 py-2">
+      <div className="border-t border-stone-100 px-4 py-2">
         <p className="text-[10px] uppercase tracking-wider text-stone-500">Line attribution</p>
         <ul className="mt-1 space-y-1">
           {valuation.lines.map((line) => (
@@ -155,6 +159,6 @@ export function ValuationWaterfall({ valuation }: { valuation: LandedCostValuati
           ))}
         </ul>
       </div>
-    </section>
+    </Card>
   );
 }

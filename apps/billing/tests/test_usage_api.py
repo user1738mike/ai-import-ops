@@ -160,3 +160,23 @@ def test_usage_is_tenant_scoped_to_the_active_workspace(client_for, broker):
 @pytest.mark.django_db
 def test_billing_usage_requires_authentication(db):
     assert APIClient().get(reverse("billing-usage")).status_code in {401, 403}
+
+
+@pytest.mark.django_db
+def test_comparison_counts_the_previous_cycle(client_for, broker):
+    workspace = _workspace(broker)
+    _shipment(broker, "SHP-BILL-THIS", workspace=workspace)
+    previous = timezone.localdate().replace(day=1) - timedelta(days=1)
+    older = _shipment(broker, "SHP-BILL-LAST", workspace=workspace)
+    Shipment.objects.filter(pk=older.pk).update(
+        created_at=timezone.make_aware(
+            timezone.datetime.combine(previous, timezone.datetime.min.time())
+        )
+    )
+
+    body = client_for.get(reverse("billing-usage")).data
+
+    assert body["cycle"]["processed_shipments"] == 1
+    assert body["comparison"]["previous_cycle"]["processed_shipments"] == 1
+    assert body["comparison"]["previous_cycle"]["end"] == previous
+    assert body["comparison"]["delta"] == 0

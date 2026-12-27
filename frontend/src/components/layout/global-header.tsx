@@ -1,0 +1,273 @@
+import { ArrowUpDown, ChevronRight, FileSearch, Loader2, Plus, Search, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+
+import { getShipmentPage } from "../../lib/api";
+import type { Shipment } from "../../lib/types";
+import { clearanceStageLabels, cn } from "../../lib/utils";
+import { useClientFilter } from "../../lib/workspace-store";
+import { StatusPill } from "../data/status-pill";
+import { Input } from "../ui/input";
+import { ShimmerButton } from "../ui/shimmer-button";
+import { SidebarTrigger } from "../ui/sidebar";
+
+const DEBOUNCE_MS = 250;
+
+/**
+ * Omni-search: one debounced request to the register, keyboard-first, with the
+ * same three states as every other surface (loading copy, empty, parsed error).
+ */
+export function OmniSearch({ className }: { className?: string }) {
+  const navigate = useNavigate();
+  const [term, setTerm] = useState("");
+  const [open, setOpen] = useState(false);
+  const [results, setResults] = useState<Shipment[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      }
+    }
+    function onPointerDown(event: MouseEvent) {
+      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("mousedown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mousedown", onPointerDown);
+    };
+  }, []);
+
+  useEffect(() => {
+    const trimmed = term.trim();
+    if (!trimmed) {
+      setResults([]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setLoading(true);
+    const timer = window.setTimeout(() => {
+      getShipmentPage({ search: trimmed, page_size: 10 }, controller.signal)
+        .then((response) => {
+          setResults(response.results);
+          setActiveIndex(0);
+          setError(null);
+        })
+        .catch((requestError: unknown) => {
+          if (controller.signal.aborted) return;
+          setResults([]);
+          setError(
+            requestError instanceof Error ? requestError.message : "Search failed.",
+          );
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    }, DEBOUNCE_MS);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [term]);
+
+  const openShipment = useCallback(
+    (shipment: Shipment) => {
+      setOpen(false);
+      setTerm("");
+      navigate(`/shipments/${shipment.id}/verify`);
+    },
+    [navigate],
+  );
+
+  const showResults = open && term.trim().length > 0;
+
+  return (
+    <div className={cn("relative", className)} ref={containerRef}>
+      <Search
+        aria-hidden="true"
+        className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-stone-400"
+      />
+      <Input
+        aria-label="Search shipments"
+        autoComplete="off"
+        className="h-8 w-[380px] border-stone-200 bg-stone-50 pl-8 pr-14 text-xs focus:bg-white"
+        onChange={(event) => {
+          setTerm(event.currentTarget.value);
+          setOpen(true);
+        }}
+        onFocus={() => setOpen(true)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            setOpen(false);
+            event.currentTarget.blur();
+          } else if (event.key === "ArrowDown") {
+            event.preventDefault();
+            setActiveIndex((current) => Math.min(current + 1, results.length - 1));
+          } else if (event.key === "ArrowUp") {
+            event.preventDefault();
+            setActiveIndex((current) => Math.max(0, current - 1));
+          } else if (event.key === "Enter" && results[activeIndex]) {
+            event.preventDefault();
+            openShipment(results[activeIndex]!);
+          }
+        }}
+        placeholder="Reference, B/L, invoice, container, importer"
+        ref={inputRef}
+        role="combobox"
+        aria-expanded={showResults}
+        aria-controls="omni-search-results"
+        value={term}
+      />
+      <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-stone-200 bg-white px-1 font-mono text-[10px] text-stone-500">
+        Ctrl K
+      </kbd>
+
+      {showResults ? (
+        <div
+          className="absolute left-0 top-9 z-40 w-[440px] overflow-hidden rounded-md border border-stone-200 bg-white shadow-[0_10px_30px_rgba(28,25,23,0.08)]"
+          id="omni-search-results"
+          role="listbox"
+        >
+          {loading ? (
+            <div className="flex items-center gap-2 px-3 py-3 text-[12px] text-stone-500" role="status">
+              <Loader2 aria-hidden="true" className="size-3.5 animate-spin text-indigo-600" />
+              Searching the register…
+            </div>
+          ) : error ? (
+            <div className="border-l-2 border-red-400 bg-red-50 px-3 py-2.5 text-[12px] text-red-900">
+              {error}
+            </div>
+          ) : results.length === 0 ? (
+            <div className="px-3 py-4 text-center text-[12px] text-stone-500">
+              No shipment matches “{term.trim()}”.
+            </div>
+          ) : (
+            <ul className="max-h-80 overflow-y-auto py-1">
+              {results.map((shipment, index) => (
+                <li key={shipment.id}>
+                  <Link
+                    className={cn(
+                      "flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors",
+                      index === activeIndex ? "bg-indigo-50" : "hover:bg-stone-50",
+                    )}
+                    onMouseEnter={() => setActiveIndex(index)}
+                    onClick={() => openShipment(shipment)}
+                    role="option"
+                    aria-selected={index === activeIndex}
+                    to={`/shipments/${shipment.id}/verify`}
+                  >
+                    <span className="w-28 shrink-0 font-mono text-[11px] tabular-nums text-indigo-700">
+                      {shipment.reference}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-[12px] text-stone-800">
+                      {shipment.importer_name}
+                    </span>
+                    <span className="hidden shrink-0 font-mono text-[10px] tabular-nums text-stone-400 lg:inline">
+                      {shipment.bill_or_awb_number || "—"}
+                    </span>
+                    <StatusPill className="shrink-0" tone="neutral">
+                      {clearanceStageLabels[shipment.clearance_stage] ?? shipment.clearance_stage}
+                    </StatusPill>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="flex items-center justify-between border-t border-stone-100 bg-stone-50 px-2.5 py-1 text-[10px] text-stone-500">
+            <span className="flex items-center gap-1">
+              <ArrowUpDown aria-hidden="true" className="size-3" />
+              ↑ ↓ to move · Enter to open
+            </span>
+            <span className="font-mono tabular-nums">
+              {results.length} match{results.length === 1 ? "" : "es"}
+            </span>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+interface GlobalHeaderProps {
+  breadcrumbs: { label: string; to?: string }[];
+  onNewPacket: () => void;
+}
+
+/** 48px global header: breadcrumb + scope pill, omni-search, one primary action. */
+export function GlobalHeader({ breadcrumbs, onNewPacket }: GlobalHeaderProps) {
+  const { clientFilter, setClientFilter } = useClientFilter();
+
+  return (
+    <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center gap-3 border-b border-stone-200 bg-white px-3">
+      <SidebarTrigger className="md:hidden" />
+
+      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2">
+        <ol className="flex min-w-0 items-center gap-1 text-[12px]">
+          {breadcrumbs.map((crumb, index) => {
+            const last = index === breadcrumbs.length - 1;
+            return (
+              <li className="flex min-w-0 items-center gap-1" key={`${crumb.label}-${index}`}>
+                {index > 0 ? (
+                  <ChevronRight aria-hidden="true" className="size-3 shrink-0 text-stone-300" />
+                ) : null}
+                {crumb.to && !last ? (
+                  <Link
+                    className="truncate text-stone-500 transition-colors hover:text-stone-900"
+                    to={crumb.to}
+                  >
+                    {crumb.label}
+                  </Link>
+                ) : (
+                  <span
+                    aria-current={last ? "page" : undefined}
+                    className={cn(
+                      "truncate",
+                      last ? "font-semibold tracking-tight text-stone-900" : "text-stone-500",
+                    )}
+                  >
+                    {crumb.label}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+
+        {clientFilter ? (
+          <span className="flex shrink-0 items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 py-0.5 pl-2.5 pr-1 text-[11px] font-semibold tracking-tight text-indigo-800">
+            <FileSearch aria-hidden="true" className="size-3" />
+            <span className="max-w-40 truncate">{clientFilter.name}</span>
+            <button
+              aria-label={`Clear importer client filter ${clientFilter.name}`}
+              className="grid size-4 place-items-center rounded-full text-indigo-700 transition-colors hover:bg-indigo-100 hover:text-indigo-900"
+              onClick={() => setClientFilter(null)}
+              type="button"
+            >
+              <X aria-hidden="true" className="size-3" />
+            </button>
+          </span>
+        ) : null}
+      </nav>
+
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        <OmniSearch className="hidden sm:block" />
+        <ShimmerButton className="h-8" onClick={onNewPacket}>
+          <Plus aria-hidden="true" />
+          New Shipment Packet
+        </ShimmerButton>
+      </div>
+    </header>
+  );
+}

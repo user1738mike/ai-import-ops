@@ -49,6 +49,7 @@ class ShipmentFilters:
     transport_mode: str = ""
     port_of_discharge: str = ""
     clearance_stage: str = ""
+    importer_client: str = ""
 
     @classmethod
     def parse(cls, params: Any) -> ShipmentFilters:
@@ -69,12 +70,19 @@ class ShipmentFilters:
         }:
             raise ValidationError({"clearance_stage": "Unknown clearance stage."})
 
+        importer_client = str(params.get("importer_client", "") or "").strip()
+        if importer_client and not importer_client.isdigit():
+            raise ValidationError(
+                {"importer_client": "importer_client must be a numeric importer client id."}
+            )
+
         return cls(
             search=str(params.get("search", "") or "").strip(),
             status=status,
             transport_mode=transport_mode,
             port_of_discharge=str(params.get("port_of_discharge", "") or "").strip().upper(),
             clearance_stage=clearance_stage,
+            importer_client=importer_client,
         )
 
     def apply(self, queryset):
@@ -93,6 +101,8 @@ class ShipmentFilters:
             queryset = queryset.filter(port_of_discharge=self.port_of_discharge)
         if self.clearance_stage:
             queryset = queryset.filter(clearance_stage=self.clearance_stage)
+        if self.importer_client:
+            queryset = queryset.filter(importer_client_id=int(self.importer_client))
         return queryset
 
     def matches_triage(self, triage: ShipmentTriage) -> bool:

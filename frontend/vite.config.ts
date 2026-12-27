@@ -1,3 +1,5 @@
+import { fileURLToPath, URL } from "node:url";
+
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
 
@@ -6,6 +8,10 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react()],
+    resolve: {
+      // shadcn's generator writes "@/..." imports; the app itself stays relative.
+      alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+    },
     server: {
       // Bind to all interfaces so the sandbox preview host can reach the server.
       host: "0.0.0.0",

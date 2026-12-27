@@ -15,21 +15,21 @@ export const DialogContent = forwardRef<
   ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { title: string; description: string }
 >(({ className, children, title, description, ...props }, ref) => (
   <DialogPrimitive.Portal>
-    <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[1px]" />
+    <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-stone-900/30 backdrop-blur-[1px]" />
     <DialogPrimitive.Content
       className={cn(
-        "fixed left-1/2 top-1/2 z-50 flex max-h-[88vh] w-[min(96vw,560px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border border-slate-200 bg-white shadow-xl outline-none",
+        "fixed left-1/2 top-1/2 z-50 flex max-h-[88vh] w-[min(96vw,560px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border border-stone-200 bg-white shadow-xl outline-none",
         className,
       )}
       ref={ref}
       {...props}
     >
-      <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-4 py-3">
+      <div className="flex items-start justify-between gap-4 border-b border-stone-200 px-4 py-3">
         <div>
-          <DialogPrimitive.Title className="text-[13px] font-semibold text-slate-900">
+          <DialogPrimitive.Title className="text-[13px] font-semibold text-stone-900">
             {title}
           </DialogPrimitive.Title>
-          <DialogPrimitive.Description className="mt-1 text-[13px] text-slate-500">
+          <DialogPrimitive.Description className="mt-1 text-[13px] text-stone-500">
             {description}
           </DialogPrimitive.Description>
         </div>

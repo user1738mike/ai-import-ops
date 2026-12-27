@@ -4,21 +4,26 @@ import { forwardRef, type ButtonHTMLAttributes } from "react";
 import { cn } from "../../lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-[13px] font-medium transition-colors transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 active:scale-[0.99] disabled:pointer-events-none disabled:opacity-50 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        primary: "bg-indigo-600 text-white shadow-sm hover:bg-indigo-700",
-        outline: "border border-slate-300 bg-white text-slate-700 shadow-sm hover:bg-slate-50",
-        ghost: "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
+        primary: "bg-indigo-600 text-white shadow-xs hover:bg-indigo-700",
+        outline:
+          "border border-stone-200 bg-white text-stone-700 shadow-xs hover:bg-stone-50 hover:text-stone-900",
+        ghost: "text-stone-600 hover:bg-stone-100 hover:text-stone-900",
         subtle: "bg-indigo-100 text-indigo-800 hover:bg-indigo-200",
-        destructive: "bg-red-600 text-white shadow-sm hover:bg-red-700",
+        destructive: "bg-red-600 text-white shadow-xs hover:bg-red-700",
+        link: "text-indigo-700 underline-offset-4 hover:underline",
       },
       size: {
-        default: "h-9 px-3",
-        small: "h-8 px-2.5 text-xs",
-        large: "h-10 px-4",
-        icon: "h-8 w-8",
+        default: "h-9 px-3 text-[13px] [&_svg]:size-4",
+        xs: "h-7 px-2 text-[11px] [&_svg]:size-3.5",
+        small: "h-8 px-2.5 text-xs [&_svg]:size-3.5",
+        large: "h-10 px-4 text-[13px] [&_svg]:size-4",
+        icon: "size-8 [&_svg]:size-4",
+        "icon-xs": "size-7 [&_svg]:size-3.5",
+        "icon-sm": "size-6 [&_svg]:size-3.5",
       },
     },
     defaultVariants: {
