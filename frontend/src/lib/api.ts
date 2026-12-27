@@ -1,17 +1,27 @@
 import type {
+  BillingUsage,
   ComplianceStatus,
   CreateShipmentInput,
+  DemurragePayload,
+  ExportPack,
   FieldVerification,
   IngestShipmentInput,
   IngestShipmentResponse,
   ImporterClient,
+  LandedCostResponse,
+  MeResponse,
+  MilestonePayload,
+  QuoteConversionResponse,
   Session,
   Shipment,
   ShipmentDocument,
   ShipmentListResponse,
   ShipmentSummaryResponse,
+  SimulationResponse,
+  TariffSearchResponse,
   TriageStatus,
   UploadDocumentInput,
+  ValuationInput,
 } from "./types";
 
 export class ApiError extends Error {
@@ -66,6 +76,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     : await response.text();
 
   if (!response.ok) {
+    if (response.status === 401 && !path.startsWith("/api/accounts/auth/")) {
+      const next = `${window.location.pathname}${window.location.search}`;
+      window.location.assign(`/login?next=${encodeURIComponent(next)}`);
+    }
     throw new ApiError(getErrorMessage(body), response.status);
   }
 
@@ -249,5 +263,182 @@ export function uploadDocument(
   return request<ShipmentDocument>(`/api/shipments/${shipmentId}/documents/`, {
     method: "POST",
     body,
+  });
+}
+
+/* ---------------------------------------------------------------- Block D -- */
+
+export function getMe(signal?: AbortSignal): Promise<MeResponse> {
+  return request<MeResponse>("/api/accounts/auth/me/", { signal });
+}
+
+export function getMilestones(
+  shipmentId: number,
+  signal?: AbortSignal,
+): Promise<MilestonePayload> {
+  return request<MilestonePayload>(`/api/shipments/${shipmentId}/stage/`, { signal });
+}
+
+export function advanceStage(
+  shipmentId: number,
+  input: { target_stage?: string; note?: string } = {},
+): Promise<MilestonePayload> {
+  return request<MilestonePayload>(`/api/shipments/${shipmentId}/stage/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export function getDemurrageSettings(
+  shipmentId: number,
+  signal?: AbortSignal,
+): Promise<DemurragePayload> {
+  return request<DemurragePayload>(`/api/shipments/${shipmentId}/demurrage-settings/`, {
+    signal,
+  });
+}
+
+export function updateDemurrageSettings(
+  shipmentId: number,
+  input: {
+    ata_date?: string | null;
+    free_days_allowed?: number | null;
+    daily_demurrage_rate?: string | null;
+  },
+): Promise<DemurragePayload> {
+  return request<DemurragePayload>(`/api/shipments/${shipmentId}/demurrage-settings/`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export function getExportPack(
+  shipmentId: number,
+  signal?: AbortSignal,
+): Promise<ExportPack> {
+  return request<ExportPack>(`/api/shipments/${shipmentId}/export-pack/`, { signal });
+}
+
+const EXPORT_PATHS = {
+  customs_entry_csv: "csv",
+  audit_report: "audit-report",
+  cost_summary: "cost-summary",
+} as const;
+
+export async function downloadExportPack(
+  shipmentId: number,
+  kind: keyof typeof EXPORT_PATHS,
+): Promise<Blob> {
+  const response = await fetch(
+    `/api/shipments/${shipmentId}/export/${EXPORT_PATHS[kind]}/`,
+    { credentials: "include" },
+  );
+  if (!response.ok) {
+    const contentType = response.headers.get("content-type") ?? "";
+    const body: unknown = contentType.includes("application/json")
+      ? await response.json()
+      : await response.text();
+    const blockers =
+      typeof body === "object" && body !== null && "blockers" in body
+        ? (body as { blockers: { message: string }[] }).blockers
+        : [];
+    throw new ApiError(
+      blockers.length
+        ? blockers.map((blocker) => blocker.message).join(" ")
+        : getErrorMessage(body),
+      response.status,
+    );
+  }
+  return response.blob();
+}
+
+export function getLandedCost(
+  shipmentId: number,
+  signal?: AbortSignal,
+): Promise<LandedCostResponse> {
+  return request<LandedCostResponse>(`/api/shipments/${shipmentId}/landed-cost/`, {
+    signal,
+  });
+}
+
+export function saveLandedCost(
+  shipmentId: number,
+  input: ValuationInput,
+): Promise<LandedCostResponse> {
+  return request<LandedCostResponse>(`/api/shipments/${shipmentId}/landed-cost/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export function searchTariffs(
+  query: string,
+  signal?: AbortSignal,
+): Promise<TariffSearchResponse> {
+  const params = new URLSearchParams({ q: query });
+  return request<TariffSearchResponse>(`/api/tariffs/search/?${params}`, { signal });
+}
+
+export function simulateLandedCost(input: ValuationInput): Promise<SimulationResponse> {
+  return request<SimulationResponse>("/api/simulator/landed-cost/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export function convertQuote(input: {
+  quote_id: number;
+  importer_name: string;
+  transport_mode?: string;
+  importer_client?: number | null;
+}): Promise<QuoteConversionResponse> {
+  return request<QuoteConversionResponse>("/api/simulator/convert-to-shipment/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export function getBillingUsage(signal?: AbortSignal): Promise<BillingUsage> {
+  return request<BillingUsage>("/api/billing/usage/", { signal });
+}
+
+export function resolveDiscrepancy(
+  shipmentId: number,
+  findingKey: string,
+  input: {
+    resolution_action: "accept_source_a" | "accept_source_b" | "override";
+    reason?: string;
+  },
+): Promise<{ resolution: unknown }> {
+  return request(
+    `/api/shipments/${shipmentId}/discrepancies/${encodeURIComponent(findingKey)}/resolve/`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export function addManualField(
+  documentId: number,
+  input: {
+    field_name: string;
+    verified_value: unknown;
+    unit?: string;
+    reason: string;
+    source_page_number?: number;
+    source_snippet?: string;
+  },
+): Promise<{ verification: FieldVerification }> {
+  return request(`/api/documents/${documentId}/fields/manual/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
   });
 }

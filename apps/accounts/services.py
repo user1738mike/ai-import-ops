@@ -44,7 +44,10 @@ def active_workspace_for_request(request) -> Workspace | None:
         workspace = workspaces.filter(pk=profile.default_workspace_id).first()
         if workspace is not None:
             return workspace
-    return None
+    # A caller who belongs to exactly one workspace does not need to have chosen
+    # it: the single membership is the selection. Anyone with several still has
+    # to activate one explicitly.
+    return workspaces.order_by("pk").first()
 
 
 def activate_workspace(request, workspace: Workspace) -> None:

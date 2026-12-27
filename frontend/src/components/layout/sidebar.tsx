@@ -1,7 +1,9 @@
 import {
   AlertTriangle,
+  Calculator,
   ChevronLeft,
   CircleHelp,
+  CreditCard,
   FileStack,
   Loader2,
   type LucideIcon,
@@ -31,6 +33,8 @@ interface SidebarProps {
 
 const NAV_ITEMS: NavItem[] = [
   { key: "control-tower", label: "Control Tower", icon: FileStack, href: "/shipments" },
+  { key: "simulator", label: "Simulator", icon: Calculator, href: "/simulator" },
+  { key: "billing", label: "Billing", icon: CreditCard, href: "/billing" },
 ];
 
 /**
@@ -82,7 +86,10 @@ export function Sidebar({
 
       <nav className="mt-1 flex flex-col gap-0.5">
         {NAV_ITEMS.map((item) => {
-          const active = activePath.startsWith(item.href);
+          const active =
+            item.href === "/shipments"
+              ? activePath === "/shipments" || activePath.startsWith("/shipments/")
+              : activePath.startsWith(item.href);
           const badge = item.key === "control-tower" ? exceptions : item.badge ?? 0;
           return (
             <Link

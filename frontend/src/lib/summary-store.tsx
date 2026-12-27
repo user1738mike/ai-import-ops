@@ -68,7 +68,7 @@ export function useTriageSummary(): SummaryState {
   return value;
 }
 
-/** Exceptions are the work: paperwork, mismatches, and demurrage together. */
+/** The rail badge counts unresolved mismatches and missing paperwork, nothing else. */
 export function exceptionCount(counts: TriageCounts): number {
-  return counts.missing_paperwork + counts.data_mismatches + counts.demurrage_risk;
+  return counts.missing_paperwork + counts.data_mismatches;
 }

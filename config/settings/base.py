@@ -32,6 +32,7 @@ INSTALLED_APPS = [
     "apps.compliance",
     "apps.landed_cost",
     "apps.core",
+    "apps.billing",
 ]
 
 REST_FRAMEWORK = {

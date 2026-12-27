@@ -51,7 +51,9 @@ and types do not line up one-to-one.
 
 - `sidebar.tsx` — the `motion` rail: `225px` expanded, `58px` collapsed, white
   on `bg-indigo-50`, active item as an `bg-indigo-100 text-indigo-800` pill,
-  exception badge only when the count is greater than zero, and the collapse
+  exception badge only when the count is greater than zero (it sums missing
+  paperwork and data mismatches; demurrage risk is its own Control Tower card),
+  the Simulator and Billing links, and the collapse
   toggle with a 180° chevron at the foot. Collapsed width persists in
   `localStorage` under `ai-import-ops.sidebar.collapsed`.
 - `context-header.tsx` — the 48px strip: route breadcrumb, the omni-search

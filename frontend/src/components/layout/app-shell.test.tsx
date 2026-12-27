@@ -66,13 +66,16 @@ describe("AppShell", () => {
     apiMocks.getImporterClients.mockResolvedValue([]);
   });
 
-  it("shows the live exception badge in the rail", async () => {
+  it("badges the rail with unresolved mismatches and missing paperwork", async () => {
     renderShell();
 
     expect(await screen.findByText("Register body")).toBeInTheDocument();
     const rail = screen.getByLabelText("Workspace navigation");
-    expect(await screen.findByText("4")).toBeInTheDocument();
+    // 2 missing paperwork + 1 mismatch; demurrage risk is money, not a document exception.
+    expect(await screen.findByText("3")).toBeInTheDocument();
     expect(rail).toHaveTextContent("Control Tower");
+    expect(rail).toHaveTextContent("Simulator");
+    expect(rail).toHaveTextContent("Billing");
   });
 
   it("collapses the rail and remembers the choice", async () => {

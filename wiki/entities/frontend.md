@@ -5,7 +5,9 @@ React 18, TypeScript (strict), Tailwind CSS, shadcn/ui primitives built on
 Radix, `motion/react`, `@tanstack/react-table`, and React PDF. Signed-in routes
 share one shell — a white `motion` rail on an `bg-indigo-50` canvas with a 48px
 context header — documented in [[control-tower-triage-and-intake]]. The
-server-rendered Django workflow is documented in [[django-control-tower]].
+shipment file, its three tabs, the simulator, and billing are documented in
+[[audit-workbench-and-clearance-control]]; the server-rendered Django workflow is
+documented in [[django-control-tower]].
 
 The old METIS artwork is retired from the React shell; the rail carries a plain
 `AI` mark so the workspace label, active pill, and exception badge do the
@@ -29,6 +31,13 @@ remain for the Django templates only.
 | Resolve a cross-document finding | `POST /api/shipments/{id}/discrepancies/{finding_key}/resolve/` | `resolution_action`, `reason`; appends a `DiscrepancyResolution` |
 | Review extracted fields | `POST /api/documents/{id}/fields/{field}/{confirm,correct,override}/` | Append-only reviewer event; each update refreshes the persisted compliance result |
 | Open source PDF | `GET /api/documents/{id}/file/` | Authenticated, tenant-scoped PDF stream |
+| Milestone chain | `GET|POST /api/shipments/{id}/stage/` | Six stages with actors, `next_stage`, blockers; `POST` answers `409` with the blocker list while the packet is unclean |
+| Demurrage clock | `GET|PATCH /api/shipments/{id}/demurrage-settings/` | `ata_date`, `free_days_allowed`, nullable `daily_demurrage_rate`; money only when a rate exists |
+| Export pack | `GET /api/shipments/{id}/export-pack/` plus `export/{csv,audit-report,cost-summary}/` | Gates, blockers, per-file availability; downloads refuse with `409` until every gate passes |
+| Landed cost | `GET|POST /api/shipments/{id}/landed-cost/`, `GET /api/tariffs/search/` | Saved valuation, invoice and KES columns, HS6 search with configured rates |
+| Simulator | `POST /api/simulator/landed-cost/`, `POST /api/simulator/convert-to-shipment/` | Quote on the same engine, then a live shipment |
+| Billing | `GET /api/billing/usage/` | Plan, cycle, fee or its absence, per-shipment register |
+| Session bundle | `GET /api/accounts/auth/me/` | Session, profile, plan, usage counts |
 
 The intake drawer queues several PDFs at once and asks for one canonical
 document type per file, defaulted from the filename and always editable. All
@@ -59,30 +68,37 @@ A packet with no check shows `Not audited`, never a zero.
   queue without re-picking files.
 
 The upload response's extraction snapshot carries field values, confidence,
-source snippets, and page numbers. The tenant-scoped PDF file route supports
-the split-screen source viewer; clicking a cited page in the audit controls
-jumps the viewer to that page.
+source snippets, and page numbers. The tenant-scoped PDF file route backs the
+50/50 audit workbench: the left half pages, zooms, and rotates the source, and a
+field's `p.3 · 96%` citation re-opens the document at that page with a pinned-page
+pill above the canvas.
 
 The Control Tower reads one server page at a time and drives the five triage
 tabs, the secondary filters, the TanStack grid, and the pagination footer from
 that response; the same filters are sent to the CSV export so the file matches
-the screen. The split-screen audit route uses the protected PDF stream, the
-field-review APIs, and the discrepancy resolution API. Document selection,
-zoom, page jump, and rotation stay local viewer controls.
+the screen.
+
+`/shipments/:id` is one file with three tabs and a pinned header shown on every
+tab: reference with a copy control, importer, B/L or AWB, Incoterm, mode and
+port, the readiness pill, re-audit, add document, and export entry pack. Tab
+badges carry live counts (open findings and unconfirmed fields, valuation
+state, filed documents). The rail links Control Tower, Simulator, and Billing;
+its red badge counts unresolved mismatches plus missing paperwork, because
+demurrage risk is money rather than a document exception and has its own
+Control Tower stat card. A `401` from any API call redirects to `/login?next=`
+instead of rendering a blank panel.
 
 ## Deferred workflows
 
 The shell links only routes that exist. Absent today:
 
-- Landed-cost grid, HS editing, and the simulator screen: the endpoints exist
-  (`GET /api/tariffs/search/`, `GET|POST /api/shipments/{id}/landed-cost/`,
-  `POST /api/simulator/landed-cost/`, `POST /api/simulator/convert-to-shipment/`)
-  but their screens are Block D's.
-- Milestones and the demurrage card: free days are computed and shown in the
-  register, but the six-stage stepper, document checklist matrix, and milestone
-  endpoints are Block D's.
-- Export pack dialog and billing: no endpoint exists yet, so no route or
-  control is rendered for either.
+- The client switcher: `/api/shipments/` still has no `importer_client` filter,
+  so no control is rendered that would look live and scope nothing.
+- A customer-facing quote PDF: the simulator's waterfall is the deliverable
+  until that print route is scoped.
+- OCR intake: the intake drawer and per-type upload accept PDFs with a text
+  layer only; a scanned page is reported as unextractable and gets manual field
+  entry instead.
 
 ## Development and checks
 
