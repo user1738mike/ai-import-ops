@@ -9,12 +9,21 @@ from apps.compliance.views import (
 )
 from apps.documents.views import DocumentUploadView
 from apps.landed_cost.views import ShipmentLandedCostView
-from apps.shipments.views import CheckRunView, ShipmentViewSet
+from apps.shipments.views import (
+    CheckRunView,
+    ShipmentExportView,
+    ShipmentIngestView,
+    ShipmentSummaryView,
+    ShipmentViewSet,
+)
 
 shipment_router = DefaultRouter()
 shipment_router.register("", ShipmentViewSet, basename="shipment")
 
 urlpatterns = [
+    path("summary/", ShipmentSummaryView.as_view(), name="shipment-summary"),
+    path("export/", ShipmentExportView.as_view(), name="shipment-export"),
+    path("ingest/", ShipmentIngestView.as_view(), name="shipment-ingest"),
     path(
         "<int:shipment_id>/documents/",
         DocumentUploadView.as_view(),

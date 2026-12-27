@@ -133,7 +133,7 @@ def test_shipment_apis_require_authentication_and_scope_to_owner(api_client):
     other_client = APIClient()
     other_client.force_authenticate(user=other_user)
 
-    assert other_client.get(reverse("shipment-list")).data == []
+    assert other_client.get(reverse("shipment-list")).data["results"] == []
     assert (
         other_client.get(reverse("shipment-detail", kwargs={"pk": shipment["id"]})).status_code
         == 404

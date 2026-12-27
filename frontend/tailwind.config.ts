@@ -11,7 +11,11 @@ export default {
         signal: "#2563eb",
       },
       fontFamily: {
-        sans: ["Segoe UI", "Arial", "sans-serif"],
+        sans: ["Inter", "Segoe UI", "Arial", "sans-serif"],
+        mono: ["JetBrains Mono", "ui-monospace", "SFMono-Regular", "Menlo", "monospace"],
+      },
+      fontSize: {
+        body: ["13px", { lineHeight: "20px" }],
       },
     },
   },

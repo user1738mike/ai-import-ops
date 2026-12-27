@@ -26,3 +26,57 @@ export function documentTypeLabel(documentType: string): string {
   };
   return labels[documentType] ?? documentType;
 }
+
+export function formatShortDate(value: string | null | undefined): string {
+  if (!value) return "—";
+  return new Intl.DateTimeFormat("en-KE", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: "Africa/Nairobi",
+  }).format(new Date(value));
+}
+
+export function formatTimestamp(value: string): string {
+  return new Intl.DateTimeFormat("en-KE", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Africa/Nairobi",
+    hour12: false,
+  }).format(new Date(value));
+}
+
+export function initialsOf(value: string): string {
+  const parts = value.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "??";
+  const first = parts[0]?.[0] ?? "";
+  const last = parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? "") : "";
+  return `${first}${last}`.toUpperCase();
+}
+
+export const transportModeLabels: Record<string, string> = {
+  sea: "Sea",
+  air: "Air",
+  road: "Road",
+  rail: "Rail",
+  "": "Unset",
+};
+
+export const clearanceStageLabels: Record<string, string> = {
+  packet_received: "Packet received",
+  verified: "Verified",
+  entry_lodged: "Entry lodged",
+  duties_paid: "Duties paid",
+  customs_release: "Customs release",
+  gate_out: "Gate out",
+};
+
+export const freeDaysCopy: Record<string, string> = {
+  awaiting_ata: "Awaiting ATA",
+  healthy: "Within free days",
+  tight: "Free days running out",
+  overdue: "Over free days",
+};

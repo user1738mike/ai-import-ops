@@ -4,18 +4,21 @@ import { forwardRef, type ButtonHTMLAttributes } from "react";
 import { cn } from "../../lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-signal focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-[13px] font-medium transition-colors transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 active:scale-[0.99] disabled:pointer-events-none disabled:opacity-50 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        primary: "bg-ink text-white hover:bg-[#172554]",
-        outline: "border border-line bg-white text-ink hover:bg-paper",
-        ghost: "text-ink hover:bg-paper",
+        primary: "bg-indigo-600 text-white shadow-sm hover:bg-indigo-700",
+        outline: "border border-slate-300 bg-white text-slate-700 shadow-sm hover:bg-slate-50",
+        ghost: "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
+        subtle: "bg-indigo-100 text-indigo-800 hover:bg-indigo-200",
+        destructive: "bg-red-600 text-white shadow-sm hover:bg-red-700",
       },
       size: {
-        default: "h-10 px-4 py-2",
-        small: "h-8 px-3 text-xs",
-        icon: "h-9 w-9",
+        default: "h-9 px-3",
+        small: "h-8 px-2.5 text-xs",
+        large: "h-10 px-4",
+        icon: "h-8 w-8",
       },
     },
     defaultVariants: {
@@ -30,13 +33,16 @@ export interface ButtonProps
     VariantProps<typeof buttonVariants> {}
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, size, variant, ...props }, ref) => (
+  ({ className, size, variant, type = "button", ...props }, ref) => (
     <button
       className={cn(buttonVariants({ className, size, variant }))}
       ref={ref}
+      type={type}
       {...props}
     />
   ),
 );
 
 Button.displayName = "Button";
+
+export { buttonVariants };
