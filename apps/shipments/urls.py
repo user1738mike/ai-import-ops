@@ -11,8 +11,14 @@ from apps.documents.views import DocumentUploadView
 from apps.landed_cost.views import ShipmentLandedCostView
 from apps.shipments.views import (
     CheckRunView,
+    ShipmentAuditReportView,
+    ShipmentCostSummaryView,
+    ShipmentDemurrageSettingsView,
+    ShipmentExportCsvView,
+    ShipmentExportPackView,
     ShipmentExportView,
     ShipmentIngestView,
+    ShipmentStageView,
     ShipmentSummaryView,
     ShipmentViewSet,
 )
@@ -28,6 +34,36 @@ urlpatterns = [
         "<int:shipment_id>/documents/",
         DocumentUploadView.as_view(),
         name="shipment-document-upload",
+    ),
+    path(
+        "<int:shipment_id>/stage/",
+        ShipmentStageView.as_view(),
+        name="shipment-stage",
+    ),
+    path(
+        "<int:shipment_id>/demurrage-settings/",
+        ShipmentDemurrageSettingsView.as_view(),
+        name="shipment-demurrage-settings",
+    ),
+    path(
+        "<int:shipment_id>/export-pack/",
+        ShipmentExportPackView.as_view(),
+        name="shipment-export-pack",
+    ),
+    path(
+        "<int:shipment_id>/export/csv/",
+        ShipmentExportCsvView.as_view(),
+        name="shipment-export-csv",
+    ),
+    path(
+        "<int:shipment_id>/export/audit-report/",
+        ShipmentAuditReportView.as_view(),
+        name="shipment-export-audit-report",
+    ),
+    path(
+        "<int:shipment_id>/export/cost-summary/",
+        ShipmentCostSummaryView.as_view(),
+        name="shipment-export-cost-summary",
     ),
     path(
         "<int:shipment_id>/check/",

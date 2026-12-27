@@ -97,6 +97,38 @@ class Shipment(models.Model):
 ShipmentFile = Shipment
 
 
+class ClearanceEvent(models.Model):
+    """Append-only record of a clearance stage reaching completion."""
+
+    shipment = models.ForeignKey(
+        Shipment,
+        on_delete=models.CASCADE,
+        related_name="clearance_events",
+    )
+    stage = models.CharField(max_length=24, choices=ClearanceStage.choices)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="clearance_events",
+    )
+    note = models.CharField(max_length=255, blank=True)
+    occurred_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ("-occurred_at", "-pk")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("shipment", "stage"),
+                name="unique_clearance_stage_event",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.shipment} · {self.stage}"
+
+
 class CheckRun(models.Model):
     """Immutable snapshot of a rules version, source documents, and its result."""
 

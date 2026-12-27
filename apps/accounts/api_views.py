@@ -153,6 +153,36 @@ class AuthSessionView(APIView):
         return Response(_session_data(request))
 
 
+class AuthMeView(APIView):
+    """The signed-in profile, active workspace, and the workspace's plan label."""
+
+    permission_classes = (IsAuthenticated,)
+
+    def get(self, request):
+        from apps.billing.services import usage_payload
+
+        workspace = active_workspace_for_request(request)
+        payload = usage_payload(workspace=workspace, shipments=[])
+        session = _session_data(request)
+        return Response(
+            {
+                **session,
+                "profile": {
+                    "company_name": getattr(
+                        getattr(request.user, "profile", None), "company_name", ""
+                    ),
+                    "phone": getattr(getattr(request.user, "profile", None), "phone", ""),
+                },
+                "plan": payload["plan"],
+                "usage": {
+                    "processed_shipments": payload["cycle"]["processed_shipments"],
+                    "cycle_start": payload["cycle"]["start"],
+                    "cycle_end": payload["cycle"]["end"],
+                },
+            }
+        )
+
+
 class AuthLogoutView(APIView):
     permission_classes = (IsAuthenticated,)
 

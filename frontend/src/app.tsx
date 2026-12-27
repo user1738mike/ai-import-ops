@@ -2,8 +2,8 @@ import { Loader2 } from "lucide-react";
 import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
 import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
 
+import { LoadingState } from "./components/data/states";
 import { AppShell } from "./components/layout/app-shell";
-import { Alert } from "./components/ui/alert";
 import { Button } from "./components/ui/button";
 import { LoginPage } from "./features/auth/login-page";
 import { RegisterPage } from "./features/auth/register-page";
@@ -11,10 +11,31 @@ import { ControlTowerPage } from "./features/shipments/control-tower-page";
 import { getSession } from "./lib/api";
 import type { Session } from "./lib/types";
 
-const ShipmentAuditPage = lazy(() =>
-  import("./features/shipments/shipment-audit-page").then((module) => ({
-    default: module.ShipmentAuditPage,
+const ShipmentFileShell = lazy(() =>
+  import("./features/shipments/shipment-file-shell").then((module) => ({
+    default: module.ShipmentFileShell,
   })),
+);
+const VerifyPage = lazy(() =>
+  import("./features/shipments/verify-page").then((module) => ({ default: module.VerifyPage })),
+);
+const LandedCostPage = lazy(() =>
+  import("./features/shipments/landed-cost-page").then((module) => ({
+    default: module.LandedCostPage,
+  })),
+);
+const MilestonesPage = lazy(() =>
+  import("./features/shipments/milestones-page").then((module) => ({
+    default: module.MilestonesPage,
+  })),
+);
+const SimulatorPage = lazy(() =>
+  import("./features/simulator/simulator-page").then((module) => ({
+    default: module.SimulatorPage,
+  })),
+);
+const BillingPage = lazy(() =>
+  import("./features/billing/billing-page").then((module) => ({ default: module.BillingPage })),
 );
 
 function FullScreenStatus({ label }: { label: string }) {
@@ -31,6 +52,16 @@ function FullScreenStatus({ label }: { label: string }) {
 function Protected({ session, children }: { session: Session; children: ReactNode }) {
   if (!session.authenticated) return <Navigate replace to="/login" />;
   return <>{children}</>;
+}
+
+function ShellRoute({ session, children }: { session: Session; children: ReactNode }) {
+  return (
+    <Protected session={session}>
+      <AppShell onSessionChange={() => undefined} session={session}>
+        <Suspense fallback={<LoadingState label="Opening the workbench…" />}>{children}</Suspense>
+      </AppShell>
+    </Protected>
+  );
 }
 
 export function App() {
@@ -96,6 +127,8 @@ export function App() {
     navigate("/shipments", { replace: true });
   }
 
+  const landing = activeSession.authenticated ? "/shipments" : "/login";
+
   return (
     <Routes>
       <Route
@@ -118,6 +151,7 @@ export function App() {
           )
         }
       />
+
       <Route
         path="/shipments"
         element={
@@ -128,26 +162,54 @@ export function App() {
           </Protected>
         }
       />
+
+      <Route path="/shipments/:shipmentId" element={<ShellRoute session={activeSession}><ShipmentFileShell /></ShellRoute>}>
+        <Route element={<Navigate replace to="verify" />} index />
+        <Route
+          path="verify"
+          element={
+            <Suspense fallback={<LoadingState label="Opening the document workbench…" />}>
+              <VerifyPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="landed-cost"
+          element={
+            <Suspense fallback={<LoadingState label="Opening the cost engine…" />}>
+              <LandedCostPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="milestones"
+          element={
+            <Suspense fallback={<LoadingState label="Opening the milestone chain…" />}>
+              <MilestonesPage />
+            </Suspense>
+          }
+        />
+      </Route>
+
       <Route
-        path="/shipments/:shipmentId/verify"
+        path="/simulator"
         element={
-          <Protected session={activeSession}>
-            <AppShell onSessionChange={setSession} session={activeSession}>
-              <Suspense fallback={<Alert tone="info">Loading the document workbench…</Alert>}>
-                <ShipmentAuditPage />
-              </Suspense>
-            </AppShell>
-          </Protected>
+          <ShellRoute session={activeSession}>
+            <SimulatorPage />
+          </ShellRoute>
         }
       />
       <Route
-        path="/"
-        element={<Navigate replace to={activeSession.authenticated ? "/shipments" : "/login"} />}
+        path="/billing"
+        element={
+          <ShellRoute session={activeSession}>
+            <BillingPage />
+          </ShellRoute>
+        }
       />
-      <Route
-        path="*"
-        element={<Navigate replace to={activeSession.authenticated ? "/shipments" : "/login"} />}
-      />
+
+      <Route path="/" element={<Navigate replace to={landing} />} />
+      <Route path="*" element={<Navigate replace to={landing} />} />
     </Routes>
   );
 }

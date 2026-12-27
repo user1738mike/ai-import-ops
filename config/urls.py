@@ -20,6 +20,7 @@ urlpatterns = [
     path("api/compliance/", include("apps.compliance.urls")),
     path("api/tariffs/", include("apps.landed_cost.urls")),
     path("api/simulator/", include("apps.landed_cost.simulator_urls")),
+    path("api/billing/", include("apps.billing.urls")),
     path("accounts/", include("apps.accounts.urls")),
     path("", include("apps.shipments.urls_ui")),
 ]

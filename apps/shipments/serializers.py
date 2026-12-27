@@ -1,5 +1,7 @@
 """HTTP serializers for shipment and check-run resources."""
 
+from decimal import Decimal
+
 from rest_framework import serializers
 
 from apps.accounts.models import ImporterClient
@@ -9,6 +11,7 @@ from apps.documents.models import EXTRACTABLE_DOCUMENT_TYPE_CHOICES
 from apps.documents.schemas import normalize_incoterm
 from apps.shipments.models import (
     CheckRun,
+    ClearanceStage,
     Shipment,
     ShipmentTransportMode,
 )
@@ -243,3 +246,33 @@ class ShipmentIngestSerializer(serializers.Serializer):
                     {"files": "Only PDF intake is supported until OCR lands."}
                 )
         return attrs
+
+
+class StageAdvanceInputSerializer(serializers.Serializer):
+    """Advance one stage, or name the exact stage to move to."""
+
+    target_stage = serializers.ChoiceField(
+        choices=ClearanceStage.choices,
+        required=False,
+        allow_blank=True,
+    )
+    note = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+
+
+class DemurrageSettingsInputSerializer(serializers.Serializer):
+    """ATA, free-day allowance, and the optional explicit daily demurrage rate."""
+
+    ata_date = serializers.DateField(required=False, allow_null=True)
+    free_days_allowed = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        min_value=0,
+        max_value=60,
+    )
+    daily_demurrage_rate = serializers.DecimalField(
+        max_digits=18,
+        decimal_places=2,
+        required=False,
+        allow_null=True,
+        min_value=Decimal("0"),
+    )

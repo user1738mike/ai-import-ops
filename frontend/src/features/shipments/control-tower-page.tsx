@@ -383,8 +383,7 @@ export function ControlTowerPage() {
     }
   }
 
-  const exceptions =
-    counts.missing_paperwork + counts.data_mismatches + counts.demurrage_risk;
+  const exceptions = counts.missing_paperwork + counts.data_mismatches;
   const blocked = Math.max(0, counts.all_active - counts.ready_to_lodge);
   const readyShare = counts.all_active
     ? Math.round((counts.ready_to_lodge / counts.all_active) * 100)
@@ -394,7 +393,8 @@ export function ControlTowerPage() {
     { label: "Active packets", value: counts.all_active, caption: "In the register now" },
     { label: "Ready to lodge", value: counts.ready_to_lodge, caption: `${readyShare}% of active` },
     { label: "Blocked packets", value: blocked, caption: "Cannot lodge yet" },
-    { label: "Exceptions", value: exceptions, caption: "Paperwork, mismatch, demurrage" },
+    { label: "Exceptions", value: exceptions, caption: "Paperwork + mismatch" },
+    { label: "Demurrage risk", value: counts.demurrage_risk, caption: "Free time running out" },
   ];
 
   return (

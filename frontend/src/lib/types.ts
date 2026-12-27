@@ -281,3 +281,266 @@ export interface IngestShipmentResponse {
   check_run: CheckRun;
   documents_uploaded: number;
 }
+
+/* ---------------------------------------------------------------- Block D -- */
+
+export interface MilestoneStage {
+  stage: ClearanceStage;
+  label: string;
+  status: "completed" | "current" | "pending";
+  occurred_at: string | null;
+  actor: string | null;
+  note: string;
+}
+
+export interface MilestoneHistoryRow {
+  stage: ClearanceStage;
+  label: string;
+  actor: string | null;
+  occurred_at: string;
+  note: string;
+}
+
+export interface MilestonePayload {
+  shipment_id: number;
+  reference: string;
+  current_stage: ClearanceStage;
+  stages: MilestoneStage[];
+  next_stage: ClearanceStage | null;
+  blockers: { code: string; message: string }[];
+  is_final: boolean;
+  check: { rules_version: string; checked_at: string; passed: boolean } | null;
+  days_in_stage: number;
+  history: MilestoneHistoryRow[];
+  advanced?: boolean;
+}
+
+export interface MonetaryDemurrage {
+  days_overdue: number;
+  daily_rate: string;
+  amount: string;
+  currency: string;
+}
+
+export interface DemurragePayload {
+  ata_date: string | null;
+  free_days_allowed: number | null;
+  free_days_remaining: number | null;
+  days_overdue: number;
+  status: FreeDaysStatus;
+  daily_demurrage_rate: string | null;
+  demurrage_configured: boolean;
+  monetary_demurrage: MonetaryDemurrage | null;
+  notice: string;
+}
+
+export interface ExportGate {
+  key: "discrepancies" | "documents" | "valuation";
+  label: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface ExportBlocker {
+  code: string;
+  message: string;
+}
+
+export interface ExportDownload {
+  key: "customs_entry_csv" | "audit_report" | "cost_summary";
+  label: string;
+  format: string;
+  url: string;
+  enabled: boolean;
+}
+
+export interface ExportPack {
+  shipment_id: number;
+  reference: string;
+  ready: boolean;
+  blockers: ExportBlocker[];
+  gates: ExportGate[];
+  check_rules_version: string | null;
+  checked_at: string | null;
+  generated_at: string;
+  downloads: ExportDownload[];
+}
+
+export interface KesBreakdown {
+  exchange_rate: string;
+  rate_source: string;
+  rate_date: string;
+  cif: string;
+  import_duty: string;
+  excise: string;
+  idf: string;
+  rdl: string;
+  vat: string;
+  clearing_total: string;
+  total: string;
+  per_unit: string;
+}
+
+export interface ValuationTotals {
+  currency: string;
+  incoterm: string;
+  fob: string;
+  freight: string;
+  insurance: string;
+  cif: string;
+  import_duty: string;
+  excise: string;
+  idf: string;
+  rdl: string;
+  vat: string;
+  clearing_total: string;
+  total: string;
+  per_unit: string;
+  kes: KesBreakdown | null;
+  idf_floor_applied?: boolean;
+  warnings: string[];
+}
+
+export interface ValuationLine {
+  line_number: number;
+  description: string;
+  quantity: string;
+  unit: string;
+  unit_price: string;
+  hs_code: string;
+  hs_description: string;
+  duty_rate: string;
+  excise_rate: string;
+  line_fob: string;
+  cif_share: string;
+  import_duty: string;
+  excise: string;
+  taxes_total: string;
+}
+
+export interface ClearingCharge {
+  description: string;
+  currency: string;
+  amount: string;
+}
+
+export interface LandedCostValuation {
+  id: number;
+  shipment: number | null;
+  converted_shipment: number | null;
+  currency: string;
+  incoterm: string;
+  freight: string;
+  insurance: string;
+  exchange_rate: string | null;
+  rate_source: string;
+  rate_date: string | null;
+  totals: ValuationTotals;
+  calculated_at: string;
+  created_at: string;
+  fx_required: boolean;
+  cet_duty_bands: string[];
+  lines: ValuationLine[];
+  clearing_charges: ClearingCharge[];
+}
+
+export interface LandedCostResponse {
+  shipment_id?: number;
+  valuation: LandedCostValuation | null;
+  fx_required: boolean;
+  cet_duty_bands: string[];
+}
+
+export interface TariffEntry {
+  hs_code: string;
+  description: string;
+  section: string;
+  duty_rate: string | null;
+  duty_rate_configured: boolean;
+  excise_rate: string | null;
+}
+
+export interface TariffSearchResponse {
+  query: string;
+  count: number;
+  results: TariffEntry[];
+  cet_duty_bands: string[];
+  nomenclature: {
+    source: string;
+    dataset: string;
+    hs6_entries: number;
+    rates: string;
+  };
+}
+
+export interface ValuationLineInput {
+  description: string;
+  quantity: string;
+  unit: string;
+  unit_price: string;
+  hs_code: string;
+  duty_rate?: string | null;
+  excise_rate?: string | null;
+  non_excisable?: boolean;
+}
+
+export interface ValuationInput {
+  currency: string;
+  incoterm: string;
+  freight: string;
+  insurance: string;
+  exchange_rate: string | null;
+  rate_source: string;
+  rate_date: string | null;
+  lines: ValuationLineInput[];
+  clearing_charges: ClearingCharge[];
+}
+
+export interface SimulationResponse {
+  valuation: LandedCostValuation;
+}
+
+export interface QuoteConversionResponse {
+  shipment_id: number;
+  shipment_reference: string;
+  valuation: LandedCostValuation;
+}
+
+export type ComplianceStatusLabel = "ready" | "blocked" | "not_audited";
+
+export interface BillingShipmentRow {
+  id: number;
+  reference: string;
+  importer_name: string;
+  processed_at: string;
+  documents_audited: number;
+  compliance_status: ComplianceStatusLabel;
+  billing_status: "included" | "per_shipment" | "unconfigured";
+}
+
+export interface BillingUsage {
+  workspace: { id: number; name: string } | null;
+  plan: {
+    configured: boolean;
+    tier: string | null;
+    label: string;
+    subscription_amount: string | null;
+    per_shipment_amount: string | null;
+    currency: string | null;
+    cycle_day: number | null;
+  };
+  cycle: { start: string; end: string; processed_shipments: number };
+  fee: {
+    configured: boolean;
+    total: string | null;
+    currency: string | null;
+    message: string;
+  };
+  shipments: BillingShipmentRow[];
+}
+
+export interface MeResponse extends Session {
+  profile: { company_name: string; phone: string };
+  plan: BillingUsage["plan"];
+  usage: { processed_shipments: number; cycle_start: string; cycle_end: string };
+}

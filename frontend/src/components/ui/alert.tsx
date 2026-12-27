@@ -1,20 +1,22 @@
-import { AlertTriangle, CircleCheck, Info } from "lucide-react";
+import { AlertTriangle, CircleCheck, Info, TriangleAlert } from "lucide-react";
 import type { HTMLAttributes, ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
 
-type AlertTone = "error" | "info" | "success";
+type AlertTone = "error" | "info" | "success" | "warning";
 
 const tones: Record<AlertTone, string> = {
   error: "border-red-200 bg-red-50 text-red-800",
   info: "border-slate-200 bg-slate-50 text-slate-700",
   success: "border-emerald-200 bg-emerald-50 text-emerald-800",
+  warning: "border-amber-200 bg-amber-50 text-amber-900",
 };
 
 const icons: Record<AlertTone, typeof Info> = {
   error: AlertTriangle,
   info: Info,
   success: CircleCheck,
+  warning: TriangleAlert,
 };
 
 interface AlertProps extends HTMLAttributes<HTMLDivElement> {

@@ -7,6 +7,7 @@ from apps.accounts.api_views import (
     AuthCsrfView,
     AuthLoginView,
     AuthLogoutView,
+    AuthMeView,
     AuthRegisterView,
     AuthSessionView,
     ImporterClientViewSet,
@@ -20,6 +21,7 @@ router.register("importer-clients", ImporterClientViewSet, basename="importer-cl
 urlpatterns = [
     path("auth/csrf/", AuthCsrfView.as_view(), name="auth-csrf"),
     path("auth/session/", AuthSessionView.as_view(), name="auth-session"),
+    path("auth/me/", AuthMeView.as_view(), name="auth-me"),
     path("auth/login/", AuthLoginView.as_view(), name="auth-login"),
     path("auth/logout/", AuthLogoutView.as_view(), name="auth-logout"),
     path("auth/register/", AuthRegisterView.as_view(), name="auth-register"),

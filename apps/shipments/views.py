@@ -21,14 +21,29 @@ from apps.shipments.models import CheckRun, Shipment
 from apps.shipments.serializers import (
     CheckRunRequestSerializer,
     CheckRunSerializer,
+    DemurrageSettingsInputSerializer,
     ShipmentIngestSerializer,
     ShipmentSerializer,
+    StageAdvanceInputSerializer,
 )
 from apps.shipments.services.control_tower import (
     export_csv,
     filtered_rows,
     list_payload,
     triaged_rows,
+)
+from apps.shipments.services.export_pack import (
+    ExportBlocked,
+    audit_report,
+    cost_summary_csv,
+    customs_entry_csv,
+    export_readiness,
+)
+from apps.shipments.services.milestones import (
+    StageError,
+    advance_stage,
+    demurrage_payload,
+    milestone_payload,
 )
 from apps.shipments.services.orchestration import run_check_for_shipment
 from apps.shipments.services.references import next_shipment_reference
@@ -333,3 +348,164 @@ class ShipmentIngestView(APIView):
             .first()
         )
         return ShipmentSerializer(refreshed, context={"request": request}).data
+
+
+class ShipmentStageView(APIView):
+    """Advance the clearance stage, refusing the move while blockers remain."""
+
+    permission_classes = (IsAuthenticated,)
+
+    def get_shipment(self, request, shipment_id: int) -> Shipment:
+        return get_object_or_404(shipments_for_request(request), pk=shipment_id)
+
+    @extend_schema(responses={status.HTTP_200_OK: dict}, tags=["Shipments"])
+    def get(self, request, shipment_id: int):
+        shipment = self.get_shipment(request, shipment_id)
+        return Response(milestone_payload(shipment))
+
+    @extend_schema(
+        request=StageAdvanceInputSerializer,
+        responses={status.HTTP_200_OK: dict, status.HTTP_409_CONFLICT: dict},
+        tags=["Shipments"],
+    )
+    def post(self, request, shipment_id: int):
+        shipment = self.get_shipment(request, shipment_id)
+        serializer = StageAdvanceInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        target = serializer.validated_data.get("target_stage") or None
+        note = serializer.validated_data.get("note", "")
+        try:
+            outcome = advance_stage(shipment, request.user, target=target)
+        except StageError as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        if note and outcome.advanced:
+            outcome.shipment.clearance_events.filter(stage=outcome.stage).update(note=note)
+
+        payload = milestone_payload(outcome.shipment)
+        return Response(
+            {
+                **payload,
+                "advanced": outcome.advanced,
+                "blockers": [blocker.as_dict() for blocker in outcome.blockers]
+                or payload["blockers"],
+            },
+            status=(status.HTTP_200_OK if outcome.advanced else status.HTTP_409_CONFLICT),
+        )
+
+
+class ShipmentDemurrageSettingsView(APIView):
+    """Read or update ATA, free days, and the explicit daily demurrage rate."""
+
+    permission_classes = (IsAuthenticated,)
+
+    def get_shipment(self, request, shipment_id: int) -> Shipment:
+        return get_object_or_404(shipments_for_request(request), pk=shipment_id)
+
+    @extend_schema(responses={status.HTTP_200_OK: dict}, tags=["Shipments"])
+    def get(self, request, shipment_id: int):
+        return Response(demurrage_payload(self.get_shipment(request, shipment_id)))
+
+    @extend_schema(
+        request=DemurrageSettingsInputSerializer,
+        responses={status.HTTP_200_OK: dict},
+        tags=["Shipments"],
+    )
+    def patch(self, request, shipment_id: int):
+        shipment = self.get_shipment(request, shipment_id)
+        serializer = DemurrageSettingsInputSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        update_fields = []
+        if "ata_date" in data:
+            shipment.ata_date = data["ata_date"]
+            update_fields.append("ata_date")
+        if "free_days_allowed" in data:
+            shipment.free_days_allowed = data["free_days_allowed"]
+            update_fields.append("free_days_allowed")
+        if "daily_demurrage_rate" in data:
+            shipment.daily_demurrage_rate = data["daily_demurrage_rate"]
+            update_fields.append("daily_demurrage_rate")
+        if update_fields:
+            shipment.save(update_fields=update_fields)
+        return Response(demurrage_payload(shipment))
+
+
+class _ExportView(APIView):
+    permission_classes = (IsAuthenticated,)
+
+    def get_shipment(self, request, shipment_id: int) -> Shipment:
+        return get_object_or_404(
+            shipments_for_request(request).prefetch_related(
+                "documents__extraction_runs",
+                "documents__field_verifications",
+                "check_runs",
+                "discrepancy_resolutions",
+                "clearance_events__actor",
+            ),
+            pk=shipment_id,
+        )
+
+    def deliver(self, body: str, *, filename: str, content_type: str) -> HttpResponse:
+        response = HttpResponse(body, content_type=content_type)
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return response
+
+
+class ShipmentExportPackView(_ExportView):
+    """Pre-export gates, blockers, and the three gated downloads."""
+
+    @extend_schema(responses={status.HTTP_200_OK: dict}, tags=["Shipments"])
+    def get(self, request, shipment_id: int):
+        return Response(export_readiness(self.get_shipment(request, shipment_id)))
+
+
+class ShipmentExportCsvView(_ExportView):
+    """Customs entry declaration data, gated by the export pack."""
+
+    @extend_schema(responses={status.HTTP_200_OK: str}, tags=["Shipments"])
+    def get(self, request, shipment_id: int):
+        shipment = self.get_shipment(request, shipment_id)
+        try:
+            body = customs_entry_csv(shipment)
+        except ExportBlocked as exc:
+            return Response({"blockers": exc.blockers}, status=status.HTTP_409_CONFLICT)
+        return self.deliver(
+            body,
+            filename=f"{shipment.reference}-customs-entry.csv",
+            content_type="text/csv; charset=utf-8",
+        )
+
+
+class ShipmentAuditReportView(_ExportView):
+    """Compliance and audit trail report as JSON."""
+
+    @extend_schema(responses={status.HTTP_200_OK: dict}, tags=["Shipments"])
+    def get(self, request, shipment_id: int):
+        shipment = self.get_shipment(request, shipment_id)
+        try:
+            body = audit_report(shipment)
+        except ExportBlocked as exc:
+            return Response({"blockers": exc.blockers}, status=status.HTTP_409_CONFLICT)
+        return self.deliver(
+            body,
+            filename=f"{shipment.reference}-audit-report.json",
+            content_type="application/json",
+        )
+
+
+class ShipmentCostSummaryView(_ExportView):
+    """Importer landed-cost quote summary as CSV."""
+
+    @extend_schema(responses={status.HTTP_200_OK: str}, tags=["Shipments"])
+    def get(self, request, shipment_id: int):
+        shipment = self.get_shipment(request, shipment_id)
+        try:
+            body = cost_summary_csv(shipment)
+        except ExportBlocked as exc:
+            return Response({"blockers": exc.blockers}, status=status.HTTP_409_CONFLICT)
+        return self.deliver(
+            body,
+            filename=f"{shipment.reference}-landed-cost.csv",
+            content_type="text/csv; charset=utf-8",
+        )
