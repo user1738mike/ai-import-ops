@@ -18,9 +18,10 @@ urlpatterns = [
     path("api/check-runs/", include("apps.shipments.check_runs_urls")),
     path("api/documents/", include("apps.documents.urls")),
     path("api/compliance/", include("apps.compliance.urls")),
+    path("api/tariffs/", include("apps.landed_cost.urls")),
+    path("api/simulator/", include("apps.landed_cost.simulator_urls")),
     path("accounts/", include("apps.accounts.urls")),
     path("", include("apps.shipments.urls_ui")),
-    # TODO: root landing page view served from apps.core (placeholder only).
 ]
 
 if settings.DEBUG:

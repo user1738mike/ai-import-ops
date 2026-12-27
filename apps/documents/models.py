@@ -27,6 +27,7 @@ class VerificationStatus(models.TextChoices):
     UNCONFIRMED = "unconfirmed", "Unconfirmed"
     CONFIRMED = "confirmed", "Confirmed"
     OVERRIDDEN = "overridden", "Overridden"
+    MANUAL = "manual", "Manual entry"
 
 
 DOCUMENT_TYPE_CHOICES = DocumentType.choices
@@ -80,6 +81,10 @@ class DocumentFieldVerification(models.Model):
         related_name="field_verifications",
     )
     field_name = models.CharField(max_length=128)
+    # The unit a reviewer asserted for a weight (or the currency of an amount).
+    # Weights are compared in kilograms, so the unit travels with the value
+    # instead of being guessed from the document.
+    unit = models.CharField(max_length=16, blank=True, default="")
     status = models.CharField(
         max_length=16,
         choices=VerificationStatus.choices,

@@ -40,6 +40,7 @@ class DocumentFieldVerificationSerializer(serializers.ModelSerializer):
             "id",
             "field_name",
             "status",
+            "unit",
             "extracted_value",
             "verified_value",
             "source_page_number",
@@ -105,6 +106,7 @@ class FieldReviewInputSerializer(serializers.Serializer):
 
     verified_value = serializers.JSONField()
     reason = serializers.CharField(trim_whitespace=True, allow_blank=False, max_length=2000)
+    unit = serializers.CharField(required=False, allow_blank=True, max_length=16)
     source_page_number = serializers.IntegerField(required=False, min_value=1)
     source_snippet = serializers.CharField(required=False, allow_blank=True, max_length=4000)
 
@@ -114,6 +116,27 @@ class FieldReviewInputSerializer(serializers.Serializer):
         if isinstance(value, str) and not value.strip():
             raise serializers.ValidationError("This field may not be blank.")
         return value
+
+
+class ManualFieldEntrySerializer(serializers.Serializer):
+    """Validate a reviewer-entered value for a scanned or unextractable document."""
+
+    field_name = serializers.CharField(trim_whitespace=True, max_length=128)
+    verified_value = serializers.JSONField()
+    unit = serializers.CharField(required=False, allow_blank=True, max_length=16)
+    reason = serializers.CharField(trim_whitespace=True, allow_blank=False, max_length=2000)
+    source_page_number = serializers.IntegerField(required=False, min_value=1)
+    source_snippet = serializers.CharField(required=False, allow_blank=True, max_length=4000)
+
+    def validate_verified_value(self, value):
+        if value is None or isinstance(value, dict | list | bool):
+            raise serializers.ValidationError("Enter a non-empty text or numeric field value.")
+        if isinstance(value, str) and not value.strip():
+            raise serializers.ValidationError("This field may not be blank.")
+        return value
+
+    def validate_unit(self, value: str) -> str:
+        return value.strip().upper()
 
 
 class DocumentUploadSerializer(serializers.Serializer):

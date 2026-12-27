@@ -1,20 +1,33 @@
-"""Tenant-scoped compliance status and check endpoints."""
+"""Tenant-scoped compliance status, checklist, and discrepancy endpoints."""
 
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.compliance.rules.registry import current_version, get_ruleset
-from apps.compliance.serializers import ComplianceStatusSerializer
-from apps.documents.models import Document
-from apps.documents.taxonomy import resolve_required_documents
+from apps.compliance.serializers import (
+    ComplianceStatusSerializer,
+    DiscrepancyResolutionSerializer,
+    DiscrepancyResolveInputSerializer,
+)
+from apps.compliance.services.resolution import (
+    NotResolvable,
+    ResolutionError,
+    UnknownFinding,
+    resolve_discrepancy,
+)
+from apps.compliance.services.status import discrepancy_payload, shipment_status_payload
 from apps.shipments.access import shipments_for_request
 from apps.shipments.models import CheckRun, Shipment
 from apps.shipments.serializers import CheckRunSerializer
 from apps.shipments.services.orchestration import run_check_for_shipment
+
+
+def _latest_check_run(shipment: Shipment) -> CheckRun | None:
+    return CheckRun.objects.filter(shipment=shipment).order_by("-checked_at", "-pk").first()
 
 
 class ShipmentComplianceView(APIView):
@@ -28,10 +41,11 @@ class ShipmentComplianceView(APIView):
     @extend_schema(responses={status.HTTP_200_OK: ComplianceStatusSerializer})
     def get(self, request, shipment_id: int):
         shipment = self.get_shipment(request, shipment_id)
-        check_run = (
-            CheckRun.objects.filter(shipment=shipment).order_by("-checked_at", "-pk").first()
+        return Response(
+            ComplianceStatusSerializer(
+                shipment_status_payload(shipment, _latest_check_run(shipment))
+            ).data
         )
-        return Response(self._status_payload(shipment, check_run))
 
     @extend_schema(
         request=None,
@@ -41,65 +55,68 @@ class ShipmentComplianceView(APIView):
         shipment = self.get_shipment(request, shipment_id)
         check_run = run_check_for_shipment(shipment)
         return Response(
-            self._status_payload(shipment, check_run),
+            ComplianceStatusSerializer(shipment_status_payload(shipment, check_run)).data,
             status=status.HTTP_201_CREATED,
         )
 
-    @staticmethod
-    def _status_payload(shipment: Shipment, check_run: CheckRun | None) -> dict:
-        ruleset = get_ruleset(check_run.rules_version if check_run else current_version())
-        required_types = tuple(
-            dict.fromkeys(
-                document_type for rule in ruleset.rules for document_type in rule.required_in
-            )
-        )
-        uploaded_types = set(
-            Document.objects.filter(shipment=shipment).values_list(
-                "document_type",
-                flat=True,
-            )
-        )
-        recorded_missing = check_run.result.get("missing_documents", []) if check_run else []
-        # A sea shipment carries a bill of lading, an air shipment an airway
-        # bill: collapse the transport pair to the one this shipment needs.
-        expected_types = resolve_required_documents(
-            list(required_types),
-            uploaded_types,
-            shipment.transport_mode,
-        )
-        checklist = [
+
+class ShipmentDiscrepancyListView(APIView):
+    """List every finding of the latest check with its key and resolution state."""
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(responses={status.HTTP_200_OK: dict})
+    def get(self, request, shipment_id: int):
+        shipment = get_object_or_404(shipments_for_request(request), pk=shipment_id)
+        check_run = _latest_check_run(shipment)
+        discrepancies = discrepancy_payload(shipment, check_run)
+        return Response(
             {
-                "document_type": document_type,
-                "uploaded": document_type in uploaded_types,
-                "missing": document_type not in uploaded_types or document_type in recorded_missing,
+                "shipment_id": shipment.pk,
+                "check_run_id": check_run.pk if check_run else None,
+                "discrepancies": discrepancies,
+                "unresolved_count": sum(1 for item in discrepancies if item["unresolved"]),
             }
-            for document_type in expected_types
-        ]
-        result = check_run.result if check_run else {}
-        discrepancies = [
-            {
-                "field_name": field_result.get("field_name"),
-                "failures": [
-                    failure
-                    for failure in field_result.get("failures", [])
-                    if failure.get("code") == "mismatch"
-                ],
-            }
-            for field_result in result.get("field_results", [])
-            if any(
-                failure.get("code") == "mismatch" for failure in field_result.get("failures", [])
+        )
+
+
+class ShipmentDiscrepancyResolveView(APIView):
+    """Append an audited resolution for one finding and refresh the check."""
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(
+        request=DiscrepancyResolveInputSerializer,
+        responses={status.HTTP_201_CREATED: DiscrepancyResolutionSerializer},
+    )
+    def post(self, request, shipment_id: int, finding_key: str):
+        shipment = get_object_or_404(shipments_for_request(request), pk=shipment_id)
+        input_serializer = DiscrepancyResolveInputSerializer(data=request.data)
+        input_serializer.is_valid(raise_exception=True)
+        payload = input_serializer.validated_data
+
+        try:
+            resolution, check_run = resolve_discrepancy(
+                shipment,
+                finding_key,
+                action=payload["resolution_action"],
+                reason=payload["reason"],
+                actor=request.user,
             )
-        ]
-        unextractable = result.get("unextractable_documents", [])
-        missing = any(item["missing"] for item in checklist)
-        payload = {
-            "shipment_id": shipment.pk,
-            "check_run": CheckRunSerializer(check_run).data if check_run else None,
-            "missing_document_checklist": checklist,
-            "discrepancies": discrepancies,
-            "unextractable_documents": unextractable,
-            "ready_for_lodgement": bool(
-                check_run and check_run.passed and not missing and not unextractable
-            ),
-        }
-        return ComplianceStatusSerializer(payload).data
+        except UnknownFinding as exc:
+            raise NotFound(str(exc)) from exc
+        except NotResolvable as exc:
+            raise ValidationError({"finding_key": str(exc)}) from exc
+        except ResolutionError as exc:
+            raise ValidationError({"resolution_action": str(exc)}) from exc
+
+        return Response(
+            {
+                "resolution": DiscrepancyResolutionSerializer(resolution).data,
+                "check_run": CheckRunSerializer(check_run).data,
+                "status": ComplianceStatusSerializer(
+                    shipment_status_payload(shipment, check_run)
+                ).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
