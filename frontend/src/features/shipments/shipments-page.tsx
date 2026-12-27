@@ -9,7 +9,6 @@ import {
   Building2,
   CalendarClock,
   CheckCircle2,
-  ChevronsLeft,
   ChevronsRight,
   ChevronLeft,
   ChevronRight,
@@ -17,6 +16,7 @@ import {
   FilePlus2,
   FileWarning,
   LayoutDashboard,
+  Loader2,
   LogOut,
   RefreshCw,
   Search,
@@ -105,9 +105,7 @@ function matchSearch(shipment: Shipment, query: string): boolean {
 }
 
 function LoadingTable() {
-  return <div aria-busy="true" aria-label="Loading shipments" className="p-5" role="status">
-    <div className="space-y-4">{[0, 1, 2, 3, 4].map((row) => <div className="grid grid-cols-7 gap-4" key={row}>{[0, 1, 2, 3, 4, 5, 6].map((col) => <div className="h-9 animate-pulse rounded-lg bg-slate-100" key={col} />)}</div>)}</div>
-  </div>;
+  return <div aria-busy="true" aria-label="Loading shipments" className="operational-loading" role="status"><Loader2 aria-hidden="true" className="h-4 w-4 animate-spin text-indigo-600" /><span>Fetching shipment compliance matrix…</span></div>;
 }
 
 function TriageCard({ title, count, icon: Icon, tone, active, onClick }: {
@@ -116,6 +114,15 @@ function TriageCard({ title, count, icon: Icon, tone, active, onClick }: {
   return <Button className={`triage-card ${active ? "triage-card-active" : ""}`} onClick={onClick} type="button" variant="ghost">
     <span className={`triage-icon ${tone}`}><Icon aria-hidden="true" className="h-[18px] w-[18px]" /></span>
     <span className="min-w-0"><span className="block truncate text-[12px] font-medium text-slate-500">{title}</span><span className="mt-1 block tabular-nums text-[23px] font-semibold leading-none text-slate-900">{count.toLocaleString("en-KE")}</span></span>
+  </Button>;
+}
+
+function SidebarOption({ title, count, icon: Icon, active, collapsed, onClick }: {
+  title: string; count: number; icon: typeof Boxes; active: boolean; collapsed: boolean; onClick: () => void;
+}) {
+  return <Button aria-current={active ? "page" : undefined} aria-label={`Filter list by ${title.toLocaleLowerCase("en-KE")} (${count})`} className={`sidebar-option ${active ? "sidebar-option-active" : ""} ${collapsed ? "sidebar-option-collapsed" : ""}`} onClick={onClick} title={collapsed ? title : undefined} type="button" variant="ghost">
+    <span className="sidebar-option-icon"><Icon aria-hidden="true" className="h-[18px] w-[18px]" /></span>
+    {!collapsed && <><span className="sidebar-option-title">{title}</span>{count > 0 && <span className="sidebar-option-count">{count.toLocaleString("en-KE")}</span>}</>}
   </Button>;
 }
 
@@ -244,39 +251,25 @@ export function ShipmentsPage({ session, onSessionChange }: {
     finally { setExporting(false); }
   }
 
-  return <div className="min-h-screen bg-[#F4F6FA] text-slate-900">
+  return <div className="min-h-screen bg-[#FAFAF9] text-stone-900">
     <aside className={`app-sidebar ${sidebarCollapsed ? "app-sidebar-collapsed" : ""}`}>
-      <nav aria-label="Quick navigation" className="sidebar-rail">
-        <Link aria-label="METIS Control Tower" className="rail-brand" title="METIS Control Tower" to="/shipments"><span aria-hidden="true">M</span></Link>
-        <span className="rail-rule" />
-        <Button aria-label="Quick search" className="rail-button" onClick={() => searchRef.current?.focus()} title="Quick search" type="button" variant="ghost"><Search aria-hidden="true" /></Button>
-        <Button aria-label={`Unresolved exceptions: ${summary.exceptions}`} className={`rail-button ${triage === "missing" ? "rail-button-active" : ""}`} onClick={() => selectTriage("missing")} title={`Unresolved exceptions: ${summary.exceptions}`} type="button" variant="ghost"><Bell aria-hidden="true" />{summary.exceptions > 0 && <span className="rail-badge">{summary.exceptions}</span>}</Button>
-        <span className="rail-rule" />
-        <Button aria-label="Control Tower" className={`rail-button ${triage === "all" ? "rail-button-active" : ""}`} onClick={() => selectTriage("all")} title="Control Tower" type="button" variant="ghost"><LayoutDashboard aria-hidden="true" /></Button>
-        <Button aria-label={`Missing paperwork: ${summary.missing}`} className={`rail-button ${triage === "missing" ? "rail-button-active" : ""}`} onClick={() => selectTriage("missing")} title={`Missing paperwork: ${summary.missing}`} type="button" variant="ghost"><FileWarning aria-hidden="true" /></Button>
-        <Button aria-label={`Document mismatches: ${summary.mismatches}`} className={`rail-button ${triage === "mismatches" ? "rail-button-active" : ""}`} onClick={() => selectTriage("mismatches")} title={`Document mismatches: ${summary.mismatches}`} type="button" variant="ghost"><AlertTriangle aria-hidden="true" /></Button>
-        <Button aria-label={`Demurrage risk: ${summary.demurrage}`} className={`rail-button ${triage === "demurrage" ? "rail-button-active" : ""}`} onClick={() => selectTriage("demurrage")} title={`Demurrage risk: ${summary.demurrage}`} type="button" variant="ghost"><CalendarClock aria-hidden="true" /></Button>
-        <Button aria-label={`Ready to lodge: ${summary.ready}`} className={`rail-button ${triage === "ready" ? "rail-button-active" : ""}`} onClick={() => selectTriage("ready")} title={`Ready to lodge: ${summary.ready}`} type="button" variant="ghost"><CheckCircle2 aria-hidden="true" /></Button>
-        <div className="rail-spacer" />
-        <Button aria-label="Upload shipment packet" className="rail-button rail-upload" onClick={openNewShipment} title="Upload shipment packet" type="button" variant="ghost"><FilePlus2 aria-hidden="true" /></Button>
-        <Button aria-label={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"} className="rail-button" onClick={toggleSidebar} title={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"} type="button" variant="ghost">{sidebarCollapsed ? <ChevronsRight aria-hidden="true" /> : <ChevronsLeft aria-hidden="true" />}</Button>
-      </nav>
-      {!sidebarCollapsed && <section aria-label="METIS navigation" className="sidebar-panel">
-        <header className="sidebar-panel-header"><Link aria-label="METIS Control Tower" className="sidebar-brand" to="/shipments"><img alt="METIS" className="h-9 w-auto object-contain" src="/metis-logo.png" /></Link><Button aria-label="Collapse navigation" className="panel-collapse" onClick={toggleSidebar} size="icon" title="Collapse navigation" type="button" variant="ghost"><ChevronsLeft aria-hidden="true" className="h-4 w-4" /></Button></header>
-        <Button className="sidebar-utility" onClick={() => searchRef.current?.focus()} type="button" variant="ghost"><Search aria-hidden="true" className="h-4 w-4" /><span className="flex-1 text-left">Quick search</span><kbd>Ctrl K</kbd></Button>
-        <Button className="sidebar-utility" onClick={() => selectTriage("missing")} type="button" variant="ghost"><Bell aria-hidden="true" className="h-4 w-4" /><span className="flex-1 text-left">Unresolved exceptions</span><span className="sidebar-count">{summary.exceptions}</span></Button>
-        <div className="sidebar-overline">OPERATIONS</div>
-        <nav aria-label="Shipment views" className="sidebar-menu">
-          <Button aria-current={triage === "all" ? "page" : undefined} className={`sidebar-link ${triage === "all" ? "sidebar-link-active" : ""}`} onClick={() => selectTriage("all")} type="button" variant="ghost"><LayoutDashboard aria-hidden="true" className="h-[18px] w-[18px]" />Control Tower<span>{summary.active}</span></Button>
-          <Button aria-current={triage === "missing" ? "page" : undefined} className={`sidebar-link ${triage === "missing" ? "sidebar-link-active" : ""}`} onClick={() => selectTriage("missing")} type="button" variant="ghost"><FileWarning aria-hidden="true" className="h-[18px] w-[18px]" />Missing Paperwork<span>{summary.missing}</span></Button>
-          <Button aria-current={triage === "mismatches" ? "page" : undefined} className={`sidebar-link ${triage === "mismatches" ? "sidebar-link-active" : ""}`} onClick={() => selectTriage("mismatches")} type="button" variant="ghost"><AlertTriangle aria-hidden="true" className="h-[18px] w-[18px]" />Document Mismatches<span>{summary.mismatches}</span></Button>
-          <Button aria-current={triage === "demurrage" ? "page" : undefined} className={`sidebar-link ${triage === "demurrage" ? "sidebar-link-active" : ""}`} onClick={() => selectTriage("demurrage")} type="button" variant="ghost"><CalendarClock aria-hidden="true" className="h-[18px] w-[18px]" />Demurrage Risk<span>{summary.demurrage}</span></Button>
-          <Button aria-current={triage === "ready" ? "page" : undefined} className={`sidebar-link ${triage === "ready" ? "sidebar-link-active" : ""}`} onClick={() => selectTriage("ready")} type="button" variant="ghost"><CheckCircle2 aria-hidden="true" className="h-[18px] w-[18px]" />Ready to Lodge<span>{summary.ready}</span></Button>
+      <section aria-label="METIS navigation" className="sidebar-panel">
+        <header className="sidebar-title-section">
+          <Link aria-label="METIS Control Tower" className="sidebar-mark" to="/shipments">M</Link>
+          {!sidebarCollapsed && <div className="sidebar-workspace"><span className="block truncate text-xs font-semibold text-stone-900">{session.active_workspace?.name ?? "METIS Workspace"}</span><span className="block text-[10px] text-stone-500">Import operations</span></div>}
+        </header>
+        <nav aria-label="Shipment views" className="sidebar-options">
+          <SidebarOption active={triage === "all"} collapsed={sidebarCollapsed} count={summary.active} icon={LayoutDashboard} onClick={() => selectTriage("all")} title="Control Tower" />
+          <SidebarOption active={triage === "missing"} collapsed={sidebarCollapsed} count={summary.missing} icon={FileWarning} onClick={() => selectTriage("missing")} title="Missing Paperwork" />
+          <SidebarOption active={triage === "mismatches"} collapsed={sidebarCollapsed} count={summary.mismatches} icon={AlertTriangle} onClick={() => selectTriage("mismatches")} title="Document Mismatches" />
+          <SidebarOption active={triage === "demurrage"} collapsed={sidebarCollapsed} count={summary.demurrage} icon={CalendarClock} onClick={() => selectTriage("demurrage")} title="Demurrage Risk" />
+          <SidebarOption active={triage === "ready"} collapsed={sidebarCollapsed} count={summary.ready} icon={CheckCircle2} onClick={() => selectTriage("ready")} title="Ready to Lodge" />
         </nav>
         <div className="sidebar-panel-spacer" />
-        <section className="sidebar-quick-action"><div className="sidebar-action-heading"><span className="sidebar-action-icon"><FilePlus2 aria-hidden="true" className="h-[17px] w-[17px]" /></span><div><p className="text-[11px] text-blue-100/75">SHIPMENT WORKFLOW</p><h2 className="text-sm font-semibold">Upload packet</h2></div></div><p className="mt-3 text-xs leading-5 text-blue-100/80">Create a shipment and add its source documents.</p><Button className="mt-4 w-full justify-center border border-white/15 bg-white text-[#1E2E68] hover:bg-blue-50" onClick={openNewShipment}><span className="text-lg leading-none">+</span> New Shipment Packet</Button></section>
-        <footer className="sidebar-user"><span className="sidebar-avatar">{session.user?.username.slice(0, 1).toUpperCase()}</span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{session.user?.username}</span><span className="block truncate text-[11px] text-blue-100/70">{session.active_workspace?.name ?? "Personal workspace"}</span></span><Button aria-label="Sign out" className="text-white hover:bg-white/10" onClick={logout} size="icon" title="Sign out" type="button" variant="ghost"><LogOut aria-hidden="true" className="h-4 w-4" /></Button></footer>
-      </section>}
+        <Button aria-label="Upload shipment packet" className={`sidebar-upload ${sidebarCollapsed ? "sidebar-upload-collapsed" : ""}`} onClick={openNewShipment} title={sidebarCollapsed ? "Upload shipment packet" : undefined} type="button" variant="ghost"><span className="sidebar-option-icon"><FilePlus2 aria-hidden="true" className="h-[18px] w-[18px]" /></span>{!sidebarCollapsed && <span>New Shipment Packet</span>}</Button>
+        <footer className={`sidebar-user ${sidebarCollapsed ? "sidebar-user-collapsed" : ""}`}><span className="sidebar-avatar">{session.user?.username.slice(0, 1).toUpperCase()}</span>{!sidebarCollapsed && <span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{session.user?.username}</span><span className="block truncate text-[10px] text-stone-500">{session.active_workspace?.name ?? "Personal workspace"}</span></span>}{!sidebarCollapsed && <Button aria-label="Sign out" className="text-stone-500 hover:bg-stone-100 hover:text-stone-900" onClick={logout} size="icon" title="Sign out" type="button" variant="ghost"><LogOut aria-hidden="true" className="h-4 w-4" /></Button>}</footer>
+        <Button aria-label={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"} className={`sidebar-toggle ${sidebarCollapsed ? "sidebar-toggle-collapsed" : ""}`} onClick={toggleSidebar} title={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"} type="button" variant="ghost"><span className="sidebar-option-icon"><ChevronsRight aria-hidden="true" className={`h-[18px] w-[18px] transition-transform ${sidebarCollapsed ? "" : "rotate-180"}`} /></span>{!sidebarCollapsed && <span>Collapse sidebar</span>}</Button>
+      </section>
     </aside>
 
     <div className={`app-main-content ${sidebarCollapsed ? "app-main-content-collapsed" : ""}`}>
@@ -300,6 +293,7 @@ export function ShipmentsPage({ session, onSessionChange }: {
           <TriageCard active={triage === "missing"} count={summary.missing} icon={FileWarning} onClick={() => { setTriage("missing"); setPage(1); }} title="Missing Paperwork" tone="tone-amber" />
           <TriageCard active={triage === "mismatches"} count={summary.mismatches} icon={AlertTriangle} onClick={() => { setTriage("mismatches"); setPage(1); }} title="Document Mismatches" tone="tone-red" />
           <TriageCard active={triage === "demurrage"} count={summary.demurrage} icon={CalendarClock} onClick={() => { setTriage("demurrage"); setPage(1); }} title="Demurrage Risk (< 48h)" tone="tone-indigo" />
+          <TriageCard active={triage === "ready"} count={summary.ready} icon={CheckCircle2} onClick={() => { setTriage("ready"); setPage(1); }} title="Ready to Lodge" tone="tone-green" />
         </section>
 
         {loadError && <div className="error-banner mb-4 flex items-center justify-between" role="alert"><span>{loadError}</span><Button onClick={refresh} size="small" variant="outline">Retry</Button></div>}

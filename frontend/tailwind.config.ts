@@ -5,13 +5,13 @@ export default {
   theme: {
     extend: {
       colors: {
-        ink: "#1e2e68",
-        paper: "#f4f6fa",
-        line: "#dbe2ee",
-        signal: "#2563eb",
+        ink: "#292524",
+        paper: "#fafaf9",
+        line: "#e7e5e4",
+        signal: "#4f46e5",
       },
       fontFamily: {
-        sans: ["Segoe UI", "Arial", "sans-serif"],
+        sans: ["Inter", "Geist", "Segoe UI", "Arial", "sans-serif"],
       },
     },
   },

@@ -2,8 +2,8 @@
 
 The customer-facing React UI currently lives in `frontend/` as a Vite
 application using React, TypeScript, Tailwind CSS, shadcn-style components,
-TanStack Query, and React PDF. It has an authenticated Control Tower and
-split-screen document audit. The existing Django server-rendered shipment
+and React PDF. It has an authenticated Control Tower and split-screen
+document audit. The existing Django server-rendered shipment
 workflow is documented in [[django-control-tower]]. A Next.js migration remains
 a future architecture step.
 
@@ -39,7 +39,8 @@ customs statuses.
 
 ## States and validation
 
-- Loading uses a fixed-column table skeleton.
+- Loading uses explicit operational status text and a spinner in the Control
+  Tower.
 - An empty API response offers the real create-and-upload flow.
 - API errors are shown with a retry action.
 - The upload form displays API validation errors and preserves a shipment
@@ -52,9 +53,29 @@ jumps the viewer to that page.
 
 The current Control Tower uses the authenticated shipment API for live
 exception counts, client filters, search, client-side pagination, CSV export,
-and packet creation/upload. The split-screen audit route uses the protected
-PDF stream and the field-review APIs. Document selection, zoom, page jump, and
+and packet creation/upload. Its five triage filters and sidebar counts are
+computed from authenticated shipment records. The warm stone/indigo shell has
+a persisted 225px/58px sidebar, workspace identity, and packet upload action.
+The split-screen audit route uses the protected PDF stream and field-review
+APIs. Clicking a source value jumps to its extracted page; the review panel
+offers source-value acceptance and reasoned overrides, persisted through the
+existing document field-review API. Document selection, zoom, page jump, and
 rotation are local viewer controls; review decisions are persisted by Django.
+
+## Current visual pass
+
+- Sign-in uses a centered 400px stone/indigo card with the existing real
+  register and login actions.
+- Control Tower uses five live triage cards, compact table rows, status pills,
+  real pagination, the existing client selector, CSV export, and packet drawer.
+- Sidebar collapse is persisted in local storage. Shipment filter buttons
+  remain usable in collapsed mode and on narrow screens.
+- Each discrepancy accept action records an audit reason and refreshes the
+  deterministic compliance result.
+- No simulator, landed-cost, milestones, export-pack, or billing controls are
+  shown because the required APIs and persisted workflows are not implemented.
+  The small HS lookup is not a complete approved tariff dataset and is not
+  exposed as a tariff search interface.
 
 ## Deferred workflows
 

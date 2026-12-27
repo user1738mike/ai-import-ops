@@ -55,7 +55,7 @@ export function App() {
 
   if (checkingSession) {
     return (
-      <main className="grid min-h-screen place-items-center bg-[#F4F6FA] text-slate-600">
+      <main className="grid min-h-screen place-items-center bg-[#FAFAF9] text-stone-600">
         <div className="flex items-center gap-2 text-sm" role="status">
           <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
           Loading your workspace
@@ -66,8 +66,8 @@ export function App() {
 
   if (sessionError) {
     return (
-      <main className="grid min-h-screen place-items-center bg-[#F4F6FA] p-6 text-slate-700">
-        <section className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+      <main className="grid min-h-screen place-items-center bg-[#FAFAF9] p-6 text-stone-700">
+        <section className="w-full max-w-md rounded-lg border border-stone-200 bg-white p-6 shadow-sm">
           <h1 className="text-base font-semibold">Could not check your session</h1>
           <p className="mt-2 text-sm text-slate-500">{sessionError}</p>
           <Button className="mt-5" onClick={refreshSession} type="button">Retry session check</Button>
@@ -102,7 +102,7 @@ export function App() {
         path="/shipments/:shipmentId/verify"
         element={
           session?.authenticated ? (
-            <Suspense fallback={<main aria-busy="true" className="min-h-screen bg-[#F4F6FA] p-8 text-sm text-slate-500" role="status">Loading document viewer…</main>}><ShipmentAuditPage /></Suspense>
+            <Suspense fallback={<main aria-busy="true" className="min-h-screen bg-[#FAFAF9] p-8 text-sm text-stone-500" role="status">Loading document viewer…</main>}><ShipmentAuditPage /></Suspense>
           ) : (
             <Navigate replace to="/login" />
           )
