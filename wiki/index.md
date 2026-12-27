@@ -12,7 +12,7 @@
 - [[document-review-and-live-compliance]]: tenant-scoped field confirmation, manual correction, discrepancy override, append-only reviewer audit, and live compliance checklist/readiness endpoints.
 - [[hs-lookup-and-landed-cost-calculator]]: six-digit HS taxonomy lookup and Decimal landed-cost chain (CIF, duty, excise, IDF, RDL, VAT, clearing fees).
 - [[extraction-adapter]]: pypdf page-text source, page-attributed regex finders, and invoice/packing-list adapters producing Block 1 schemas with per-field citations.
-- [[frontend]]: Vite React/TypeScript Control Tower with persisted compact sidebar, five real triage filters, sign-in, packet drawer, source-value discrepancy actions, and split-screen source audit; unsupported landed-cost, milestone, export-pack, simulator, and billing routes are withheld until their APIs and data sources exist.
+- [[frontend]]: Vite React/TypeScript Control Tower with grouped, persisted icon/off-canvas sidebar, five real triage filters, semantic count cards and exception/free-day pills, sign-in, packet drawer, source-value discrepancy actions, and split-screen source audit; unsupported landed-cost, milestone, export-pack, simulator, and billing routes are withheld until their APIs and data sources exist.
 - [[django-control-tower]]: current Django shipment operations shell, real-data dashboard filters/counts, CSV export, and workspace switching.
 
 ## Concepts

@@ -52,15 +52,21 @@ the split-screen source viewer; clicking a cited page in the audit controls
 jumps the viewer to that page.
 
 The current Control Tower uses the authenticated shipment API for live
-exception counts, client filters, search, client-side pagination, CSV export,
-and packet creation/upload. Its five triage filters and sidebar counts are
-computed from authenticated shipment records. The warm stone/indigo shell has
-a persisted 225px/58px sidebar, workspace identity, and packet upload action.
+exception counts, client, transport-mode, discharge-port, clearance-stage,
+search, client-side pagination, CSV export, and packet creation/upload. Its
+five triage filters and sidebar counts are computed from authenticated
+shipment records. The warm stone/indigo shell has a persisted 225px/48px
+sidebar, Operational and Workspace groups, a live Control Tower exception
+badge, workspace identity, and packet upload action. The mobile sidebar opens
+as a dismissible off-canvas panel. B/L and AWB values can be copied from the
+table, and verified rows expose the authenticated source-file route.
 The split-screen audit route uses the protected PDF stream and field-review
 APIs. Clicking a source value jumps to its extracted page; the review panel
 offers source-value acceptance and reasoned overrides, persisted through the
-existing document field-review API. Document selection, zoom, page jump, and
-rotation are local viewer controls; review decisions are persisted by Django.
+existing document field-review API. Document selection, zoom, page jump,
+rotation, source-page filters, keyboard field navigation, raw-file opening,
+and citation focus are local viewer controls; review decisions and the
+immutable field-review history are persisted by Django.
 
 ## Current visual pass
 
@@ -68,8 +74,11 @@ rotation are local viewer controls; review decisions are persisted by Django.
   register and login actions.
 - Control Tower uses five live triage cards, compact table rows, status pills,
   real pagination, the existing client selector, CSV export, and packet drawer.
-- Sidebar collapse is persisted in local storage. Shipment filter buttons
-  remain usable in collapsed mode and on narrow screens.
+- Sidebar collapse is persisted in local storage. Desktop icon buttons expose
+  tooltips; mobile navigation opens as a dismissible off-canvas panel.
+- Triage cards pair live monospaced counts with semantic status pills. The
+  shipment table includes exception breakdown, copyable B/L/AWB identifiers,
+  context-aware file actions, and free-day status pills.
 - Each discrepancy accept action records an audit reason and refreshes the
   deterministic compliance result.
 - No simulator, landed-cost, milestones, export-pack, or billing controls are

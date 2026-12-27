@@ -108,6 +108,7 @@ export function App() {
           )
         }
       />
+      {/* TODO: missing endpoints for simulator, billing, landed-cost, milestones, and export-entry-pack workflows. Keep these routes absent until their persisted APIs exist. */}
       <Route path="/" element={<Navigate replace to={session?.authenticated ? "/shipments" : "/login"} />} />
       <Route path="*" element={<Navigate replace to={session?.authenticated ? "/shipments" : "/login"} />} />
     </Routes>

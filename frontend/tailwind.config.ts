@@ -12,6 +12,7 @@ export default {
       },
       fontFamily: {
         sans: ["Inter", "Geist", "Segoe UI", "Arial", "sans-serif"],
+        mono: ["JetBrains Mono", "SFMono-Regular", "Menlo", "Consolas", "monospace"],
       },
     },
   },

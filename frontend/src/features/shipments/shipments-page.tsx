@@ -9,6 +9,7 @@ import {
   Building2,
   CalendarClock,
   CheckCircle2,
+  Check,
   ChevronsRight,
   ChevronLeft,
   ChevronRight,
@@ -18,6 +19,8 @@ import {
   LayoutDashboard,
   Loader2,
   LogOut,
+  Menu,
+  Copy,
   RefreshCw,
   Search,
 } from "lucide-react";
@@ -36,6 +39,7 @@ import {
 import type { DocumentType, ImporterClient, Session, Shipment } from "../../lib/types";
 import { readSidebarCollapsed, writeSidebarCollapsed } from "../../lib/sidebar-state";
 import { ShipmentPacketSheet } from "./shipment-packet-sheet";
+import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuButton } from "../../components/ui/sidebar";
 
 type Triage = "all" | "missing" | "mismatches" | "demurrage" | "ready";
 type Period = "all" | "week" | "month";
@@ -108,21 +112,12 @@ function LoadingTable() {
   return <div aria-busy="true" aria-label="Loading shipments" className="operational-loading" role="status"><Loader2 aria-hidden="true" className="h-4 w-4 animate-spin text-indigo-600" /><span>Fetching shipment compliance matrix…</span></div>;
 }
 
-function TriageCard({ title, count, icon: Icon, tone, active, onClick }: {
-  title: string; count: number; icon: typeof Boxes; tone: string; active: boolean; onClick: () => void;
+function TriageCard({ title, count, icon: Icon, tone, active, status, statusTone, onClick }: {
+  title: string; count: number; icon: typeof Boxes; tone: string; active: boolean; status: string; statusTone: string; onClick: () => void;
 }) {
   return <Button className={`triage-card ${active ? "triage-card-active" : ""}`} onClick={onClick} type="button" variant="ghost">
     <span className={`triage-icon ${tone}`}><Icon aria-hidden="true" className="h-[18px] w-[18px]" /></span>
-    <span className="min-w-0"><span className="block truncate text-[12px] font-medium text-slate-500">{title}</span><span className="mt-1 block tabular-nums text-[23px] font-semibold leading-none text-slate-900">{count.toLocaleString("en-KE")}</span></span>
-  </Button>;
-}
-
-function SidebarOption({ title, count, icon: Icon, active, collapsed, onClick }: {
-  title: string; count: number; icon: typeof Boxes; active: boolean; collapsed: boolean; onClick: () => void;
-}) {
-  return <Button aria-current={active ? "page" : undefined} aria-label={`Filter list by ${title.toLocaleLowerCase("en-KE")} (${count})`} className={`sidebar-option ${active ? "sidebar-option-active" : ""} ${collapsed ? "sidebar-option-collapsed" : ""}`} onClick={onClick} title={collapsed ? title : undefined} type="button" variant="ghost">
-    <span className="sidebar-option-icon"><Icon aria-hidden="true" className="h-[18px] w-[18px]" /></span>
-    {!collapsed && <><span className="sidebar-option-title">{title}</span>{count > 0 && <span className="sidebar-option-count">{count.toLocaleString("en-KE")}</span>}</>}
+    <span className="min-w-0"><span className="block truncate text-[11px] font-semibold uppercase tracking-wider text-stone-500">{title}</span><span className="mt-1 block font-mono text-[23px] font-semibold leading-none tabular-nums text-stone-900">{count.toLocaleString("en-KE")}</span><span className={`triage-status-pill ${statusTone}`}>{status}</span></span>
   </Button>;
 }
 
@@ -141,13 +136,19 @@ export function ShipmentsPage({ session, onSessionChange }: {
   const [selectedShipment, setSelectedShipment] = useState<Shipment | null>(null);
   const [drawerSession, setDrawerSession] = useState(0);
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [triage, setTriage] = useState<Triage>("all");
   const [period, setPeriod] = useState<Period>("all");
   const [clientFilter, setClientFilter] = useState("all");
+  const [modeFilter, setModeFilter] = useState("all");
+  const [portFilter, setPortFilter] = useState("all");
+  const [stageFilter, setStageFilter] = useState("all");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [exporting, setExporting] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [copiedBill, setCopiedBill] = useState<string | null>(null);
 
   function selectTriage(next: Triage) {
     setTriage(next);
@@ -176,6 +177,11 @@ export function ShipmentsPage({ session, onSessionChange }: {
   }, [reloadVersion]);
 
   useEffect(() => {
+    const timeout = window.setTimeout(() => setDebouncedQuery(query), 250);
+    return () => window.clearTimeout(timeout);
+  }, [query]);
+
+  useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -198,6 +204,12 @@ export function ShipmentsPage({ session, onSessionChange }: {
     ready: [...states.values()].filter((state) => state.ready).length,
   }), [activeShipments, states]);
 
+  const filterOptions = useMemo(() => ({
+    modes: [...new Set(activeShipments.map((shipment) => shipment.transport_mode).filter(Boolean))],
+    ports: [...new Set(activeShipments.map((shipment) => shipment.port_of_discharge).filter(Boolean))],
+    stages: [...new Set(activeShipments.map((shipment) => shipment.clearance_stage).filter(Boolean))],
+  }), [activeShipments]);
+
   const filtered = useMemo(() => {
     const today = new Date();
     const start = new Date(today);
@@ -205,16 +217,19 @@ export function ShipmentsPage({ session, onSessionChange }: {
     if (period === "month") start.setDate(1);
     return activeShipments.filter((shipment) => {
       const state = states.get(shipment.id)!;
-      if (!matchSearch(shipment, query.trim())) return false;
+      if (!matchSearch(shipment, debouncedQuery.trim())) return false;
       if (period !== "all" && new Date(shipment.created_at) < start) return false;
       if (clientFilter !== "all" && String(shipment.importer_client ?? "none") !== clientFilter) return false;
+      if (modeFilter !== "all" && shipment.transport_mode !== modeFilter) return false;
+      if (portFilter !== "all" && shipment.port_of_discharge !== portFilter) return false;
+      if (stageFilter !== "all" && shipment.clearance_stage !== stageFilter) return false;
       if (triage === "missing" && !state.missing) return false;
       if (triage === "mismatches" && !state.mismatchCount) return false;
       if (triage === "demurrage" && !state.demurrageRisk) return false;
       if (triage === "ready" && !state.ready) return false;
       return true;
     });
-  }, [activeShipments, clientFilter, period, query, states, triage]);
+  }, [activeShipments, clientFilter, debouncedQuery, modeFilter, period, portFilter, stageFilter, states, triage]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const visible = filtered.slice((page - 1) * pageSize, page * pageSize);
   const showingStart = filtered.length ? (page - 1) * pageSize + 1 : 0;
@@ -240,6 +255,10 @@ export function ShipmentsPage({ session, onSessionChange }: {
       if (query.trim()) params.set("q", query.trim());
       if (period !== "all") params.set("period", period);
       if (triage !== "all") params.set("triage", triage);
+      if (clientFilter !== "all") params.set("client", clientFilter);
+      if (modeFilter !== "all") params.set("transport_mode", modeFilter);
+      if (portFilter !== "all") params.set("port_of_discharge", portFilter);
+      if (stageFilter !== "all") params.set("clearance_stage", stageFilter);
       const blob = await exportShipmentsCsv(params);
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
@@ -251,30 +270,42 @@ export function ShipmentsPage({ session, onSessionChange }: {
     finally { setExporting(false); }
   }
 
+  async function copyBillOfLading(value: string) {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedBill(value);
+      window.setTimeout(() => setCopiedBill((current) => current === value ? null : current), 1500);
+    } catch {
+      setLoadError("Could not copy the B/L or AWB number.");
+    }
+  }
+
   return <div className="min-h-screen bg-[#FAFAF9] text-stone-900">
-    <aside className={`app-sidebar ${sidebarCollapsed ? "app-sidebar-collapsed" : ""}`}>
-      <section aria-label="METIS navigation" className="sidebar-panel">
+    <Sidebar collapsed={sidebarCollapsed} mobileOpen={mobileSidebarOpen}>
+      <SidebarContent>
         <header className="sidebar-title-section">
           <Link aria-label="METIS Control Tower" className="sidebar-mark" to="/shipments">M</Link>
           {!sidebarCollapsed && <div className="sidebar-workspace"><span className="block truncate text-xs font-semibold text-stone-900">{session.active_workspace?.name ?? "METIS Workspace"}</span><span className="block text-[10px] text-stone-500">Import operations</span></div>}
         </header>
-        <nav aria-label="Shipment views" className="sidebar-options">
-          <SidebarOption active={triage === "all"} collapsed={sidebarCollapsed} count={summary.active} icon={LayoutDashboard} onClick={() => selectTriage("all")} title="Control Tower" />
-          <SidebarOption active={triage === "missing"} collapsed={sidebarCollapsed} count={summary.missing} icon={FileWarning} onClick={() => selectTriage("missing")} title="Missing Paperwork" />
-          <SidebarOption active={triage === "mismatches"} collapsed={sidebarCollapsed} count={summary.mismatches} icon={AlertTriangle} onClick={() => selectTriage("mismatches")} title="Document Mismatches" />
-          <SidebarOption active={triage === "demurrage"} collapsed={sidebarCollapsed} count={summary.demurrage} icon={CalendarClock} onClick={() => selectTriage("demurrage")} title="Demurrage Risk" />
-          <SidebarOption active={triage === "ready"} collapsed={sidebarCollapsed} count={summary.ready} icon={CheckCircle2} onClick={() => selectTriage("ready")} title="Ready to Lodge" />
-        </nav>
-        <div className="sidebar-panel-spacer" />
+        <SidebarGroup><SidebarGroupLabel collapsed={sidebarCollapsed}>Operational</SidebarGroupLabel><SidebarMenu>
+          <SidebarMenuButton active={triage === "all"} badge={summary.exceptions} collapsed={sidebarCollapsed} icon={LayoutDashboard} label="Control Tower" onClick={() => { selectTriage("all"); setMobileSidebarOpen(false); }} />
+          <SidebarMenuButton active={triage === "missing"} badge={summary.missing} collapsed={sidebarCollapsed} icon={FileWarning} label="Missing Paperwork" onClick={() => { selectTriage("missing"); setMobileSidebarOpen(false); }} />
+          <SidebarMenuButton active={triage === "mismatches"} badge={summary.mismatches} collapsed={sidebarCollapsed} icon={AlertTriangle} label="Document Mismatches" onClick={() => { selectTriage("mismatches"); setMobileSidebarOpen(false); }} />
+          <SidebarMenuButton active={triage === "demurrage"} badge={summary.demurrage} collapsed={sidebarCollapsed} icon={CalendarClock} label="Demurrage Risk" onClick={() => { selectTriage("demurrage"); setMobileSidebarOpen(false); }} />
+          <SidebarMenuButton active={triage === "ready"} badge={summary.ready} collapsed={sidebarCollapsed} icon={CheckCircle2} label="Ready to Lodge" onClick={() => { selectTriage("ready"); setMobileSidebarOpen(false); }} />
+        </SidebarMenu></SidebarGroup>
         <Button aria-label="Upload shipment packet" className={`sidebar-upload ${sidebarCollapsed ? "sidebar-upload-collapsed" : ""}`} onClick={openNewShipment} title={sidebarCollapsed ? "Upload shipment packet" : undefined} type="button" variant="ghost"><span className="sidebar-option-icon"><FilePlus2 aria-hidden="true" className="h-[18px] w-[18px]" /></span>{!sidebarCollapsed && <span>New Shipment Packet</span>}</Button>
-        <footer className={`sidebar-user ${sidebarCollapsed ? "sidebar-user-collapsed" : ""}`}><span className="sidebar-avatar">{session.user?.username.slice(0, 1).toUpperCase()}</span>{!sidebarCollapsed && <span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{session.user?.username}</span><span className="block truncate text-[10px] text-stone-500">{session.active_workspace?.name ?? "Personal workspace"}</span></span>}{!sidebarCollapsed && <Button aria-label="Sign out" className="text-stone-500 hover:bg-stone-100 hover:text-stone-900" onClick={logout} size="icon" title="Sign out" type="button" variant="ghost"><LogOut aria-hidden="true" className="h-4 w-4" /></Button>}</footer>
+        <SidebarGroup><SidebarGroupLabel collapsed={sidebarCollapsed}>Workspace</SidebarGroupLabel><SidebarMenu><SidebarMenuButton collapsed={sidebarCollapsed} destructive icon={LogOut} label="Sign out" onClick={() => { void logout(); setMobileSidebarOpen(false); }} /></SidebarMenu></SidebarGroup>
+        <SidebarFooter><div className={`sidebar-user ${sidebarCollapsed ? "sidebar-user-collapsed" : ""}`}><span className="sidebar-avatar">{session.user?.username.slice(0, 1).toUpperCase()}</span>{!sidebarCollapsed && <span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold">{session.user?.username}</span><span className="block truncate text-[10px] text-stone-500">{session.active_workspace?.name ?? "Personal workspace"}</span></span>}</div></SidebarFooter>
         <Button aria-label={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"} className={`sidebar-toggle ${sidebarCollapsed ? "sidebar-toggle-collapsed" : ""}`} onClick={toggleSidebar} title={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"} type="button" variant="ghost"><span className="sidebar-option-icon"><ChevronsRight aria-hidden="true" className={`h-[18px] w-[18px] transition-transform ${sidebarCollapsed ? "" : "rotate-180"}`} /></span>{!sidebarCollapsed && <span>Collapse sidebar</span>}</Button>
-      </section>
-    </aside>
+      </SidebarContent>
+    </Sidebar>
+    {mobileSidebarOpen && <Button aria-label="Close navigation" className="sidebar-mobile-backdrop" onClick={() => setMobileSidebarOpen(false)} type="button" variant="ghost" />}
 
     <div className={`app-main-content ${sidebarCollapsed ? "app-main-content-collapsed" : ""}`}>
       <header className="app-topbar">
-        <div className="global-search-wrap"><Search aria-hidden="true" className="h-4 w-4 text-slate-400" /><Input aria-label="Search shipments" className="global-search-input" onChange={(event) => { setQuery(event.currentTarget.value); setPage(1); }} placeholder="Search Shipment Ref, B/L #, Invoice #, or Container #" ref={searchRef} type="search" value={query} /><kbd className="shortcut-badge">Ctrl K</kbd></div>
+        <div className="global-search-wrap"><Button aria-label="Open navigation" className="sidebar-mobile-trigger" onClick={() => setMobileSidebarOpen(true)} size="icon" type="button" variant="ghost"><Menu aria-hidden="true" className="h-4 w-4" /></Button><Search aria-hidden="true" className="h-4 w-4 text-slate-400" /><Input aria-label="Search shipments" className="global-search-input" onChange={(event) => { setQuery(event.currentTarget.value); setPage(1); }} placeholder="Search Shipment Ref, B/L #, Invoice #, or Container #" ref={searchRef} type="search" value={query} /><kbd className="shortcut-badge">Ctrl K</kbd></div>
         <div className="topbar-actions">
           <Select onValueChange={(value) => setPeriod(value as Period)} value={period}><SelectTrigger aria-label="Date period" className="period-trigger"><CalendarClock aria-hidden="true" className="h-4 w-4 text-slate-500" /><span>{period === "all" ? "All dates" : period === "week" ? "This week" : "This month"}</span></SelectTrigger><SelectContent><SelectItem value="all">All dates</SelectItem><SelectItem value="week">This week</SelectItem><SelectItem value="month">This month</SelectItem></SelectContent></Select>
           <span className="alert-indicator" title={`${summary.exceptions} unresolved shipments`}><Bell aria-hidden="true" className="h-[18px] w-[18px]" />{summary.exceptions > 0 && <span className="alert-count">{summary.exceptions}</span>}</span>
@@ -289,28 +320,28 @@ export function ShipmentsPage({ session, onSessionChange }: {
         </div>
 
         <section aria-label="Shipment triage filters" className="triage-grid">
-          <TriageCard active={triage === "all"} count={summary.active} icon={Boxes} onClick={() => { setTriage("all"); setPage(1); }} title="Active Shipments" tone="tone-blue" />
-          <TriageCard active={triage === "missing"} count={summary.missing} icon={FileWarning} onClick={() => { setTriage("missing"); setPage(1); }} title="Missing Paperwork" tone="tone-amber" />
-          <TriageCard active={triage === "mismatches"} count={summary.mismatches} icon={AlertTriangle} onClick={() => { setTriage("mismatches"); setPage(1); }} title="Document Mismatches" tone="tone-red" />
-          <TriageCard active={triage === "demurrage"} count={summary.demurrage} icon={CalendarClock} onClick={() => { setTriage("demurrage"); setPage(1); }} title="Demurrage Risk (< 48h)" tone="tone-indigo" />
-          <TriageCard active={triage === "ready"} count={summary.ready} icon={CheckCircle2} onClick={() => { setTriage("ready"); setPage(1); }} title="Ready to Lodge" tone="tone-green" />
+          <TriageCard active={triage === "all"} count={summary.active} icon={Boxes} onClick={() => { setTriage("all"); setPage(1); }} status="All active records" statusTone="pill-neutral" title="Active Shipments" tone="tone-blue" />
+          <TriageCard active={triage === "missing"} count={summary.missing} icon={FileWarning} onClick={() => { setTriage("missing"); setPage(1); }} status="Documents needed" statusTone="pill-amber" title="Missing Paperwork" tone="tone-amber" />
+          <TriageCard active={triage === "mismatches"} count={summary.mismatches} icon={AlertTriangle} onClick={() => { setTriage("mismatches"); setPage(1); }} status="Review required" statusTone="pill-red" title="Document Mismatches" tone="tone-red" />
+          <TriageCard active={triage === "demurrage"} count={summary.demurrage} icon={CalendarClock} onClick={() => { setTriage("demurrage"); setPage(1); }} status="Within 48 hours" statusTone="pill-amber" title="Demurrage Risk (< 48h)" tone="tone-indigo" />
+          <TriageCard active={triage === "ready"} count={summary.ready} icon={CheckCircle2} onClick={() => { setTriage("ready"); setPage(1); }} status="Verified for lodging" statusTone="pill-green" title="Ready to Lodge" tone="tone-green" />
         </section>
 
         {loadError && <div className="error-banner mb-4 flex items-center justify-between" role="alert"><span>{loadError}</span><Button onClick={refresh} size="small" variant="outline">Retry</Button></div>}
         <section aria-labelledby="active-shipments-heading" className="workspace-panel">
-          <div className="table-card-heading"><div><h2 id="active-shipments-heading">Active Shipments</h2><p>{filtered.length.toLocaleString("en-KE")} shipments match the current filters</p></div><div className="table-card-actions"><Button className={triage === "ready" ? "bg-green-50 text-green-800" : "text-slate-600"} onClick={() => { setTriage(triage === "ready" ? "all" : "ready"); setPage(1); }} size="small" variant="ghost"><CheckCircle2 aria-hidden="true" className="h-4 w-4" />Ready to Lodge <span className="tabular-nums">{summary.ready}</span></Button><Select onValueChange={(value) => { setClientFilter(value); setPage(1); }} value={clientFilter}><SelectTrigger aria-label="Filter by client" className="client-trigger"><Building2 aria-hidden="true" className="h-4 w-4 text-slate-500" /><span>{clientFilter === "all" ? "All clients" : clients.find((item) => String(item.id) === clientFilter)?.name ?? "All clients"}</span></SelectTrigger><SelectContent><SelectItem value="all">All clients</SelectItem>{clients.map((client) => <SelectItem key={client.id} value={String(client.id)}>{client.name}</SelectItem>)}</SelectContent></Select><Button disabled={exporting} onClick={() => void exportRows()} variant="outline"><ArrowDownToLine aria-hidden="true" className="h-4 w-4" />{exporting ? "Exporting…" : "Export CSV"}</Button></div></div>
+          <div className="table-card-heading"><div><h2 id="active-shipments-heading">Active Shipments</h2><p>{filtered.length.toLocaleString("en-KE")} shipments match the current filters</p></div><div className="table-card-actions"><Button className={triage === "ready" ? "bg-green-50 text-green-800" : "text-slate-600"} onClick={() => { setTriage(triage === "ready" ? "all" : "ready"); setPage(1); }} size="small" variant="ghost"><CheckCircle2 aria-hidden="true" className="h-4 w-4" />Ready to Lodge <span className="tabular-nums">{summary.ready}</span></Button><Select onValueChange={(value) => { setClientFilter(value); setPage(1); }} value={clientFilter}><SelectTrigger aria-label="Filter by client" className="client-trigger"><Building2 aria-hidden="true" className="h-4 w-4 text-slate-500" /><span>{clientFilter === "all" ? "All clients" : clients.find((item) => String(item.id) === clientFilter)?.name ?? "All clients"}</span></SelectTrigger><SelectContent><SelectItem value="all">All clients</SelectItem>{clients.map((client) => <SelectItem key={client.id} value={String(client.id)}>{client.name}</SelectItem>)}</SelectContent></Select><Select onValueChange={(value) => { setModeFilter(value); setPage(1); }} value={modeFilter}><SelectTrigger aria-label="Filter by transport mode" className="filter-trigger"><span>{modeFilter === "all" ? "All modes" : modeFilter.toUpperCase()}</span></SelectTrigger><SelectContent><SelectItem value="all">All modes</SelectItem>{filterOptions.modes.map((mode) => <SelectItem key={mode} value={mode}>{mode.toUpperCase()}</SelectItem>)}</SelectContent></Select><Select onValueChange={(value) => { setPortFilter(value); setPage(1); }} value={portFilter}><SelectTrigger aria-label="Filter by port of discharge" className="filter-trigger"><span>{portFilter === "all" ? "All PODs" : portFilter}</span></SelectTrigger><SelectContent><SelectItem value="all">All PODs</SelectItem>{filterOptions.ports.map((port) => <SelectItem key={port} value={port}>{port}</SelectItem>)}</SelectContent></Select><Select onValueChange={(value) => { setStageFilter(value); setPage(1); }} value={stageFilter}><SelectTrigger aria-label="Filter by clearance stage" className="filter-trigger"><span>{stageFilter === "all" ? "All stages" : stageLabels[stageFilter] ?? stageFilter}</span></SelectTrigger><SelectContent><SelectItem value="all">All stages</SelectItem>{filterOptions.stages.map((stage) => <SelectItem key={stage} value={stage}>{stageLabels[stage] ?? stage}</SelectItem>)}</SelectContent></Select><Button disabled={exporting} onClick={() => void exportRows()} variant="outline"><ArrowDownToLine aria-hidden="true" className="h-4 w-4" />{exporting ? "Exporting…" : "Export CSV"}</Button></div></div>
 
-          {loading && shipments === null ? <LoadingTable /> : shipments !== null && visible.length === 0 ? <div className="empty-state"><div className="empty-state-icon"><CircleHelp aria-hidden="true" className="h-5 w-5" /></div><h3 className="mt-4 text-base font-semibold">{shipments.length ? "No shipments match these filters" : "No shipments uploaded yet"}</h3><p className="mt-1 max-w-sm text-sm text-slate-500">{shipments.length ? "Clear or change a filter to see matching records." : "Create a shipment record and attach its first PDF document."}</p>{shipments.length === 0 && <Button className="mt-5" onClick={openNewShipment}><FilePlus2 aria-hidden="true" className="h-4 w-4" />Create shipment packet</Button>}</div> : shipments !== null ? <div className="table-scroll"><Table aria-label="Active shipments" className="shipment-table"><TableHeader><TableRow><TableHead>Shipment ID</TableHead><TableHead>Importer / Client</TableHead><TableHead>B/L or AWB #</TableHead><TableHead>Route (POL → POD)</TableHead><TableHead>Clearance Stage</TableHead><TableHead>Free Days / ATA</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader><TableBody>{visible.map((shipment) => {
+          {loading && shipments === null ? <LoadingTable /> : shipments !== null && visible.length === 0 ? <div className="empty-state"><div className="empty-state-icon"><CircleHelp aria-hidden="true" className="h-5 w-5" /></div><h3 className="mt-4 text-base font-semibold">{shipments.length ? "No shipments match these filters" : "No shipments uploaded yet"}</h3><p className="mt-1 max-w-sm text-sm text-slate-500">{shipments.length ? "Clear or change a filter to see matching records." : "Create a shipment record and attach its first PDF document."}</p>{shipments.length === 0 && <Button className="mt-5" onClick={openNewShipment}><FilePlus2 aria-hidden="true" className="h-4 w-4" />Create shipment packet</Button>}</div> : shipments !== null ? <div className="table-scroll"><Table aria-label="Active shipments" className="shipment-table"><TableHeader><TableRow><TableHead>Shipment ID</TableHead><TableHead>Importer / Client</TableHead><TableHead>B/L or AWB #</TableHead><TableHead>Route (POL → POD)</TableHead><TableHead>Clearance Stage</TableHead><TableHead>Audit Exceptions</TableHead><TableHead>Free Days / ATA</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader><TableBody>{visible.map((shipment) => {
             const state = states.get(shipment.id)!;
             const stageClass = shipment.clearance_stage === "verified" ? "semantic-ready" : ["entry_lodged", "duties_paid", "customs_release"].includes(shipment.clearance_stage) ? "semantic-transit" : state.mismatchCount ? "semantic-critical" : state.missing ? "semantic-warning" : "semantic-neutral";
             return <TableRow key={shipment.id}>
               <TableCell><Link className="shipment-id" to={`/shipments/${shipment.id}/verify`}>{shipment.reference}<ArrowRight aria-hidden="true" className="h-3.5 w-3.5" /></Link><span className="mt-1 block text-[11px] text-slate-400">ID <span className="tabular-nums">{shipment.id}</span></span></TableCell>
               <TableCell><div className="max-w-[190px] truncate font-medium text-slate-800">{clients.find((client) => client.id === shipment.importer_client)?.name ?? shipment.importer_name}</div><span className="text-[11px] text-slate-400">{shipment.transport_mode ? shipment.transport_mode.toUpperCase() : "Transport not set"}</span></TableCell>
-              <TableCell><span className="data-mono">{shipment.bill_or_awb_number || "—"}</span></TableCell>
+              <TableCell>{shipment.bill_or_awb_number ? <span className="flex items-center gap-1"><span className="data-mono">{shipment.bill_or_awb_number}</span><Button aria-label={`Copy ${shipment.bill_or_awb_number}`} className="h-7 w-7 text-stone-400 hover:text-indigo-600" onClick={() => void copyBillOfLading(shipment.bill_or_awb_number)} size="icon" type="button" variant="ghost">{copiedBill === shipment.bill_or_awb_number ? <Check aria-hidden="true" className="h-3.5 w-3.5 text-emerald-600" /> : <Copy aria-hidden="true" className="h-3.5 w-3.5" />}</Button></span> : <span className="data-mono">—</span>}</TableCell>
               <TableCell><span className="data-mono">{shipment.port_of_loading || "—"}</span><span className="mx-2 text-slate-300">→</span><span className="data-mono">{shipment.port_of_discharge || "—"}</span></TableCell>
               <TableCell><span className={`semantic-pill ${stageClass}`}>{stageLabels[shipment.clearance_stage] ?? shipment.clearance_stage}</span></TableCell>
-              <TableCell>{state.freeDaysRemaining === null ? <span className="text-xs text-slate-400">{shipment.ata_date ? `ATA ${shipment.ata_date}` : "ATA not set"}</span> : <><span className={`block tabular-nums text-sm font-semibold ${state.daysOverdue ? "text-red-700" : state.demurrageRisk ? "text-amber-700" : "text-slate-800"}`}>{state.daysOverdue ? `${state.daysOverdue} days overdue` : `${state.freeDaysRemaining} days left`}</span><span className="text-[11px] text-slate-400">ATA {shipment.ata_date}</span></>}</TableCell>
-              <TableCell><div className="flex justify-end gap-1"><Button className="h-8 px-2.5 text-xs" onClick={() => navigate(`/shipments/${shipment.id}/verify`)} size="small" variant="ghost">Verify Docs</Button><Button aria-label={`Upload document to ${shipment.reference}`} onClick={() => openUpload(shipment)} size="small" variant="outline"><FilePlus2 aria-hidden="true" className="h-3.5 w-3.5" />Upload</Button></div></TableCell>
+              <TableCell><div className="flex max-w-[190px] flex-wrap gap-1">{state.mismatchCount > 0 && <span className="semantic-pill semantic-critical">{state.mismatchCount} Mismatch{state.mismatchCount === 1 ? "" : "es"}</span>}{state.missing && <span className="semantic-pill semantic-warning">Missing docs</span>}{state.ready && <span className="semantic-pill semantic-ready">Verified / Ready</span>}{!state.missing && state.mismatchCount === 0 && !state.ready && <span className={`semantic-pill ${shipment.latest_check ? "semantic-critical" : "semantic-neutral"}`}>{shipment.latest_check ? "Review needed" : "Not checked"}</span>}</div></TableCell><TableCell>{state.freeDaysRemaining === null ? <span className="text-xs text-slate-400">{shipment.ata_date ? `ATA ${shipment.ata_date}` : "ATA not set"}</span> : <><span className={`semantic-pill data-mono ${state.daysOverdue || state.freeDaysRemaining === 0 ? "semantic-critical" : state.freeDaysRemaining <= 3 ? "semantic-warning" : "semantic-ready"}`}>{state.daysOverdue ? `Overdue +${state.daysOverdue}d` : `${state.freeDaysRemaining}d free left`}</span><span className="text-[11px] text-slate-400">ATA {shipment.ata_date}</span></>}</TableCell>
+              <TableCell><div className="flex justify-end gap-1">{state.ready && shipment.documents[0] ? <a className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-white px-2.5 text-xs font-semibold text-ink transition-colors hover:bg-paper" href={`/api/documents/${shipment.documents[0].id}/file/`} rel="noreferrer" target="_blank">Open File</a> : <Button className="h-8 px-2.5 text-xs" onClick={() => navigate(`/shipments/${shipment.id}/verify`)} size="small" variant="ghost">Verify Docs</Button>}<Button aria-label={`Upload document to ${shipment.reference}`} onClick={() => openUpload(shipment)} size="small" variant="outline"><FilePlus2 aria-hidden="true" className="h-3.5 w-3.5" />Upload</Button></div></TableCell>
             </TableRow>;
           })}</TableBody></Table></div> : null}
 
