@@ -83,6 +83,20 @@ export function AccountMenu({
       onAccountChange={(account) => onSwitchWorkspace(Number(account.id))}
       onSignOut={onSignOut}
       signOutDisabled={signingOut || session.user === null}
+      triggerExtra={
+        compact ? (
+          <span className="flex min-w-0 flex-col group-data-[collapsible=icon]:hidden">
+            <span className="truncate text-[12px] font-semibold tracking-tight text-stone-900">
+              {session.user?.username ?? "Signed in"}
+            </span>
+            <span className="truncate font-mono text-[10px] tabular-nums text-stone-500">
+              {[session.active_workspace?.role, session.active_workspace?.name]
+                .filter(Boolean)
+                .join(" · ") || "No workspace"}
+            </span>
+          </span>
+        ) : undefined
+      }
       {...(compact
         ? { title: `${session.user?.username ?? "Signed in"} · ${session.active_workspace?.name ?? "No workspace"}` }
         : {})}

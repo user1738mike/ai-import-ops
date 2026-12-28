@@ -120,6 +120,11 @@ interface ProfileDropdownProps extends Omit<HTMLAttributes<HTMLDivElement>, "onC
    * such as the collapsed rail, where the 240px identity card cannot fit.
    */
   compact?: boolean;
+  /**
+   * Extra content inside the compact trigger, beside the avatar. The host owns
+   * its visibility, so the rail can hide a name when it collapses to icons.
+   */
+  triggerExtra?: ReactNode;
 }
 
 const STATUSES: {
@@ -665,6 +670,7 @@ export default function ProfileDropdown({
   holdDuration = 1200,
   signOutDisabled = false,
   compact = false,
+  triggerExtra,
   className,
   ...props
 }: ProfileDropdownProps) {
@@ -985,6 +991,9 @@ export default function ProfileDropdown({
             </>
           )}
         </span>
+        {compact && triggerExtra ? (
+          <span className="min-w-0 flex-1 text-left">{triggerExtra}</span>
+        ) : null}
         <ChevronsUpDown
           aria-hidden="true"
           className={cn(

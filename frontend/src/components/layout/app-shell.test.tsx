@@ -222,9 +222,11 @@ describe("AppShell", () => {
     const footer = document.querySelector<HTMLElement>('[data-sidebar="footer"]');
     expect(footer).not.toBeNull();
     const trigger = within(footer!).getByRole("button", { name: "Open profile menu" });
-    // Compact trigger: initials only, so it fits the 48px icon rail.
+    // Initials on the avatar, with the name and role beside it for the expanded
+    // rail — the rail hides that block itself when it collapses to icons.
     expect(within(trigger).getAllByText("W").length).toBeGreaterThan(0);
-    expect(within(trigger).queryByText("wafula")).toBeNull();
+    expect(within(trigger).getByText("wafula")).toBeInTheDocument();
+    expect(within(trigger).getByText("Nairobi Retail")).toBeInTheDocument();
 
     await user.click(trigger);
     const menu = await screen.findByRole("menu", { name: /Account menu for wafula/ });
