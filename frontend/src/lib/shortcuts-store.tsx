@@ -26,14 +26,20 @@ export interface ShortcutBinding {
   scope?: string;
 }
 
-/** The queue bindings the overlay documents. Implemented in the queue, not here. */
+/**
+ * What the overlay documents — and only what is wired.
+ *
+ * The queue implements J/K/Enter/O/E/P (see `features/queue/queue-page.tsx`);
+ * the workbench implements J/K/Enter over the field list. A binding is listed
+ * here only once a real keypress does something, which is why there is no "U"
+ * for sharing a client link: the portal endpoint it needs does not exist yet.
+ */
 export const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
-  { keys: "J / K", action: "Move down / up the queue" },
-  { keys: "Enter", action: "Accept the recommended document" },
-  { keys: "E", action: "Edit the disputed field" },
-  { keys: "O", action: "Override with a written reason" },
-  { keys: "P", action: "Run KRA pre-flight" },
-  { keys: "U", action: "Share the client link" },
+  { keys: "J / K", action: "Move down / up the queue, or through fields", scope: "queue" },
+  { keys: "Enter", action: "Open the selected row (workbench: accept the field)", scope: "queue" },
+  { keys: "O", action: "Open the selected shipment file", scope: "queue" },
+  { keys: "E", action: "Download the customs entry CSV", scope: "queue" },
+  { keys: "P", action: "Run the document audit", scope: "queue" },
   { keys: "Ctrl / ⌘ + K", action: "Search shipments", scope: "everywhere" },
   { keys: "?", action: "Show this list", scope: "everywhere" },
 ];

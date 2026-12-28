@@ -17,6 +17,7 @@
 - [[control-tower-triage-and-intake]]: server-side triage (mandatory packet per mode, free-day countdown, unresolved findings, readiness), the `summary`/`export`/`ingest` endpoints, the paged list envelope, and the `motion` shell with its `225px`/`58px` rail, 48px header, `Ctrl K` search, and intake drawer.
 - [[django-control-tower]]: current Django shipment operations shell, real-data dashboard filters/counts, CSV export, and workspace switching.
 - [[inbox-ingest-and-auto-created-shipments]]: Phase 1 — in-app inbox as the landing screen: forwarding webhook and IMAP ingest, per-attachment classification with stored confidence, matching by B/L/container/invoice/importer, review-flagged auto-created shipments, and the clerk's three ways to empty the queue.
+- [[queue-prioritisation-and-worklist]]: Phase 2 — the ranked worklist: the money/clock/paperwork scoring with its caps, the five urgency bands, demurrage priced only where a rate exists, `GET /api/shipments/queue/`, the `/queue` screen with its J/K/Enter/O/E/P key map, and the row drawer's real actions.
 
 ## Concepts
 

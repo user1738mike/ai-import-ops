@@ -13,6 +13,8 @@ import type {
   InboxMessage,
   InboxSettings,
   LandedCostResponse,
+  QueueResponse,
+  QueueUrgency,
   MeResponse,
   MilestonePayload,
   QuoteConversionResponse,
@@ -102,9 +104,12 @@ export interface ShipmentListParams {
   page_size?: number;
 }
 
-function toQuery(params: ShipmentListParams): URLSearchParams {
+type QueryValues = Record<string, string | number | boolean | null | undefined>;
+
+/** Any params object with scalar values; the list and the queue both use it. */
+function toQuery(params: object): URLSearchParams {
   const query = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
+  for (const [key, value] of Object.entries(params) as [string, QueryValues[string]][]) {
     if (value === undefined || value === null || value === "" || value === "all") continue;
     query.set(key, String(value));
   }
@@ -132,6 +137,20 @@ export function getShipmentSummary(
 /** Distinct ports, modes, and stages that actually occur in this workspace. */
 export function getShipmentFacets(signal?: AbortSignal): Promise<ShipmentFacets> {
   return request<ShipmentFacets>("/api/shipments/facets/", { signal });
+}
+
+/**
+ * The worklist, already ordered by the server. No pagination on purpose: the
+ * list is bounded by how many files are actually in the clearing process, and a
+ * worklist that pages hides work.
+ */
+export function getQueue(
+  params: { urgency?: QueueUrgency | "" } = {},
+  signal?: AbortSignal,
+): Promise<QueueResponse> {
+  const query = toQuery(params);
+  const suffix = query.size ? `?${query.toString()}` : "";
+  return request<QueueResponse>(`/api/shipments/queue/${suffix}`, { signal });
 }
 
 export function getShipment(id: number, signal?: AbortSignal): Promise<Shipment> {

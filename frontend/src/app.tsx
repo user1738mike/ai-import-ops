@@ -75,6 +75,15 @@ const ImporterClientsPage = lazy(() =>
     "importer clients",
   ),
 );
+const QueuePage = lazy(() =>
+  loadRoute(
+    () =>
+      import("./features/queue/queue-page").then((module) => ({
+        default: module.QueuePage,
+      })),
+    "queue",
+  ),
+);
 const InboxPage = lazy(() =>
   loadRoute(
     () =>
@@ -245,6 +254,19 @@ export function App() {
             session={activeSession}
           >
             <InboxPage />
+          </ShellRoute>
+        }
+      />
+
+      <Route
+        path="/queue"
+        element={
+          <ShellRoute
+            onSessionChange={setSession}
+            screen="Queue"
+            session={activeSession}
+          >
+            <QueuePage />
           </ShellRoute>
         }
       />

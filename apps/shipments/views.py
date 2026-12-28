@@ -23,6 +23,7 @@ from apps.shipments.serializers import (
     CheckRunRequestSerializer,
     CheckRunSerializer,
     DemurrageSettingsInputSerializer,
+    QueueRowSerializer,
     ShipmentIngestSerializer,
     ShipmentSerializer,
     StageAdvanceInputSerializer,
@@ -47,6 +48,7 @@ from apps.shipments.services.milestones import (
     milestone_payload,
 )
 from apps.shipments.services.orchestration import run_check_for_shipment
+from apps.shipments.services.queue import active_shipments, build_queue, summarise
 from apps.shipments.services.references import next_shipment_reference
 
 
@@ -187,6 +189,29 @@ class CheckRunView(APIView):
         return Response(
             CheckRunSerializer(check_run).data,
             status=status.HTTP_201_CREATED,
+        )
+
+
+class ShipmentQueueView(APIView):
+    """The worklist: active shipments ordered by money, clock, and paperwork.
+
+    Deliberately unpaged and unfiltered. A clerk works a bounded list, and both
+    a page boundary and a server-side band filter would let the header counts
+    disagree with the rows underneath them. The UI bands the same ranked list it
+    was given, so what you see and what you count are the same objects.
+    """
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(responses={status.HTTP_200_OK: dict}, tags=["Shipments"])
+    def get(self, request):
+        rows = build_queue(active_shipments(shipments_for_request(request)))
+        return Response(
+            {
+                "rows": QueueRowSerializer(rows, many=True).data,
+                "summary": summarise(rows),
+                "generated_at": timezone.now(),
+            }
         )
 
 

@@ -640,3 +640,49 @@ export interface InboxSettings {
   imap_configured: boolean;
   last_ingested_at: string | null;
 }
+
+/* ------------------------------------------------------------------ queue -- */
+
+export type QueueUrgency = "overdue" | "demurrage" | "blocked" | "ready" | "in_flight";
+
+export interface QueueRow {
+  shipment_id: number;
+  reference: string;
+  importer_name: string;
+  bill_or_awb_number: string;
+  transport_mode: TransportMode;
+  port_of_discharge: string;
+  clearance_stage: ClearanceStage;
+  clearance_stage_label: string;
+  ata_date: string | null;
+  free_days_allowed: number | null;
+  free_days_remaining: number | null;
+  days_overdue: number;
+  /** Money is a string so no float ever touches a rate or an accrual. */
+  daily_demurrage_rate: string | null;
+  demurrage_amount: string | null;
+  demurrage_currency: string | null;
+  missing_document_types: DocumentType[];
+  unresolved_findings: number;
+  unresolved_mismatches: number;
+  has_check: boolean;
+  ready_to_lodge: boolean;
+  urgency: QueueUrgency;
+  urgency_label: string;
+  score: number;
+  reasons: string[];
+}
+
+export interface QueueSummary {
+  total: number;
+  by_urgency: Record<QueueUrgency, number>;
+  /** Only what an explicit daily rate can price. */
+  exposure: { currency: string; amount: string }[];
+  unpriced_overdue: number;
+}
+
+export interface QueueResponse {
+  rows: QueueRow[];
+  summary: QueueSummary;
+  generated_at: string;
+}
