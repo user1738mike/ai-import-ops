@@ -4,6 +4,8 @@ import { Document as PdfDocument, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 
+import { PdfViewerBoundary } from "./pdf-viewer-boundary";
+
 /**
  * The source-document renderer, isolated behind a lazy boundary.
  *
@@ -45,26 +47,28 @@ export default function SourcePdf({
   const file = useMemo(() => ({ url, withCredentials: true }), [url]);
 
   return (
-    <PdfDocument
-      file={file}
-      loading={
-        <p className="flex items-center gap-2 p-6 text-[12px] text-stone-600" role="status">
-          <Loader2 aria-hidden="true" className="size-4 animate-spin text-indigo-600" />
-          Rendering source PDF…
-        </p>
-      }
-      onLoadError={(pdfError) => onError(pdfError.message)}
-      onLoadSuccess={({ numPages }) => onDocumentLoaded(numPages)}
-      options={{ withCredentials: true }}
-    >
-      <Page
-        pageNumber={page}
-        renderAnnotationLayer
-        renderTextLayer
-        rotate={rotate}
-        scale={width ? undefined : scale}
-        width={width}
-      />
-    </PdfDocument>
+    <PdfViewerBoundary onViewerError={onError}>
+      <PdfDocument
+        file={file}
+        loading={
+          <p className="flex items-center gap-2 p-6 text-[12px] text-stone-600" role="status">
+            <Loader2 aria-hidden="true" className="size-4 animate-spin text-indigo-600" />
+            Rendering source PDF…
+          </p>
+        }
+        onLoadError={(pdfError) => onError(pdfError.message)}
+        onLoadSuccess={({ numPages }) => onDocumentLoaded(numPages)}
+        options={{ withCredentials: true }}
+      >
+        <Page
+          pageNumber={page}
+          renderAnnotationLayer
+          renderTextLayer
+          rotate={rotate}
+          scale={width ? undefined : scale}
+          width={width}
+        />
+      </PdfDocument>
+    </PdfViewerBoundary>
   );
 }
