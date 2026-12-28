@@ -14,13 +14,11 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
-import { Document as PdfDocument, Page, pdfjs } from "react-pdf";
-import "react-pdf/dist/Page/AnnotationLayer.css";
-import "react-pdf/dist/Page/TextLayer.css";
 
 import { Mono } from "../../components/data/mono";
+import { RouteBoundary, loadRoute } from "../../components/layout/route-boundary";
 import { StatusPill, type PillTone } from "../../components/data/status-pill";
 import {
   Accordion,
@@ -38,10 +36,11 @@ import type { Discrepancy, FieldVerification, ShipmentDocument } from "../../lib
 import { documentTypeLabel, formatTimestamp } from "../../lib/utils";
 import type { ShipmentFileContext } from "./shipment-file-shell";
 
-pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-  "pdfjs-dist/build/pdf.worker.min.mjs",
-  import.meta.url,
-).toString();
+// pdf.js arrives on demand: a viewer that cannot start must not take the
+// audit screen with it (see components/pdf/source-pdf.tsx).
+const SourcePdf = lazy(() =>
+  loadRoute(() => import("../../components/pdf/source-pdf"), "PDF viewer"),
+);
 
 type FieldFilter = "all" | "needs_review" | "unconfirmed" | "manual";
 
@@ -177,6 +176,11 @@ export function VerifyPage() {
       setPage(pageNumber);
       setPinned({ field: fieldName, page: pageNumber });
     }
+  }, []);
+
+  const handleDocumentLoaded = useCallback((numPages: number) => {
+    setPageCount(numPages);
+    setPage((value) => Math.min(value, numPages));
   }, []);
 
   const confirmField = useCallback(async (fieldName: string) => {
@@ -499,31 +503,37 @@ export function VerifyPage() {
               </div>
             ) : null}
 
-            <div className="pdf-canvas flex flex-1 justify-center overflow-auto bg-stone-200/70 p-4" ref={canvasRef}>
-              <PdfDocument
-                file={{ url: `/api/documents/${selectedDocument.id}/file/` }}
-                loading={
-                  <p className="flex items-center gap-2 p-6 text-[12px] text-stone-600" role="status">
-                    <Loader2 aria-hidden="true" className="size-4 animate-spin text-indigo-600" />
-                    Rendering source PDF…
-                  </p>
-                }
-                onLoadError={(pdfError) => setError(pdfError.message)}
-                onLoadSuccess={({ numPages }) => {
-                  setPageCount(numPages);
-                  setPage((value) => Math.min(value, numPages));
-                }}
-                options={{ withCredentials: true }}
+            <div
+              className="pdf-canvas flex flex-1 justify-center overflow-auto bg-stone-200/70 p-4"
+              ref={canvasRef}
+            >
+              <RouteBoundary
+                childrenUrl={`/api/documents/${selectedDocument.id}/file/`}
+                screen="PDF viewer"
+                variant="pane"
               >
-                <Page
-                  pageNumber={page}
-                  renderAnnotationLayer
-                  renderTextLayer
-                  rotate={rotation}
-                  scale={fitWidth ? undefined : zoom}
-                  width={fitWidth ?? undefined}
-                />
-              </PdfDocument>
+                <Suspense
+                  fallback={
+                    <p
+                      className="flex items-center gap-2 p-6 text-[12px] text-stone-600"
+                      role="status"
+                    >
+                      <Loader2 aria-hidden="true" className="size-4 animate-spin text-indigo-600" />
+                      Preparing the PDF viewer…
+                    </p>
+                  }
+                >
+                  <SourcePdf
+                    onDocumentLoaded={handleDocumentLoaded}
+                    onError={(message) => setError(message)}
+                    page={page}
+                    rotate={rotation}
+                    scale={zoom}
+                    url={`/api/documents/${selectedDocument.id}/file/`}
+                    width={fitWidth ?? undefined}
+                  />
+                </Suspense>
+              </RouteBoundary>
             </div>
           </>
         ) : (
