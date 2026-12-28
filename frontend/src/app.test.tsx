@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
@@ -104,10 +105,12 @@ const compliance = {
 
 function renderAt(path: string) {
   return render(
-    <MemoryRouter initialEntries={[path]}>
-      {/* Imported lazily so the api mock is registered first. */}
-      <AppUnderTest />
-    </MemoryRouter>,
+    <StrictMode>
+      <MemoryRouter initialEntries={[path]}>
+        {/* Imported lazily so the api mock is registered first. */}
+        <AppUnderTest />
+      </MemoryRouter>
+    </StrictMode>,
   );
 }
 
@@ -133,7 +136,9 @@ beforeEach(async () => {
     filters: {},
     generated_at: "2026-12-27T08:00:00Z",
   });
-  apiMocks.getShipment.mockResolvedValue(shipment);
+  apiMocks.getShipment.mockImplementation(
+    () => new Promise((resolve) => setTimeout(() => resolve(shipment), 10)),
+  );
   apiMocks.getComplianceStatus.mockResolvedValue(compliance);
   apiMocks.getLandedCost.mockResolvedValue({ valuation: null });
   const { App } = await import("./app");
@@ -148,6 +153,15 @@ describe("deep links", () => {
     expect(screen.getAllByText(/SHP-2026-0417/).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Manual Entries" })).toBeInTheDocument();
     expect(apiMocks.getShipment).toHaveBeenCalledWith(2, expect.anything());
+  });
+
+  it("says so instead of blanking when the packet does not come back", async () => {
+    // The API answered, but with no packet: the shell used to render nothing.
+    apiMocks.getShipment.mockResolvedValue(null);
+    renderAt("/shipments/2/verify");
+
+    expect(await screen.findByText("Shipment file unavailable")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
   });
 
   it("remembers the deep link across a sign-in", async () => {
