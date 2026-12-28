@@ -1,18 +1,47 @@
 "use client";
 
 /**
- * Adapted from Kokonut UI "profile-dropdown" v2.0.0 (MIT, @dorianbaffier,
- * https://kokonutui.com). Kept: the trigger-to-panel morph (clip-path driven by
- * motion values), the spring timings, roving focus with arrow/Home/End keys,
- * Escape closing with focus restored to the trigger, outside-press close and
- * hover-focus sync. Changed for ACD Clearance OS: identity arrives as props
- * instead of demo accounts, one account with no switcher page, no theme row, no
- * presence dots, no remote avatar service (a DiceBear face would ship the user's
- * name to a third party), no hold-to-sign-out, and this product's stone/indigo
- * palette instead of zinc/dark.
+ * Kokonut UI "profile-dropdown" v2.0.0 — @dorianbaffier, MIT, https://kokonutui.com
+ * @github https://github.com/kokonut-labs/kokonutui
+ *
+ * Adapted in place for ACD Clearance OS, not forked: the trigger-to-panel morph
+ * (clip-path driven by motion values), the shared-layout identity that travels
+ * from trigger to panel, the two pages, the status and theme rows, the account
+ * switcher and the held sign-out are all upstream. What changed, and only what
+ * had to:
+ *
+ *  - `accounts` arrives as props. The demo accounts and sample items are gone.
+ *  - `face` and the DiceBear URL builder are gone: that endpoint receives the
+ *    user's name, and a customs agency cannot ship names to a third party for
+ *    an avatar. Initials only.
+ *  - `Account` carries the agency block this product prints: agency name, KRA
+ *    PIN and role. A PIN that does not match the KRA shape reads "PIN not set"
+ *    in amber rather than an untrusted string.
+ *  - The status and theme rows render only when the caller supplies those props.
+ *    Neither has a backend here (no presence, no dark palette), so the default
+ *    header shows neither rather than a control that does nothing.
+ *  - `signOutDisabled` short-circuits the hold gesture: a disabled item cannot
+ *    hold, and the reason belongs in its title.
+ *  - Palette: zinc → stone, and the `dark:` variants are dropped, because this
+ *    app has no dark mode and Tailwind's default `media` strategy would flip
+ *    half the panel on a machine set to dark.
  */
 
-import { ChevronsUpDown, Keyboard, LogOut, Settings, Building2 } from "lucide-react";
+import {
+  Building2,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsUpDown,
+  Keyboard,
+  LogOut,
+  Monitor,
+  Moon,
+  Plus,
+  Settings,
+  Sun,
+  User,
+} from "lucide-react";
 import {
   animate,
   motion,
@@ -22,104 +51,282 @@ import {
   useReducedMotion,
 } from "motion/react";
 import {
+  type HTMLAttributes,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
-  useCallback,
+  type ReactNode,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import { Link } from "react-router-dom";
 
-import { cn, initialsOf } from "../../lib/utils";
+import { cn, initialsOf as initialsFrom } from "../../lib/utils";
 
-export interface ProfileDropdownProps {
+export interface Account {
+  id: string;
   name: string;
   email: string;
-  agencyName: string;
-  kraPin: string;
-  role: string;
-  avatarUrl?: string | null;
-  onSignOut?: () => void;
-  signOutDisabled?: boolean;
-  /** Opens the keyboard-shortcuts overlay owned by the header. */
-  onOpenShortcuts?: () => void;
-  className?: string;
+  /** Shown in the avatar. Defaults to the first letters of `name`. */
+  initials?: string;
+  /** Plain label shown in the menu header, such as "Pro". */
+  plan?: string;
+  /** The agency this account acts for. */
+  agencyName?: string;
+  /** The agency's KRA PIN; blank or malformed renders "PIN not set". */
+  kraPin?: string;
+  /** The caller's role in that agency. */
+  role?: string;
 }
 
-/** KRA PINs are one letter, nine digits, one letter. */
-const KRA_PIN_PATTERN = /^[A-Z][0-9]{9}[A-Z]$/;
+export type AccountStatus = "online" | "away" | "busy";
+export type AccountTheme = "light" | "dark" | "system";
 
+export interface ProfileMenuItem {
+  label: string;
+  icon?: ReactNode;
+  /** Quiet text on the right, such as a shortcut. */
+  value?: string;
+  /** Renders the item as a link. Without it the item is a button. */
+  href?: string;
+  /** Opens `href` in a new tab. */
+  external?: boolean;
+  onSelect?: () => void;
+}
+
+interface ProfileDropdownProps extends Omit<HTMLAttributes<HTMLDivElement>, "onChange"> {
+  accounts: Account[];
+  defaultAccountId?: string;
+  onAccountChange?: (account: Account) => void;
+  onAddAccount?: () => void;
+  /** Menu entries between the status rows and Switch account. */
+  items?: ProfileMenuItem[];
+  /** Controlled theme. Leave it out to keep the choice in local state. */
+  theme?: AccountTheme;
+  defaultTheme?: AccountTheme;
+  onThemeChange?: (theme: AccountTheme) => void;
+  status?: AccountStatus;
+  defaultStatus?: AccountStatus;
+  onStatusChange?: (status: AccountStatus) => void;
+  /** Called once Sign out has been held for `holdDuration` ms. */
+  onSignOut?: () => void;
+  holdDuration?: number;
+  /** Renders Sign out disabled instead of hold-to-confirm. */
+  signOutDisabled?: boolean;
+}
+
+const STATUSES: {
+  id: AccountStatus;
+  label: string;
+  name: string;
+  dot: string;
+}[] = [
+  { id: "online", label: "Online", name: "Online", dot: "bg-emerald-500" },
+  { id: "away", label: "Away", name: "Away", dot: "bg-amber-400" },
+  { id: "busy", label: "DND", name: "Do not disturb", dot: "bg-red-500" },
+];
+
+const THEMES = [
+  { id: "light", label: "Light", Icon: Sun },
+  { id: "dark", label: "Dark", Icon: Moon },
+  { id: "system", label: "System", Icon: Monitor },
+] as const;
+
+const AVATAR_TONES = [
+  "bg-indigo-600 text-white",
+  "bg-stone-200 text-stone-700",
+  "bg-stone-100 text-stone-500 ring-1 ring-stone-200 ring-inset",
+];
+
+const KRA_PIN_PATTERN = /^[A-Z][0-9]{9}[A-Z]$/;
 const PANEL_W = 288;
 const RADIUS = 16;
 const SPRING: ValueAnimationTransition<number> = { type: "spring", duration: 0.3, bounce: 0 };
+const INDICATOR_SPRING: ValueAnimationTransition<number> = {
+  type: "spring",
+  duration: 0.25,
+  bounce: 0,
+};
 const INSTANT: ValueAnimationTransition<number> = { duration: 0 };
 const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
-const NAV_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
+const NAV_KEYS = new Set(["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"]);
 
 const ITEM_CLASS =
-  "flex w-full cursor-default items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-[13px] text-stone-700 outline-none transition-colors duration-100 focus:bg-stone-100 focus:text-stone-950 focus-visible:ring-2 focus-visible:ring-indigo-500";
+  "flex w-full cursor-default items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-[13px] text-stone-700 outline-none transition-colors duration-100 focus:bg-stone-100 focus:text-stone-950";
 
 type Phase = "closed" | "open" | "closing";
+type Page = "main" | "accounts";
+type Via = "pointer" | "keyboard";
 
-function viaOf(event: MouseEvent): "pointer" | "keyboard" {
+function initialsOf(account: Account) {
+  return account.initials ?? initialsFrom(account.name);
+}
+
+function viaOf(event: MouseEvent): Via {
   // A click fired by Enter or Space carries no pointer detail.
   return event.detail === 0 ? "keyboard" : "pointer";
 }
 
-/** Focusable rows only: a disabled Sign out must not swallow arrow keys. */
+/** Focusable rows only: a disabled item must not swallow arrow keys. */
 function menuItems(root: HTMLElement | null) {
-  if (!root) return [];
+  if (!root) {
+    return [];
+  }
   return Array.from(root.querySelectorAll<HTMLElement>("[data-menu-item]")).filter(
     (item) => !item.hasAttribute("disabled"),
   );
 }
 
+function sideTarget(items: HTMLElement[], current: HTMLElement, step: number) {
+  const row = items.filter((item) => item.dataset.row === current.dataset.row);
+  if (row.length < 2) {
+    return;
+  }
+  const index = row.indexOf(current);
+  return row[(index + step + row.length) % row.length];
+}
+
+function rowTarget(items: HTMLElement[], current: HTMLElement, step: number) {
+  const rows = [...new Set(items.map((item) => item.dataset.row))];
+  const index = rows.indexOf(current.dataset.row);
+  const next = rows[(index + step + rows.length) % rows.length];
+  const candidates = items.filter((item) => item.dataset.row === next);
+  return candidates.find((item) => item.getAttribute("aria-checked") === "true") ?? candidates[0];
+}
+
+/** Where arrow keys move focus: rows go up and down, radios left and right. */
 function nextTarget(
   items: HTMLElement[],
   active: Element | null,
   key: string,
 ): HTMLElement | undefined {
-  if (key === "Home") return items[0];
-  if (key === "End") return items.at(-1);
+  if (key === "Home") {
+    return items[0];
+  }
+  if (key === "End") {
+    return items.at(-1);
+  }
   const current = items.find((item) => item === active);
-  if (!current) return key === "ArrowUp" ? items.at(-1) : items[0];
-  const index = items.indexOf(current);
-  const step = key === "ArrowDown" ? 1 : -1;
-  return items[(index + step + items.length) % items.length];
+  if (!current) {
+    return key === "ArrowUp" ? items.at(-1) : items[0];
+  }
+  if (key === "ArrowLeft" || key === "ArrowRight") {
+    return sideTarget(items, current, key === "ArrowRight" ? 1 : -1);
+  }
+  return rowTarget(items, current, key === "ArrowDown" ? 1 : -1);
+}
+
+function useControllable<T>(value: T | undefined, fallback: T, onChange?: (next: T) => void) {
+  const [local, setLocal] = useState(fallback);
+  const set = (next: T) => {
+    setLocal(next);
+    onChange?.(next);
+  };
+  return [value ?? local, set] as const;
 }
 
 function Avatar({
-  name,
-  avatarUrl,
+  account,
+  tone,
+  status,
   className,
 }: {
-  name: string;
-  avatarUrl?: string | null;
+  account: Account;
+  tone: number;
+  status?: AccountStatus;
   className?: string;
 }) {
-  if (avatarUrl) {
-    return (
-      <img
-        alt=""
-        aria-hidden="true"
-        className={cn("shrink-0 rounded-full object-cover", className)}
-        src={avatarUrl}
-      />
-    );
-  }
+  const dot = STATUSES.find((entry) => entry.id === status)?.dot;
   return (
     <span
       aria-hidden="true"
       className={cn(
-        "grid shrink-0 select-none place-items-center rounded-full bg-stone-200 font-mono text-[11px] font-semibold tracking-wide text-stone-700",
+        "relative grid shrink-0 select-none place-items-center rounded-full font-mono text-[11px] font-semibold tracking-wide",
+        AVATAR_TONES[tone % AVATAR_TONES.length],
         className,
       )}
     >
-      {initialsOf(name)}
+      {initialsOf(account)}
+      {dot ? (
+        <span
+          className={cn(
+            "absolute right-0 bottom-0 size-2.5 rounded-full ring-2 ring-white transition-colors duration-200",
+            dot,
+          )}
+        />
+      ) : null}
+    </span>
+  );
+}
+
+/**
+ * The avatar, name and email. Rendered in the trigger while the menu is closed
+ * and in the menu header while it is open; shared layout ids let the three
+ * pieces travel between the two places.
+ */
+function Identity({
+  uid,
+  shared,
+  account,
+  tone,
+  status,
+  transition,
+  stacked,
+}: {
+  uid: string;
+  shared: boolean;
+  account: Account;
+  tone: number;
+  status?: AccountStatus;
+  transition: ValueAnimationTransition<number>;
+  stacked: boolean;
+}) {
+  const hidden = shared ? undefined : "invisible";
+  return (
+    <span
+      className={cn(
+        "flex min-w-0",
+        stacked ? "flex-col items-start gap-3" : "items-center gap-2.5",
+      )}
+    >
+      <motion.span
+        className={cn("relative z-20 block", hidden)}
+        key={shared ? "avatar-shared" : "avatar-static"}
+        layoutId={shared ? `${uid}-avatar` : undefined}
+        transition={transition}
+      >
+        <Avatar
+          account={account}
+          className={stacked ? "size-10" : "size-8"}
+          status={status}
+          tone={tone}
+        />
+      </motion.span>
+      <span className="flex min-w-0 flex-col text-left">
+        <motion.span
+          className={cn(
+            "relative z-20 block truncate text-sm leading-5 font-medium text-stone-900",
+            hidden,
+          )}
+          key={shared ? "name-shared" : "name-static"}
+          layoutId={shared ? `${uid}-name` : undefined}
+          title={account.name}
+          transition={transition}
+        >
+          {account.name}
+        </motion.span>
+        <motion.span
+          className={cn("relative z-20 block truncate text-xs leading-4 text-stone-500", hidden)}
+          key={shared ? "email-shared" : "email-static"}
+          layoutId={shared ? `${uid}-email` : undefined}
+          title={account.email}
+          transition={transition}
+        >
+          {account.email || "No email on file"}
+        </motion.span>
+      </span>
     </span>
   );
 }
@@ -128,82 +335,407 @@ function Separator() {
   return <hr className="mx-2.5 my-1.5 h-px border-0 bg-stone-100" />;
 }
 
+/** The agency block this product prints under the identity: agency, PIN, role. */
+function AgencyBlock({ account }: { account: Account }) {
+  const pin = account.kraPin ?? "";
+  const pinIsValid = KRA_PIN_PATTERN.test(pin);
+  return (
+    <dl className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1 px-2.5 pt-1 pb-2">
+      <dt className="text-[10px] font-semibold tracking-wider text-stone-400 uppercase">Agency</dt>
+      <dd className="truncate text-[12px] text-stone-700" title={account.agencyName}>
+        {account.agencyName || "No agency on file"}
+      </dd>
+      <dt className="text-[10px] font-semibold tracking-wider text-stone-400 uppercase">PIN</dt>
+      <dd>
+        {pinIsValid ? (
+          <span className="rounded bg-stone-100 px-1.5 py-0.5 font-mono text-[11px] text-stone-700">
+            {pin}
+          </span>
+        ) : (
+          <span
+            className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700"
+            title="Add the agency KRA PIN in Settings"
+          >
+            PIN not set
+          </span>
+        )}
+      </dd>
+      <dt className="text-[10px] font-semibold tracking-wider text-stone-400 uppercase">Role</dt>
+      <dd className="truncate text-[12px] text-stone-700 capitalize">{account.role || "member"}</dd>
+    </dl>
+  );
+}
+
+function HoldSignOut({
+  duration,
+  onComplete,
+}: {
+  duration: number;
+  onComplete: (via: Via) => void;
+}) {
+  const [holding, setHolding] = useState(false);
+  const [done, setDone] = useState(false);
+  const [nudge, setNudge] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  const nudgeTimer = useRef<number | undefined>(undefined);
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(timer.current);
+      window.clearTimeout(nudgeTimer.current);
+    },
+    [],
+  );
+
+  const start = (via: Via) => {
+    if (timer.current !== undefined || done) {
+      return;
+    }
+    window.clearTimeout(nudgeTimer.current);
+    setNudge(false);
+    setHolding(true);
+    timer.current = window.setTimeout(() => {
+      timer.current = undefined;
+      setHolding(false);
+      setDone(true);
+      onComplete(via);
+    }, duration);
+  };
+
+  const cancel = () => {
+    if (timer.current === undefined) {
+      return;
+    }
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    setHolding(false);
+    setNudge(true);
+    nudgeTimer.current = window.setTimeout(() => setNudge(false), 1400);
+  };
+
+  const label = (
+    <>
+      <LogOut className="size-4" />
+      <span className="flex-1">Sign out</span>
+      <span className="text-xs opacity-60">{nudge ? "Keep holding" : "Hold"}</span>
+    </>
+  );
+
+  return (
+    <button
+      className={cn(ITEM_CLASS, "relative touch-none text-red-700 select-none")}
+      data-menu-item=""
+      data-row="sign-out"
+      onBlur={cancel}
+      onClick={(event) => event.preventDefault()}
+      onContextMenu={(event) => event.preventDefault()}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          if (!event.repeat) {
+            start("keyboard");
+          }
+        }
+      }}
+      onKeyUp={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          cancel();
+        }
+      }}
+      onPointerCancel={cancel}
+      onPointerDown={(event) => {
+        if (event.button !== 0) {
+          return;
+        }
+        event.currentTarget.setPointerCapture(event.pointerId);
+        start("pointer");
+      }}
+      onPointerUp={cancel}
+      role="menuitem"
+      tabIndex={-1}
+      type="button"
+    >
+      {label}
+      <span className="sr-only">, press and hold to confirm</span>
+      {/* The fill: an inverted copy of the row, revealed left to right. */}
+      <span
+        aria-hidden="true"
+        className="absolute inset-0 flex items-center gap-2.5 rounded-[10px] bg-stone-900 px-2.5 text-stone-50"
+        style={{
+          clipPath:
+            holding || done ? "inset(0 0 0 0 round 10px)" : "inset(0 100% 0 0 round 10px)",
+          transition: holding
+            ? `clip-path ${duration}ms linear`
+            : "clip-path 240ms cubic-bezier(0.23, 1, 0.32, 1)",
+        }}
+      >
+        {label}
+      </span>
+    </button>
+  );
+}
+
+function DisabledSignOut({ reason }: { reason: string }) {
+  return (
+    <button
+      className={cn(ITEM_CLASS, "cursor-not-allowed text-red-700 opacity-50")}
+      data-menu-item=""
+      data-row="sign-out"
+      disabled
+      role="menuitem"
+      tabIndex={-1}
+      title={reason}
+      type="button"
+    >
+      <LogOut className="size-4" />
+      <span className="flex-1">Sign out</span>
+    </button>
+  );
+}
+
+function StatusRow({
+  status,
+  onChange,
+}: {
+  status: AccountStatus;
+  onChange: (status: AccountStatus) => void;
+}) {
+  return (
+    <fieldset
+      aria-label="Status"
+      className="m-0 flex min-w-0 items-center justify-between border-0 py-1 pr-1 pl-2.5"
+    >
+      <span className="text-[13px] text-stone-500">Status</span>
+      <span className="flex">
+        {STATUSES.map((entry) => {
+          const checked = entry.id === status;
+          return (
+            <button
+              aria-checked={checked}
+              aria-label={entry.name}
+              className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-stone-500 outline-none transition-colors duration-100 focus:bg-stone-100 aria-checked:text-stone-900"
+              data-menu-item=""
+              data-row="status"
+              key={entry.id}
+              onClick={() => onChange(entry.id)}
+              role="menuitemradio"
+              tabIndex={-1}
+              type="button"
+            >
+              <span
+                className={cn(
+                  "size-2 rounded-full transition-colors duration-200",
+                  checked ? entry.dot : "bg-stone-300",
+                )}
+              />
+              {entry.label}
+            </button>
+          );
+        })}
+      </span>
+    </fieldset>
+  );
+}
+
+function ThemeRow({
+  uid,
+  theme,
+  onChange,
+  reduced,
+}: {
+  uid: string;
+  theme: AccountTheme;
+  onChange: (theme: AccountTheme) => void;
+  reduced: boolean;
+}) {
+  return (
+    <fieldset
+      aria-label="Theme"
+      className="m-0 flex min-w-0 items-center justify-between border-0 py-1 pr-1 pl-2.5"
+    >
+      <span className="text-[13px] text-stone-500">Theme</span>
+      <span className="flex rounded-[10px] bg-stone-100 p-0.5">
+        {THEMES.map(({ id, label, Icon }) => {
+          const checked = id === theme;
+          return (
+            <button
+              aria-checked={checked}
+              aria-label={label}
+              className="relative grid h-7 w-9 place-items-center rounded-lg text-stone-500 outline-none transition-colors duration-150 hover:text-stone-800 focus-visible:ring-2 focus-visible:ring-stone-400 aria-checked:text-stone-900"
+              data-menu-item=""
+              data-row="theme"
+              key={id}
+              onClick={() => onChange(id)}
+              role="menuitemradio"
+              tabIndex={-1}
+              type="button"
+            >
+              {checked ? (
+                <motion.span
+                  className="absolute inset-0 rounded-lg bg-white shadow-[0_1px_2px_rgb(0_0_0/0.08)]"
+                  layoutId={`${uid}-theme`}
+                  transition={reduced ? INSTANT : INDICATOR_SPRING}
+                />
+              ) : null}
+              <Icon className="relative size-3.5" />
+            </button>
+          );
+        })}
+      </span>
+    </fieldset>
+  );
+}
+
+function LinkItem({
+  item,
+  index,
+  onSelect,
+}: {
+  item: ProfileMenuItem;
+  index: number;
+  onSelect: (event: MouseEvent, run?: () => void) => void;
+}) {
+  const inner = (
+    <>
+      <span className="text-stone-500">{item.icon}</span>
+      <span className="flex-1">{item.label}</span>
+      {item.value ? <span className="font-mono text-[11px] text-stone-500">{item.value}</span> : null}
+    </>
+  );
+  const common = {
+    className: ITEM_CLASS,
+    "data-menu-item": "",
+    "data-row": `item-${index}`,
+    onClick: (event: MouseEvent) => onSelect(event, item.onSelect),
+    role: "menuitem",
+    tabIndex: -1,
+  } as const;
+  if (item.href) {
+    return (
+      <a
+        {...common}
+        href={item.href}
+        {...(item.external && { rel: "noopener noreferrer", target: "_blank" })}
+      >
+        {inner}
+      </a>
+    );
+  }
+  return (
+    <button {...common} type="button">
+      {inner}
+    </button>
+  );
+}
+
 export default function ProfileDropdown({
-  name,
-  email,
-  agencyName,
-  kraPin,
-  role,
-  avatarUrl,
+  accounts,
+  defaultAccountId,
+  onAccountChange,
+  onAddAccount,
+  items = [],
+  theme: themeProp,
+  defaultTheme = "system",
+  onThemeChange,
+  status: statusProp,
+  defaultStatus = "online",
+  onStatusChange,
   onSignOut,
+  holdDuration = 1200,
   signOutDisabled = false,
-  onOpenShortcuts,
   className,
+  ...props
 }: ProfileDropdownProps) {
   const uid = useId();
   const reduced = useReducedMotion() === true;
   const [phase, setPhase] = useState<Phase>("closed");
   const [instant, setInstant] = useState(false);
+  const [page, setPage] = useState<Page>("main");
   const [openSeq, setOpenSeq] = useState(0);
+  const [accountId, setAccountId] = useState(defaultAccountId ?? accounts[0]?.id);
+  const [theme, setTheme] = useControllable(themeProp, defaultTheme, onThemeChange);
+  const [status, setStatus] = useControllable(statusProp, defaultStatus, onStatusChange);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
+  const accountsRef = useRef<HTMLDivElement>(null);
   const phaseRef = useRef<Phase>("closed");
   phaseRef.current = phase;
   const openIntent = useRef<{ focus: "first" | "last" | "menu"; resume: boolean }>({
     focus: "menu",
     resume: false,
   });
+  const pageFocus = useRef<"first" | "switch" | null>(null);
   const closeSeq = useRef(0);
   const targetH = useRef(0);
 
-  // The panel's visible box. Border and fill layers and the content all clip to
-  // it, so the menu grows out of the trigger's own rectangle frame by frame.
+  // The panel's visible box. The two surface layers (border and fill) and the
+  // content all clip to it, so the menu grows out of the trigger's own
+  // rectangle without any layout work per frame.
   const w = useMotionValue(0);
   const h = useMotionValue(0);
+  const pageX = useMotionValue(0);
   const bodyOpacity = useMotionValue(1);
   const outerClip = useMotionTemplate`inset(0px 0px calc(100% - ${h}px) calc(100% - ${w}px) round ${RADIUS}px)`;
-  const innerClip = useMotionTemplate`inset(1px 1px calc(100% - ${h}px + 1px) calc(100% - ${w}px + 1px) round ${
-    RADIUS - 1
-  }px)`;
+  const innerClip = useMotionTemplate`inset(1px 1px calc(100% - ${h}px + 1px) calc(100% - ${w}px + 1px) round ${RADIUS - 1}px)`;
+  const pageTransform = useMotionTemplate`translate3d(${pageX}px, 0, 0)`;
 
-  const pinIsValid = KRA_PIN_PATTERN.test(kraPin);
+  const account = accounts.find((entry) => entry.id === accountId) ?? accounts[0] ?? {
+    id: "guest",
+    name: "Signed out",
+    email: "",
+  };
+  const tone = Math.max(0, accounts.indexOf(account));
+  const others = accounts.filter((entry) => entry.id !== account.id);
+  const sharedTransition = instant ? INSTANT : SPRING;
+  const sharedInPanel = phase === "open";
   const menuId = `${uid}-menu`;
 
-  const openMenu = useCallback(
-    (via: "pointer" | "keyboard", focus: "first" | "last" | "menu") => {
-      if (phaseRef.current === "open") return;
-      openIntent.current = { focus, resume: phaseRef.current === "closing" };
-      closeSeq.current += 1;
-      setInstant(via === "keyboard" || reduced);
-      setPhase("open");
-      setOpenSeq((seq) => seq + 1);
-    },
-    [reduced],
-  );
+  const pageEl = (target: Page) => (target === "main" ? mainRef.current : accountsRef.current);
 
-  const closeMenu = useCallback(
-    (via: "pointer" | "keyboard", returnFocus: boolean) => {
-      if (phaseRef.current !== "open") return;
-      const trigger = triggerRef.current;
-      if (returnFocus) trigger?.focus({ preventScroll: true });
-      if (via === "keyboard" || reduced || !trigger) {
-        setInstant(true);
+  const openMenu = (via: Via, focus: "first" | "last" | "menu") => {
+    if (phaseRef.current === "open") {
+      return;
+    }
+    openIntent.current = { focus, resume: phaseRef.current === "closing" };
+    closeSeq.current += 1;
+    setInstant(via === "keyboard" || reduced);
+    setPage("main");
+    setPhase("open");
+    setOpenSeq((seq) => seq + 1);
+  };
+
+  const closeMenu = (via: Via, returnFocus: boolean) => {
+    if (phaseRef.current !== "open") {
+      return;
+    }
+    const trigger = triggerRef.current;
+    if (returnFocus) {
+      trigger?.focus({ preventScroll: true });
+    }
+    if (via === "keyboard" || reduced || !trigger) {
+      setInstant(true);
+      setPhase("closed");
+      return;
+    }
+    setInstant(false);
+    setPhase("closing");
+    const seq = ++closeSeq.current;
+    animate(bodyOpacity, 0, { duration: 0.12, ease: EASE_OUT });
+    animate(w, trigger.offsetWidth, SPRING);
+    animate(h, trigger.offsetHeight, SPRING).then(() => {
+      if (closeSeq.current === seq) {
         setPhase("closed");
-        return;
       }
-      setInstant(false);
-      setPhase("closing");
-      const seq = ++closeSeq.current;
-      animate(bodyOpacity, 0, { duration: 0.12, ease: EASE_OUT });
-      animate(w, trigger.offsetWidth, SPRING);
-      animate(h, trigger.offsetHeight, SPRING).then(() => {
-        if (closeSeq.current === seq) setPhase("closed");
-      });
-    },
-    [bodyOpacity, h, reduced, w],
-  );
+    });
+  };
+
+  const goTo = (target: Page) => {
+    pageFocus.current = target === "accounts" ? "first" : "switch";
+    setPage(target);
+  };
 
   const select = (event: MouseEvent, run?: () => void) => {
     run?.();
@@ -211,12 +743,16 @@ export default function ProfileDropdown({
   };
 
   // Opening: size the clip to the trigger, then spring it out to the menu. A
-  // keyboard open skips straight to the end. The motion values and `instant` are
-  // stable/derived inputs; `openSeq` is what marks a fresh open.
+  // keyboard open skips straight to the end. Keyed on openSeq: this runs once per
+  // open, not on every motion-value identity change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const trigger = triggerRef.current;
     const main = mainRef.current;
-    if (openSeq === 0 || phaseRef.current !== "open" || !trigger || !main) return;
+    if (openSeq === 0 || phaseRef.current !== "open" || !trigger || !main) {
+      return;
+    }
+    pageX.jump(0);
     targetH.current = main.offsetHeight;
     if (instant) {
       w.jump(PANEL_W);
@@ -239,26 +775,70 @@ export default function ProfileDropdown({
       menu: main.querySelector<HTMLElement>("[role=menu]"),
     };
     targets[openIntent.current.focus]?.focus({ preventScroll: true });
-  }, [bodyOpacity, h, instant, openSeq, w]);
+    // Deliberately keyed on the open sequence only: w/h/instant are measured
+    // during the animation and must not re-run focus placement.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openSeq]);
 
-  // Keep the height in step if the panel's content changes size while open.
+  // Switching pages: push sideways and spring the height to the new page.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (phase !== "open") return;
+    const el = pageEl(page);
+    if (phaseRef.current !== "open" || !el) {
+      return;
+    }
+    const x = page === "main" ? 0 : -PANEL_W;
+    targetH.current = el.offsetHeight;
+    if (reduced) {
+      pageX.jump(x);
+      h.jump(targetH.current);
+    } else {
+      animate(pageX, x, SPRING);
+      animate(h, targetH.current, SPRING);
+    }
+    const intent = pageFocus.current;
+    pageFocus.current = null;
+    if (intent === "first") {
+      const list = menuItems(el);
+      const checked = list.find((item) => item.getAttribute("aria-checked") === "true");
+      (checked ?? list[0])?.focus({ preventScroll: true });
+    } else if (intent === "switch") {
+      el.querySelector<HTMLElement>("[data-switch]")?.focus({ preventScroll: true });
+    }
+    // Keyed on the page change; focus must not move while a page animates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page]);
+
+  // Keep the height in step if a page's content changes size while open.
+  useEffect(() => {
+    if (phase !== "open") {
+      return;
+    }
     const observer = new ResizeObserver(() => {
-      const el = mainRef.current;
-      if (!el || phaseRef.current !== "open") return;
+      const el = pageEl(page);
+      if (!el || phaseRef.current !== "open") {
+        return;
+      }
       const next = el.offsetHeight;
-      if (Math.abs(next - targetH.current) < 0.5) return;
+      if (Math.abs(next - targetH.current) < 0.5) {
+        return;
+      }
       targetH.current = next;
       animate(h, next, reduced ? INSTANT : SPRING);
     });
-    if (mainRef.current) observer.observe(mainRef.current);
+    for (const el of [mainRef.current, accountsRef.current]) {
+      if (el) {
+        observer.observe(el);
+      }
+    }
     return () => observer.disconnect();
-  }, [h, phase, reduced]);
+  }, [h, page, phase, reduced]);
 
   // A press anywhere outside closes, with the morph.
   useEffect(() => {
-    if (phase !== "open") return;
+    if (phase !== "open") {
+      return;
+    }
     const onDown = (event: globalThis.PointerEvent) => {
       if (!wrapperRef.current?.contains(event.target as Node)) {
         closeMenu("pointer", false);
@@ -266,7 +846,8 @@ export default function ProfileDropdown({
     };
     document.addEventListener("pointerdown", onDown, true);
     return () => document.removeEventListener("pointerdown", onDown, true);
-  }, [closeMenu, phase]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase]);
 
   const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape" || event.key === "Tab") {
@@ -274,39 +855,59 @@ export default function ProfileDropdown({
       closeMenu("keyboard", true);
       return;
     }
-    if (!NAV_KEYS.has(event.key)) return;
+    if (page === "accounts" && event.key === "Backspace") {
+      event.preventDefault();
+      goTo("main");
+      return;
+    }
+    if (!NAV_KEYS.has(event.key)) {
+      return;
+    }
     event.preventDefault();
-    const target = nextTarget(menuItems(mainRef.current), document.activeElement, event.key);
-    target?.focus({ preventScroll: true });
+    const active = document.activeElement;
+    const target = nextTarget(menuItems(pageEl(page)), active, event.key);
+    if (target) {
+      target.focus({ preventScroll: true });
+    } else if (page === "accounts" && event.key === "ArrowLeft") {
+      goTo("main");
+    } else if (
+      event.key === "ArrowRight" &&
+      active instanceof HTMLElement &&
+      active.dataset.switch !== undefined
+    ) {
+      goTo("accounts");
+    }
   };
 
   // Hovering an item focuses it, so pointer and keyboard share one highlight.
   const onPanelPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.pointerType !== "mouse") return;
+    if (event.pointerType !== "mouse") {
+      return;
+    }
     const item = (event.target as HTMLElement).closest<HTMLElement>("[data-menu-item]");
     if (item && !item.hasAttribute("disabled") && document.activeElement !== item) {
       item.focus({ preventScroll: true });
     }
   };
 
-  const open = phase !== "closed";
-
   return (
     <div
-      className={cn("relative isolate inline-block", open && "z-50", className)}
+      className={cn("relative isolate inline-block", phase !== "closed" && "z-50", className)}
       ref={wrapperRef}
+      {...props}
     >
       <button
-        aria-controls={open ? menuId : undefined}
-        aria-expanded={open}
+        aria-controls={sharedInPanel ? menuId : undefined}
+        aria-expanded={sharedInPanel}
         aria-haspopup="menu"
         aria-label="Open profile menu"
-        className="flex items-center gap-1.5 rounded-full border border-stone-200 bg-white p-1 pr-1.5 text-left outline-none transition-colors duration-150 hover:border-stone-300 hover:bg-stone-50 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white"
+        className="flex w-auto items-center gap-2.5 rounded-full border border-stone-200 bg-white p-1 pr-1.5 text-left outline-none transition-colors duration-150 hover:border-stone-300 hover:bg-stone-50 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white xl:w-60 xl:rounded-2xl xl:p-2 xl:pr-3"
         onClick={(event) => {
           const via = viaOf(event);
           openMenu(via, via === "keyboard" ? "first" : "menu");
         }}
         onKeyDown={(event) => {
+          // Enter still held from signing out must not open it again.
           if (event.repeat && (event.key === "Enter" || event.key === " ")) {
             event.preventDefault();
             return;
@@ -319,12 +920,27 @@ export default function ProfileDropdown({
         ref={triggerRef}
         type="button"
       >
-        <Avatar avatarUrl={avatarUrl} className="size-8" name={name} />
+        <span className="min-w-0 flex-1">
+          <span className="hidden xl:block">
+            <Identity
+              account={account}
+              shared={!sharedInPanel}
+              stacked={false}
+              status={statusProp ? status : undefined}
+              tone={tone}
+              transition={sharedTransition}
+              uid={uid}
+            />
+          </span>
+          <span className="block xl:hidden">
+            <Avatar account={account} className="size-8" tone={tone} />
+          </span>
+        </span>
         <ChevronsUpDown
           aria-hidden="true"
           className={cn(
-            "size-3.5 shrink-0 text-stone-400 transition-opacity duration-150",
-            open && "opacity-0",
+            "hidden size-4 shrink-0 text-stone-400 transition-opacity duration-150 xl:block",
+            phase !== "closed" && "opacity-0",
           )}
         />
       </button>
@@ -339,135 +955,216 @@ export default function ProfileDropdown({
             <motion.div className="absolute inset-0 bg-white" style={{ clipPath: innerClip }} />
           </div>
           <motion.div
-            className={cn("relative", open && "pointer-events-auto")}
+            className={cn("relative", sharedInPanel && "pointer-events-auto")}
             onKeyDown={onPanelKeyDown}
             onPointerMove={onPanelPointerMove}
             style={{ clipPath: innerClip }}
           >
-            <div className="p-1.5" ref={mainRef} style={{ width: PANEL_W }}>
-              {/* Identity: who is signed in, for which agency, in what role. */}
-              <motion.div className="px-2.5 pt-2.5 pb-2" style={{ opacity: bodyOpacity }}>
-                <div className="flex items-start gap-2.5">
-                  <Avatar avatarUrl={avatarUrl} className="size-10" name={name} />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm leading-5 font-medium text-stone-900" title={name}>
-                      {name}
-                    </p>
-                    <p
-                      className="truncate text-xs leading-4 text-stone-500"
-                      title={email || "No email on file"}
-                    >
-                      {email || "No email on file"}
-                    </p>
-                  </div>
-                </div>
-                <dl className="mt-2.5 grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1">
-                  <dt className="text-[10px] font-semibold tracking-wider text-stone-400 uppercase">
-                    Agency
-                  </dt>
-                  <dd className="truncate text-[12px] text-stone-700" title={agencyName}>
-                    {agencyName || "No agency on file"}
-                  </dd>
-                  <dt className="text-[10px] font-semibold tracking-wider text-stone-400 uppercase">
-                    PIN
-                  </dt>
-                  <dd>
-                    {pinIsValid ? (
-                      <span className="rounded bg-stone-100 px-1.5 py-0.5 font-mono text-[11px] text-stone-700">
-                        {kraPin}
-                      </span>
-                    ) : (
-                      <span
-                        className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700"
-                        title="Add the agency KRA PIN in Settings"
-                      >
-                        PIN not set
-                      </span>
-                    )}
-                  </dd>
-                  <dt className="text-[10px] font-semibold tracking-wider text-stone-400 uppercase">
-                    Role
-                  </dt>
-                  <dd className="truncate text-[12px] text-stone-700 capitalize">
-                    {role || "member"}
-                  </dd>
-                </dl>
-              </motion.div>
-              <Separator />
-              <motion.div
-                aria-label={`Account menu for ${name}`}
-                className="outline-none"
-                id={menuId}
-                role="menu"
-                style={{ opacity: bodyOpacity }}
-                tabIndex={-1}
+            <motion.div className="flex w-max items-start" style={{ transform: pageTransform }}>
+              <div
+                className={cn(
+                  "shrink-0 p-1.5 transition-opacity duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]",
+                  page !== "main" && "opacity-0",
+                )}
+                {...(page !== "main" ? { inert: "" } : {})}
+                ref={mainRef}
+                style={{ width: PANEL_W }}
               >
-                <p className="px-3 pt-1 pb-1 text-[10px] font-semibold tracking-wider text-stone-400 uppercase">
-                  Agency
-                </p>
-                <Link
-                  className={ITEM_CLASS}
-                  data-menu-item=""
-                  onClick={(event) => select(event)}
-                  role="menuitem"
+                <div className="flex items-start justify-between px-2.5 pt-2.5">
+                  <Identity
+                    account={account}
+                    shared={sharedInPanel}
+                    stacked
+                    status={statusProp ? status : undefined}
+                    tone={tone}
+                    transition={sharedTransition}
+                    uid={uid}
+                  />
+                  {account.plan ? (
+                    <motion.span
+                      className="shrink-0 pt-0.5 text-xs text-stone-500"
+                      style={{ opacity: bodyOpacity }}
+                    >
+                      {account.plan}
+                    </motion.span>
+                  ) : null}
+                </div>
+                <AgencyBlock account={account} />
+                <motion.div
+                  aria-label={`Account menu for ${account.name}`}
+                  className="outline-none"
+                  id={menuId}
+                  role="menu"
+                  style={{ opacity: bodyOpacity }}
                   tabIndex={-1}
-                  to="/settings"
                 >
-                  <span className="text-stone-500">
-                    <Settings aria-hidden="true" className="size-4" />
-                  </span>
-                  <span className="flex-1">Agency settings</span>
-                </Link>
-                <Link
-                  className={ITEM_CLASS}
-                  data-menu-item=""
-                  onClick={(event) => select(event)}
-                  role="menuitem"
-                  tabIndex={-1}
-                  to="/clients"
-                >
-                  <span className="text-stone-500">
-                    <Building2 aria-hidden="true" className="size-4" />
-                  </span>
-                  <span className="flex-1">Importer clients</span>
-                </Link>
-                <button
-                  className={ITEM_CLASS}
-                  data-menu-item=""
-                  onClick={(event) => select(event, onOpenShortcuts)}
-                  role="menuitem"
-                  tabIndex={-1}
-                  type="button"
-                >
-                  <span className="text-stone-500">
-                    <Keyboard aria-hidden="true" className="size-4" />
-                  </span>
-                  <span className="flex-1">Keyboard shortcuts</span>
-                  <span className="font-mono text-[11px] text-stone-500">?</span>
-                </button>
-                <Separator />
-                <button
-                  className={cn(
-                    ITEM_CLASS,
-                    "text-red-700 focus:bg-red-50 focus:text-red-800",
-                    signOutDisabled && "cursor-not-allowed opacity-50",
+                  {/* Nothing fake: these rows only exist when a caller has real
+                      presence or a real theme to control. */}
+                  {statusProp ? <StatusRow onChange={setStatus} status={status} /> : null}
+                  {themeProp ? (
+                    <ThemeRow onChange={setTheme} reduced={reduced} theme={theme} uid={uid} />
+                  ) : null}
+                  {statusProp || themeProp ? <Separator /> : null}
+                  {items.map((item, index) => (
+                    <LinkItem index={index} item={item} key={item.label} onSelect={select} />
+                  ))}
+                  {accounts.length > 1 ? (
+                    <button
+                      aria-expanded={page === "accounts"}
+                      aria-haspopup="menu"
+                      className={ITEM_CLASS}
+                      data-menu-item=""
+                      data-row="switch"
+                      data-switch=""
+                      onClick={() => goTo("accounts")}
+                      role="menuitem"
+                      tabIndex={-1}
+                      type="button"
+                    >
+                      <span className="flex -space-x-1.5">
+                        {others.slice(0, 2).map((entry) => (
+                          <Avatar
+                            account={entry}
+                            className="size-5 text-[7px] tracking-normal ring-2 ring-white"
+                            key={entry.id}
+                            tone={accounts.indexOf(entry)}
+                          />
+                        ))}
+                      </span>
+                      <span className="flex-1">Switch agency</span>
+                      <ChevronRight className="size-4 text-stone-400" />
+                    </button>
+                  ) : null}
+                  {accounts.length === 1 && onAddAccount ? (
+                    <button
+                      className={ITEM_CLASS}
+                      data-menu-item=""
+                      data-row="add"
+                      onClick={(event) => select(event, onAddAccount)}
+                      role="menuitem"
+                      tabIndex={-1}
+                      type="button"
+                    >
+                      <Plus className="size-4 text-stone-500" />
+                      Add agency
+                    </button>
+                  ) : null}
+                  <Separator />
+                  {signOutDisabled ? (
+                    <DisabledSignOut reason="Sign-out not configured" />
+                  ) : (
+                    <HoldSignOut
+                      duration={holdDuration}
+                      onComplete={(via) => {
+                        onSignOut?.();
+                        closeMenu(via, true);
+                      }}
+                    />
                   )}
-                  data-menu-item=""
-                  disabled={signOutDisabled}
-                  onClick={(event) => select(event, onSignOut)}
-                  role="menuitem"
+                </motion.div>
+              </div>
+
+              <div
+                className={cn(
+                  "shrink-0 p-1.5 transition-opacity duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]",
+                  page !== "accounts" && "opacity-0",
+                )}
+                {...(page !== "accounts" ? { inert: "" } : {})}
+                ref={accountsRef}
+                style={{ width: PANEL_W }}
+              >
+                <motion.div
+                  aria-label="Switch agency"
+                  className="outline-none"
+                  role="menu"
+                  style={{ opacity: bodyOpacity }}
                   tabIndex={-1}
-                  title={signOutDisabled ? "Sign-out not configured" : undefined}
-                  type="button"
                 >
-                  <LogOut aria-hidden="true" className="size-4" />
-                  <span className="flex-1">Sign out</span>
-                </button>
-              </motion.div>
-            </div>
+                  <button
+                    className={cn(ITEM_CLASS, "gap-1.5 pl-1.5 font-medium")}
+                    data-menu-item=""
+                    data-row="back"
+                    onClick={() => goTo("main")}
+                    role="menuitem"
+                    tabIndex={-1}
+                    type="button"
+                  >
+                    <ChevronLeft className="size-4 text-stone-400" />
+                    <span className="sr-only">Back to </span>
+                    Switch agency
+                  </button>
+                  <Separator />
+                  {accounts.map((entry, index) => {
+                    const checked = entry.id === account.id;
+                    return (
+                      <button
+                        aria-checked={checked}
+                        className={ITEM_CLASS}
+                        data-menu-item=""
+                        data-row={`account-${entry.id}`}
+                        key={entry.id}
+                        onClick={() => {
+                          if (!checked) {
+                            setAccountId(entry.id);
+                            onAccountChange?.(entry);
+                          }
+                          goTo("main");
+                        }}
+                        role="menuitemradio"
+                        tabIndex={-1}
+                        type="button"
+                      >
+                        <Avatar
+                          account={entry}
+                          className="size-7"
+                          status={checked && statusProp ? status : undefined}
+                          tone={index}
+                        />
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="truncate text-stone-900" title={entry.name}>
+                            {entry.name}
+                          </span>
+                          <span className="truncate text-xs text-stone-500" title={entry.email}>
+                            {entry.agencyName || entry.email}
+                          </span>
+                        </span>
+                        {checked ? <Check className="size-4 text-indigo-600" /> : null}
+                      </button>
+                    );
+                  })}
+                  {onAddAccount ? (
+                    <>
+                      <Separator />
+                      <button
+                        className={ITEM_CLASS}
+                        data-menu-item=""
+                        data-row="add"
+                        onClick={(event) => select(event, onAddAccount)}
+                        role="menuitem"
+                        tabIndex={-1}
+                        type="button"
+                      >
+                        <span className="grid size-7 place-items-center rounded-full border border-dashed border-stone-300 text-stone-500">
+                          <Plus className="size-3.5" />
+                        </span>
+                        <span className="flex-1">New importer agency</span>
+                      </button>
+                    </>
+                  ) : null}
+                </motion.div>
+              </div>
+            </motion.div>
           </motion.div>
         </div>
       )}
     </div>
   );
 }
+
+/** Icons re-exported so the header can build `items` without another import. */
+export const PROFILE_ITEM_ICONS = {
+  settings: <Settings className="size-4" />,
+  clients: <Building2 className="size-4" />,
+  shortcuts: <Keyboard className="size-4" />,
+  account: <User className="size-4" />,
+} as const;

@@ -1,45 +1,83 @@
 "use client";
 
-import { useCallback } from "react";
+import { Building2, Keyboard, Settings } from "lucide-react";
+import { useMemo } from "react";
+import { useNavigate } from "react-router-dom";
 
 import { useShortcuts } from "../../lib/shortcuts-store";
-import type { MeResponse, Session } from "../../lib/types";
-import ProfileDropdown from "../kokonutui/profile-dropdown";
+import { planLabel, useWorkspace } from "../../lib/workspace-store";
+import type { Session } from "../../lib/types";
+import ProfileDropdown, { type Account, type ProfileMenuItem } from "../kokonutui/profile-dropdown";
 
 interface AccountMenuProps {
   session: Session;
-  me: MeResponse | null;
   signingOut: boolean;
   onSignOut: () => void;
+  onSwitchWorkspace: (id: number) => void;
 }
-
-const EMPTY = "";
 
 /**
  * Binds the terminal's real session to the Kokonut profile dropdown.
  *
- * Every value here comes from the server: the user from the session, the agency
- * name and role from the active workspace, the PIN from Workspace.kra_pin. When
- * the PIN is blank the dropdown says "PIN not set" — it never invents one.
+ * A workspace is an account here: the dropdown's own "Switch agency" page is the
+ * affordance a clerk with more than one tenant needs, and it calls the same
+ * activation endpoint as the rail. Every value comes from the server — the user
+ * from the session, the agency name, role and KRA PIN from the active workspace.
+ * A blank or malformed PIN reads "PIN not set"; nothing is invented.
  */
-export function AccountMenu({ session, me, signingOut, onSignOut }: AccountMenuProps) {
+export function AccountMenu({
+  session,
+  signingOut,
+  onSignOut,
+  onSwitchWorkspace,
+}: AccountMenuProps) {
+  const navigate = useNavigate();
   const { setOpen } = useShortcuts();
-  const openShortcuts = useCallback(() => setOpen(true), [setOpen]);
+  const { me } = useWorkspace();
 
-  const workspace = session.active_workspace;
-  const name = session.user?.username ?? "Signed in";
-  const email = session.user?.email ?? EMPTY;
+  const accounts = useMemo<Account[]>(
+    () =>
+      session.workspaces.map((workspace) => ({
+        id: String(workspace.id),
+        name: session.user?.username ?? "Signed in",
+        email: session.user?.email ?? "",
+        plan: workspace.id === session.active_workspace?.id ? planLabel(me) : undefined,
+        agencyName: workspace.name,
+        kraPin: workspace.kra_pin ?? "",
+        role: workspace.role ?? "",
+      })),
+    [me, session.active_workspace?.id, session.user?.email, session.user?.username, session.workspaces],
+  );
+
+  const items = useMemo<ProfileMenuItem[]>(
+    () => [
+      {
+        label: "Agency settings",
+        icon: <Settings aria-hidden="true" className="size-4" />,
+        onSelect: () => navigate("/settings"),
+      },
+      {
+        label: "Importer clients",
+        icon: <Building2 aria-hidden="true" className="size-4" />,
+        onSelect: () => navigate("/clients"),
+      },
+      {
+        label: "Keyboard shortcuts",
+        icon: <Keyboard aria-hidden="true" className="size-4" />,
+        value: "?",
+        onSelect: () => setOpen(true),
+      },
+    ],
+    [navigate, setOpen],
+  );
 
   return (
     <ProfileDropdown
-      agencyName={workspace?.name ?? (me?.profile.company_name ?? EMPTY)}
-      avatarUrl={null}
-      email={email}
-      kraPin={workspace?.kra_pin ?? EMPTY}
-      name={name}
-      onOpenShortcuts={openShortcuts}
+      accounts={accounts}
+      defaultAccountId={String(session.active_workspace?.id ?? accounts[0]?.id ?? "")}
+      items={items}
+      onAccountChange={(account) => onSwitchWorkspace(Number(account.id))}
       onSignOut={onSignOut}
-      role={workspace?.role ?? EMPTY}
       signOutDisabled={signingOut || session.user === null}
     />
   );

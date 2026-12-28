@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -183,12 +183,29 @@ describe("AppShell", () => {
     const menu = await screen.findByRole("menu", { name: /Account menu for wafula/ });
     // Identity block sits above the menu rows: the whole panel is the scope.
     const panel = screen.getByRole("button", { name: "Open profile menu" }).parentElement!;
-    expect(within(panel).getByText("wafula@example.co.ke")).toBeInTheDocument();
+    // Also listed on the switcher page, hence getAllByText.
+    expect(within(panel).getAllByText("wafula@example.co.ke").length).toBeGreaterThan(0);
     expect(within(panel).getAllByText("Nairobi Retail").length).toBeGreaterThan(0);
     // No PIN on this workspace: the panel says so rather than inventing one.
     expect(within(panel).getAllByText("PIN not set").length).toBeGreaterThan(0);
 
-    await user.click(within(menu).getByRole("menuitem", { name: /Sign out/ }));
+    // Sign-out is held, not clicked: a press alone must not end the session.
+    const signOutItem = within(menu).getByRole("menuitem", { name: /Sign out/ });
+    await user.click(signOutItem);
+    expect(apiMocks.signOut).not.toHaveBeenCalled();
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        signOutItem.dispatchEvent(
+          new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1 }),
+        );
+      });
+      act(() => {
+        vi.advanceTimersByTime(1500);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
     await waitFor(() => expect(apiMocks.signOut).toHaveBeenCalledTimes(1));
     expect(onSessionChange).toHaveBeenCalledWith(
       expect.objectContaining({ authenticated: false }),
