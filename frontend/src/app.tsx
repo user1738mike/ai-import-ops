@@ -75,6 +75,15 @@ const ImporterClientsPage = lazy(() =>
     "importer clients",
   ),
 );
+const InboxPage = lazy(() =>
+  loadRoute(
+    () =>
+      import("./features/inbox/inbox-page").then((module) => ({
+        default: module.InboxPage,
+      })),
+    "inbox",
+  ),
+);
 const SettingsPage = lazy(() =>
   loadRoute(
     () =>
@@ -107,7 +116,7 @@ function Protected({ session, children }: { session: Session; children: ReactNod
 /** The page a signed-out visitor asked for before the login screen intervened. */
 function returnPath(state: unknown): string {
   const from = (state as { from?: { pathname?: string; search?: string } } | null)?.from;
-  if (!from?.pathname || from.pathname === "/login") return "/shipments";
+  if (!from?.pathname || from.pathname === "/login") return "/inbox";
   return `${from.pathname}${from.search ?? ""}`;
 }
 
@@ -201,7 +210,7 @@ export function App() {
     navigate(returnPath(location.state), { replace: true });
   }
 
-  const landing = activeSession.authenticated ? "/shipments" : "/login";
+  const landing = activeSession.authenticated ? "/inbox" : "/login";
 
   return (
     <RouteBoundary screen="terminal">
@@ -224,6 +233,19 @@ export function App() {
           ) : (
             <RegisterPage onAuthenticated={handleAuthenticated} />
           )
+        }
+      />
+
+      <Route
+        path="/inbox"
+        element={
+          <ShellRoute
+            onSessionChange={setSession}
+            screen="Inbox"
+            session={activeSession}
+          >
+            <InboxPage />
+          </ShellRoute>
         }
       />
 

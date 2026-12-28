@@ -33,6 +33,7 @@ INSTALLED_APPS = [
     "apps.landed_cost",
     "apps.core",
     "apps.billing",
+    "apps.inbox",
 ]
 
 REST_FRAMEWORK = {
@@ -56,6 +57,9 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
+
+# The domain the inbox forwarding addresses are issued on: inbox+<token>@<domain>.
+INBOX_FORWARD_DOMAIN = env("INBOX_FORWARD_DOMAIN", default="inbox.ai-import-ops.co.ke").strip()
 
 FRONTEND_ORIGIN = env("FRONTEND_ORIGIN", default="").strip()
 CORS_ALLOW_CREDENTIALS = True

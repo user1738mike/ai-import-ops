@@ -73,6 +73,15 @@ def _llm_kwargs() -> dict[str, Any] | None:
     return kwargs
 
 
+def llm_kwargs() -> dict[str, Any] | None:
+    """Provider arguments for any model call, resolved once for the whole app.
+
+    Public alias of the extraction pipeline's resolution so the inbox classifier
+    cannot invent a second opinion about which provider is configured.
+    """
+    return _llm_kwargs()
+
+
 def extract_document(
     pdf_path: str | Path,
     document_type: str,

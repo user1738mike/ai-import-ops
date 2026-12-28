@@ -290,12 +290,19 @@ export function ControlTowerPage() {
         accessorKey: "reference",
         header: "Shipment Ref",
         cell: ({ row }) => (
-          <Link
-            className="font-mono text-[12px] font-semibold tabular-nums text-indigo-700 hover:underline"
-            to={`/shipments/${row.original.id}/verify`}
-          >
-            {row.original.reference}
-          </Link>
+          <span className="flex flex-col items-start gap-1 leading-tight">
+            <Link
+              className="font-mono text-[12px] font-semibold tabular-nums text-indigo-700 hover:underline"
+              to={`/shipments/${row.original.id}/verify`}
+            >
+              {row.original.reference}
+            </Link>
+            {row.original.created_from_inbox ? (
+              <StatusPill className="px-1.5 text-[10px]" tone="amber">
+                Review auto-created shipment
+              </StatusPill>
+            ) : null}
+          </span>
         ),
       },
       {

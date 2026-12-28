@@ -61,13 +61,20 @@ class ShipmentSerializer(serializers.ModelSerializer):
             "free_days_allowed",
             "daily_demurrage_rate",
             "clearance_stage",
+            "created_from_inbox",
             "created_at",
             "documents",
             "latest_check",
             "audit_status",
             "free_days",
         )
-        read_only_fields = ("id", "workspace", "clearance_stage", "created_at")
+        read_only_fields = (
+            "id",
+            "workspace",
+            "clearance_stage",
+            "created_from_inbox",
+            "created_at",
+        )
 
     def get_fields(self):
         fields = super().get_fields()

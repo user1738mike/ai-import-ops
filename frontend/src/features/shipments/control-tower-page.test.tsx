@@ -43,6 +43,7 @@ function shipment(overrides: Partial<Shipment> = {}): Shipment {
     free_days_allowed: 4,
     daily_demurrage_rate: null,
     clearance_stage: "packet_received",
+    created_from_inbox: false,
     created_at: "2026-12-18T09:12:00+03:00",
     documents: [],
     latest_check: null,
@@ -141,6 +142,20 @@ describe("ControlTowerPage", () => {
       expect.objectContaining({ status: "all", page: 1, page_size: 25 }),
       expect.anything(),
     );
+  });
+
+  it("flags a shipment the inbox opened for review", async () => {
+    apiMocks.getShipmentPage.mockResolvedValue(page({ results: [shipment({ created_from_inbox: true })] }));
+    renderTower();
+
+    expect(await screen.findByText("Review auto-created shipment")).toBeInTheDocument();
+  });
+
+  it("does not flag a shipment a clerk created", async () => {
+    renderTower();
+
+    await screen.findByText("SHP-2026-0007");
+    expect(screen.queryByText("Review auto-created shipment")).not.toBeInTheDocument();
   });
 
   it("refetches the register when a triage card is selected, and clears on a second click", async () => {

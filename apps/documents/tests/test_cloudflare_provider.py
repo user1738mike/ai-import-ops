@@ -125,9 +125,7 @@ def test_cloudflare_returns_parsed_fields_with_citations(monkeypatch):
 def test_configured_model_overrides_the_default(monkeypatch):
     completions = _patch_client(monkeypatch, _completion_payload())
 
-    LlmExtractor(provider="cloudflare").extract(
-        "commercial_invoice", INVOICE_PAGES, "doc-cf-2"
-    )
+    LlmExtractor(provider="cloudflare").extract("commercial_invoice", INVOICE_PAGES, "doc-cf-2")
 
     assert completions.calls[0]["model"] == "@cf/meta/llama-3.1-8b-instruct"
 
@@ -222,9 +220,7 @@ def test_transport_seam_still_wins_over_the_provider(monkeypatch):
     def _forbidden(**_kwargs):
         raise AssertionError("build_ai_client must not be called when a transport is set")
 
-    monkeypatch.setattr(
-        "apps.documents.extractors.llm_extractor.build_ai_client", _forbidden
-    )
+    monkeypatch.setattr("apps.documents.extractors.llm_extractor.build_ai_client", _forbidden)
 
     extractor = LlmExtractor(provider="cloudflare", transport=lambda _text: _completion_payload())
     result = extractor.extract("commercial_invoice", INVOICE_PAGES, "doc-cf-9")

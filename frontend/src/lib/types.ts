@@ -207,6 +207,8 @@ export interface Shipment {
   free_days_allowed: number | null;
   daily_demurrage_rate: string | null;
   clearance_stage: ClearanceStage;
+  /** True when the inbox opened this file itself: it asks for a review. */
+  created_from_inbox: boolean;
   created_at: string;
   documents: ShipmentDocument[];
   latest_check: CheckRun | null;
@@ -567,4 +569,74 @@ export interface MeResponse extends Session {
   profile: { company_name: string; phone: string };
   plan: BillingUsage["plan"];
   usage: { processed_shipments: number; cycle_start: string; cycle_end: string };
+}
+
+/* ---------------------------------------------------------------- inbox -- */
+
+export type InboxSource = "imap" | "forward";
+
+export type InboxStatus = "unprocessed" | "classified" | "matched" | "dismissed";
+
+export interface InboxAttachment {
+  id: number;
+  filename: string;
+  file_size: number;
+  content_type: string;
+  file_hash: string;
+  /** Blank when the classifier refused to choose — never a default type. */
+  document_type: DocumentType | "";
+  document_type_label: string;
+  /** Null when no verdict was reached; the screen says so rather than 0. */
+  classification_confidence: number | null;
+  preview_url: string;
+  created_at: string;
+}
+
+export interface InboxSuggestedMatch {
+  shipment_id: number;
+  reference: string;
+  importer_name: string;
+  confidence: number;
+  /** The identifier that produced the suggestion, e.g. "B/L MSCU9048210 matches". */
+  reason: string;
+  basis: "bill_of_lading" | "container" | "invoice" | "importer";
+  label: string;
+}
+
+export interface InboxMessage {
+  id: number;
+  source: InboxSource;
+  from_email: string;
+  subject: string;
+  received_at: string;
+  attachment_count: number;
+  status: InboxStatus;
+  matched_shipment: number | null;
+  suggested_match: InboxSuggestedMatch | null;
+  attachments: InboxAttachment[];
+  created_at: string;
+}
+
+export interface InboxCounts {
+  unprocessed: number;
+  waiting: number;
+  attachments: number;
+}
+
+export interface InboxListResponse {
+  results: InboxMessage[];
+  counts: InboxCounts;
+}
+
+export interface InboxSettings {
+  mode: "forward" | "imap";
+  forward_address: string;
+  imap: {
+    host: string;
+    port: number | null;
+    username: string;
+    password_set: boolean;
+  };
+  imap_configured: boolean;
+  last_ingested_at: string | null;
 }

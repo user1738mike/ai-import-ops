@@ -179,6 +179,19 @@ class LlmExtractor(Extractor):
             return fallback_result
         return result
 
+    def mark_pages(self, pages: list[str]) -> str:
+        """Public page marker: the inbox classifier sends pages the same way."""
+        return self._marked_pages(pages)
+
+    def complete(self, marked_text: str, prompt: str) -> str:
+        """One provider call, raw text back.
+
+        Extraction parses the reply into fields; classification only needs the
+        JSON object, so it asks for the completion directly instead of pretending
+        a document type is an extraction schema.
+        """
+        return self._call(marked_text, prompt)
+
     def _marked_pages(self, pages: list[str]) -> str:
         return "\n\n".join(
             f"--- page {number} ---\n{text}" for number, text in enumerate(pages, start=1)

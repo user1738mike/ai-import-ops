@@ -1,6 +1,7 @@
 import type {
   BillingUsage,
   ComplianceStatus,
+  DocumentType,
   CreateShipmentInput,
   DemurragePayload,
   ExportPack,
@@ -8,6 +9,9 @@ import type {
   IngestShipmentInput,
   IngestShipmentResponse,
   ImporterClient,
+  InboxListResponse,
+  InboxMessage,
+  InboxSettings,
   LandedCostResponse,
   MeResponse,
   MilestonePayload,
@@ -479,6 +483,64 @@ export function addManualField(
 ): Promise<{ verification: FieldVerification }> {
   return request(`/api/documents/${documentId}/fields/manual/`, {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+/* ------------------------------------------------------------------ inbox -- */
+
+export function getInbox(signal?: AbortSignal): Promise<InboxListResponse> {
+  return request<InboxListResponse>("/api/inbox/", { signal });
+}
+
+export function createShipmentFromInbox(
+  messageId: number,
+  input: { attachment_ids?: number[]; importer_name?: string; reference?: string } = {},
+): Promise<{ shipment: Shipment; message: InboxMessage }> {
+  return request(`/api/inbox/${messageId}/create-shipment/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export function attachInboxMessage(
+  messageId: number,
+  input: { shipment_id: number; attachment_ids?: number[] },
+): Promise<{ shipment: Shipment; documents_attached: number; message: InboxMessage }> {
+  return request(`/api/inbox/${messageId}/attach/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export function reclassifyInboxAttachment(
+  attachmentId: number,
+  documentType: DocumentType,
+): Promise<{ attachment: InboxMessage["attachments"][number]; suggested: string }> {
+  return request(`/api/inbox/attachments/${attachmentId}/reclassify/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ document_type: documentType }),
+  });
+}
+
+export function dismissInboxMessage(messageId: number): Promise<void> {
+  return request<void>(`/api/inbox/${messageId}/`, { method: "DELETE" });
+}
+
+export function getInboxSettings(signal?: AbortSignal): Promise<InboxSettings> {
+  return request<InboxSettings>("/api/accounts/inbox-settings/", { signal });
+}
+
+export function updateInboxSettings(input: {
+  mode?: "forward" | "imap";
+  imap?: { host?: string; port?: number | null; username?: string; password?: string };
+}): Promise<InboxSettings> {
+  return request<InboxSettings>("/api/accounts/inbox-settings/", {
+    method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
   });

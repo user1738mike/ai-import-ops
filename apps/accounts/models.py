@@ -1,3 +1,5 @@
+import uuid
+
 from django.conf import settings
 from django.db import models
 
@@ -112,3 +114,53 @@ class UserProfile(models.Model):
 
     def __str__(self) -> str:
         return self.company_name
+
+
+class InboxSettings(models.Model):
+    """How one workspace receives documents by email.
+
+    Two paths, deliberately unequal. The forwarding address is the default and
+    needs no credential: it is a tokenised address the workspace can hand out,
+    and anything arriving on it is low-trust until a clerk assigns it. Direct
+    IMAP is opt-in, and its password is stored so the poller can use it — the
+    deployment is expected to hold this database encrypted at rest.
+    """
+
+    class Mode(models.TextChoices):
+        FORWARD = "forward", "Forwarding address"
+        IMAP = "imap", "IMAP mailbox"
+
+    workspace = models.OneToOneField(
+        Workspace,
+        on_delete=models.CASCADE,
+        related_name="inbox_settings",
+    )
+    mode = models.CharField(max_length=16, choices=Mode.choices, default=Mode.FORWARD)
+    # Rendered into the address as inbox+<token>@<domain>; the token is what
+    # tells an unauthenticated webhook which workspace a message belongs to.
+    forward_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    imap_host = models.CharField(max_length=255, blank=True, default="")
+    imap_port = models.PositiveIntegerField(null=True, blank=True)
+    imap_username = models.CharField(max_length=255, blank=True, default="")
+    imap_password = models.CharField(max_length=255, blank=True, default="")
+    last_ingested_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name_plural = "inbox settings"
+
+    def __str__(self) -> str:
+        return f"Inbox settings for {self.workspace.name}"
+
+    @property
+    def forward_address(self) -> str:
+        """The address a client forwards documents to, e.g. inbox+<uuid>@host."""
+        from django.conf import settings
+
+        domain = getattr(settings, "INBOX_FORWARD_DOMAIN", "inbox.ai-import-ops.co.ke")
+        return f"inbox+{self.forward_token}@{domain}"
+
+    @property
+    def imap_configured(self) -> bool:
+        return bool(self.imap_host and self.imap_username and self.imap_password)

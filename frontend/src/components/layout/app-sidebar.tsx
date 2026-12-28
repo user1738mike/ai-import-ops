@@ -6,6 +6,7 @@ import {
   ChevronsUpDown,
   CreditCard,
   FileStack,
+  Inbox,
   Loader2,
   LogOut,
   Plus,
@@ -20,6 +21,7 @@ import { cn } from "../../lib/utils";
 import { planLabel, useClientFilter, useWorkspace } from "../../lib/workspace-store";
 import type { ImporterClient, Session } from "../../lib/types";
 import { exceptionCount, useTriageSummary } from "../../lib/summary-store";
+import { useInbox } from "../../lib/inbox-store";
 import { Alert } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "../ui/command";
@@ -52,6 +54,7 @@ import { NewClientDialog } from "../../features/clients/new-client-dialog";
 import { AccountMenu } from "./account-menu";
 
 const OPERATIONAL_NAV = [
+  { key: "inbox", label: "Inbox", icon: Inbox, href: "/inbox" },
   { key: "control-tower", label: "Control Tower", icon: FileStack, href: "/shipments" },
   { key: "simulator", label: "Cost Simulator", icon: Calculator, href: "/simulator" },
   { key: "billing", label: "Billing & Usage", icon: CreditCard, href: "/billing" },
@@ -169,9 +172,11 @@ export function AppSidebar({
   const { me, meLoading } = useWorkspace();
   const { clientFilter, setClientFilter } = useClientFilter();
   const { counts } = useTriageSummary();
+  const { counts: inboxCounts } = useInbox();
   const [filterOpen, setFilterOpen] = useState(false);
   const [newClientOpen, setNewClientOpen] = useState(false);
   const exceptions = exceptionCount(counts);
+  const inboxWaiting = inboxCounts.waiting;
   const workspaceName = session.active_workspace?.name ?? "No workspace";
   const username = session.user?.username ?? "Signed out";
 
@@ -302,6 +307,11 @@ export function AppSidebar({
                           <span className="truncate group-data-[collapsible=icon]:hidden">
                             {item.label}
                           </span>
+                          {item.key === "inbox" && inboxWaiting > 0 ? (
+                            <SidebarMenuBadge aria-label={`${inboxWaiting} messages waiting in the inbox`}>
+                              {inboxWaiting}
+                            </SidebarMenuBadge>
+                          ) : null}
                           {item.key === "control-tower" && exceptions > 0 ? (
                             <SidebarMenuBadge aria-label={`${exceptions} open exceptions`}>
                               {exceptions}

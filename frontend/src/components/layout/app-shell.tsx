@@ -5,6 +5,7 @@ import { IntakeSheet } from "../../features/shipments/intake-sheet";
 import { activateWorkspace, signOut } from "../../lib/api";
 import { ShortcutsProvider } from "../../lib/shortcuts-store";
 import { SummaryProvider, useTriageSummary } from "../../lib/summary-store";
+import { InboxProvider } from "../../lib/inbox-store";
 import type { Session, Shipment } from "../../lib/types";
 import { useClientFilter, WorkspaceProvider, useWorkspace } from "../../lib/workspace-store";
 import { Alert } from "../ui/alert";
@@ -32,13 +33,15 @@ export function AppShell({ session, onSessionChange, children }: AppShellProps) 
   return (
     <WorkspaceProvider>
       <SummaryProvider>
-        <PageMetaProvider>
-          <ShortcutsProvider>
-            <ShellFrame onSessionChange={onSessionChange} session={session}>
-              {children}
-            </ShellFrame>
-          </ShortcutsProvider>
-        </PageMetaProvider>
+        <InboxProvider>
+          <PageMetaProvider>
+            <ShortcutsProvider>
+              <ShellFrame onSessionChange={onSessionChange} session={session}>
+                {children}
+              </ShellFrame>
+            </ShortcutsProvider>
+          </PageMetaProvider>
+        </InboxProvider>
       </SummaryProvider>
     </WorkspaceProvider>
   );
