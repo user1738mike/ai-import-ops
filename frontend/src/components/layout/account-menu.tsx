@@ -14,6 +14,8 @@ interface AccountMenuProps {
   signingOut: boolean;
   onSignOut: () => void;
   onSwitchWorkspace: (id: number) => void;
+  /** Avatar-only trigger, for the rail footer. */
+  compact?: boolean;
 }
 
 /**
@@ -30,6 +32,7 @@ export function AccountMenu({
   signingOut,
   onSignOut,
   onSwitchWorkspace,
+  compact = false,
 }: AccountMenuProps) {
   const navigate = useNavigate();
   const { setOpen } = useShortcuts();
@@ -74,11 +77,15 @@ export function AccountMenu({
   return (
     <ProfileDropdown
       accounts={accounts}
+      compact={compact}
       defaultAccountId={String(session.active_workspace?.id ?? accounts[0]?.id ?? "")}
       items={items}
       onAccountChange={(account) => onSwitchWorkspace(Number(account.id))}
       onSignOut={onSignOut}
       signOutDisabled={signingOut || session.user === null}
+      {...(compact
+        ? { title: `${session.user?.username ?? "Signed in"} · ${session.active_workspace?.name ?? "No workspace"}` }
+        : {})}
     />
   );
 }
