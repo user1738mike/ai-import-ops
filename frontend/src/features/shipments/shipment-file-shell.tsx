@@ -139,7 +139,19 @@ export function ShipmentFileShell() {
     );
   }
 
-  if (!shipment) return null;
+  if (!shipment) {
+    // Never a blank canvas: if the packet did not arrive and nothing raised, say
+    // so and offer the retry.
+    return (
+      <div className="p-4">
+        <ErrorState
+          message="The shipment file did not load. Retry, or check the reference is still in this workspace."
+          onRetry={refresh}
+          title="Shipment file unavailable"
+        />
+      </div>
+    );
+  }
 
   const ready = shipment.audit_status.ready_to_lodge;
   const readinessTone: PillTone = ready ? "emerald" : shipment.audit_status.unresolved_count ? "red" : "amber";

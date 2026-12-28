@@ -1,6 +1,6 @@
 import { Loader2 } from "lucide-react";
 import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
-import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { LoadingState } from "./components/data/states";
 import { AppShell } from "./components/layout/app-shell";
@@ -97,8 +97,18 @@ function FullScreenStatus({ label }: { label: string }) {
 }
 
 function Protected({ session, children }: { session: Session; children: ReactNode }) {
-  if (!session.authenticated) return <Navigate replace to="/login" />;
+  const location = useLocation();
+  // Carry the page that was asked for into the sign-in screen, so a deep link
+  // is not silently replaced by the register once the clerk is authenticated.
+  if (!session.authenticated) return <Navigate replace state={{ from: location }} to="/login" />;
   return <>{children}</>;
+}
+
+/** The page a signed-out visitor asked for before the login screen intervened. */
+function returnPath(state: unknown): string {
+  const from = (state as { from?: { pathname?: string; search?: string } } | null)?.from;
+  if (!from?.pathname || from.pathname === "/login") return "/shipments";
+  return `${from.pathname}${from.search ?? ""}`;
 }
 
 function ShellRoute({
@@ -127,6 +137,7 @@ function ShellRoute({
 
 export function App() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [session, setSession] = useState<Session | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
@@ -187,7 +198,7 @@ export function App() {
 
   function handleAuthenticated(next: Session) {
     setSession(next);
-    navigate("/shipments", { replace: true });
+    navigate(returnPath(location.state), { replace: true });
   }
 
   const landing = activeSession.authenticated ? "/shipments" : "/login";
@@ -199,7 +210,7 @@ export function App() {
         path="/login"
         element={
           activeSession.authenticated ? (
-            <Navigate replace to="/shipments" />
+            <Navigate replace to={returnPath(location.state)} />
           ) : (
             <LoginPage onAuthenticated={handleAuthenticated} />
           )
@@ -209,7 +220,7 @@ export function App() {
         path="/register"
         element={
           activeSession.authenticated ? (
-            <Navigate replace to="/shipments" />
+            <Navigate replace to={returnPath(location.state)} />
           ) : (
             <RegisterPage onAuthenticated={handleAuthenticated} />
           )
