@@ -22,7 +22,41 @@ in Kenya, starting with the Kenya ACD four-document match. -->
 
 ## Environment Variables
 
-<!-- TODO: table of each variable from .env.example with its purpose. -->
+Copy `.env.example` to `.env` and fill in the values you need; every key is
+documented inline in the template. The database, Redis, and Django core keys
+are required, and the AI keys are optional.
+
+### AI provider
+
+`AI_PROVIDER` chooses the client document extraction calls:
+
+| `AI_PROVIDER` | Credentials | Behaviour |
+| --- | --- | --- |
+| unset or empty | none | deterministic regex extraction, no network calls |
+| `anthropic` | `AI_API_KEY` (+ optional `AI_MODEL`) | Claude messages API |
+| `cloudflare` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Cloudflare Workers AI through its OpenAI-compatible endpoint |
+
+Anything missing or unusable degrades to the deterministic extractor for that
+document (the reason is recorded on the extraction result), so a missing key
+never fails a packet or blocks startup.
+
+Workers AI calls go to
+`https://api.cloudflare.com/client/v4/accounts/<account_id>/ai/v1` and the API
+token needs the **Workers AI: Read** permission. `CLOUDFLARE_AI_MODEL`
+defaults to `@cf/openai/gpt-oss-120b`; `@cf/meta/llama-3.1-8b-instruct` is the
+cheaper option when quota is the constraint. Switch models per environment by
+changing that one variable, or per call with `--model` on the probe below.
+
+To check credentials and model against the live endpoint (this spends real
+Neurons, so it is not part of `pytest`):
+
+```bash
+python manage.py check_ai_provider                     # uses AI_PROVIDER
+python manage.py check_ai_provider --model @cf/meta/llama-3.1-8b-instruct
+```
+
+It prints the provider, model, latency, and completion; a `429` exits with a
+message about quota, and a `5xx` about an upstream error.
 
 ## Customer UI
 

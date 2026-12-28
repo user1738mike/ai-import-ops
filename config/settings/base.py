@@ -127,14 +127,25 @@ MEDIA_ROOT = BASE_DIR / "media"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # --- AI provider configuration -------------------------------------------
-# AI_API_KEY: API key for the primary AI provider (Anthropic Claude; the
-# OpenAI SDK is an optional swap, see requirements/base.txt).
-# AI_FALLBACK_MODE: "deterministic" (default) means document processing runs
-# without AI calls whenever no key is present. TODO: consume these settings
-# from the extraction pipeline in apps.documents.
+# AI_PROVIDER: which client apps.documents builds. "anthropic" uses
+# AI_API_KEY, "cloudflare" uses the CLOUDFLARE_* values below, and an empty
+# value keeps document processing on the deterministic regex extractor.
+# Credentials are read as empty strings so a missing key never breaks
+# startup: apps.core.ai_client refuses to build a client it cannot configure,
+# and the extractor falls back for that document.
+AI_PROVIDER = env("AI_PROVIDER", default="")
 AI_API_KEY = env("AI_API_KEY", default="")
 AI_MODEL = env("AI_MODEL", default="")
 AI_FALLBACK_MODE = env("AI_FALLBACK_MODE", default="deterministic")
+
+# Cloudflare Workers AI, reached through its OpenAI-compatible endpoint at
+# https://api.cloudflare.com/client/v4/accounts/<id>/ai/v1 (see
+# apps/core/ai_client.py). The default model is the reasoner, because
+# extraction demands strict JSON with a citation per field; the lighter
+# fallback is @cf/meta/llama-3.1-8b-instruct.
+CLOUDFLARE_ACCOUNT_ID = env("CLOUDFLARE_ACCOUNT_ID", default="")
+CLOUDFLARE_API_TOKEN = env("CLOUDFLARE_API_TOKEN", default="")
+CLOUDFLARE_AI_MODEL = env("CLOUDFLARE_AI_MODEL", default="@cf/openai/gpt-oss-120b")
 
 # --- Background tasks / cache --------------------------------------------
 # TODO: wire a Celery app (apps.core) to CELERY_BROKER_URL.

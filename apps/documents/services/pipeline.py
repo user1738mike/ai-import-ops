@@ -35,6 +35,44 @@ class PdfFallbackExtractor(BaseExtractor):
         )
 
 
+def _llm_kwargs() -> dict[str, Any] | None:
+    """Resolve the configured provider into LlmExtractor arguments.
+
+    Returns None when document processing should stay deterministic: no
+    provider selected, or the selected provider has no usable credential. A
+    half-configured Cloudflare deployment therefore degrades to the regex
+    extractor instead of raising at import or failing the whole packet.
+    """
+    provider = (getattr(settings, "AI_PROVIDER", "") or "").strip().lower()
+
+    if provider == "cloudflare":
+        account = (getattr(settings, "CLOUDFLARE_ACCOUNT_ID", "") or "").strip()
+        token = (getattr(settings, "CLOUDFLARE_API_TOKEN", "") or "").strip()
+        if not account or not token:
+            logger.warning(
+                "AI_PROVIDER is cloudflare but CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN "
+                "are incomplete; using deterministic extraction."
+            )
+            return None
+        return {
+            "provider": "cloudflare",
+            "model": (getattr(settings, "CLOUDFLARE_AI_MODEL", "") or "").strip() or None,
+        }
+
+    api_key = getattr(settings, "AI_API_KEY", "") or ""
+    if not api_key:
+        return None
+    kwargs: dict[str, Any] = {
+        "api_key": api_key,
+        "model": getattr(settings, "AI_MODEL", "") or None,
+    }
+    # "anthropic" is LlmExtractor's default, so it is left implicit: callers
+    # that inject a factory keep their existing signatures.
+    if provider == "openai":
+        kwargs["provider"] = "openai"
+    return kwargs
+
+
 def extract_document(
     pdf_path: str | Path,
     document_type: str,
@@ -58,15 +96,15 @@ def extract_document(
 
     resolved_document_id = document_id or Path(pdf_path).stem or document_type
     fallback = RegexExtractor()
+    provider_kwargs = _llm_kwargs()
     if extractor is not None:
         result = extractor.extract(document_type, pages, resolved_document_id)
         used_fallback = bool(result.errors) or extractor.name.startswith("fallback")
-    elif settings.AI_API_KEY:
+    elif provider_kwargs is not None:
         try:
             result = LlmExtractor(
-                api_key=settings.AI_API_KEY,
-                model=settings.AI_MODEL or None,
                 fallback=fallback,
+                **provider_kwargs,
             ).extract(document_type, pages, resolved_document_id)
             used_fallback = bool(result.errors)
         except Exception as exc:

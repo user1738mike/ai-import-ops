@@ -1,4 +1,8 @@
-"""LLM extractor: Claude/OpenAI call returning parsed fields, with fallback.
+"""LLM extractor: one provider call returning parsed fields, with fallback.
+
+The provider is chosen by the caller (Anthropic Claude, OpenAI, or Cloudflare
+Workers AI through its OpenAI-compatible endpoint). Cloudflare credentials and
+URL shaping live in apps.core.ai_client.
 
 The prompt asks for extraction only. It never states rules, tolerances, or
 comparisons: those live in the deterministic rule engine, and a unit test
@@ -14,6 +18,13 @@ from decimal import Decimal
 
 from pydantic import ValidationError as PydanticValidationError
 
+from apps.core.ai_client import (
+    build_ai_client,
+    cloudflare_model,
+    describe_provider_error,
+    is_quota_exhausted,
+    is_upstream_failure,
+)
 from apps.documents.extractors.base import (
     EXPECTED_EXTRACTION_FIELDS,
     ExtractionResult,
@@ -110,7 +121,7 @@ class LlmExtractor(Extractor):
     def extract(self, document_key: str, pages: list[str], document_id: str) -> ExtractionResult:
         prompt = build_prompt(document_key) if self.prompt == DEFAULT_PROMPT else self.prompt
         try:
-            raw = self._call(self._marked_pages(pages), prompt)
+            raw = self._call(self._marked_pages(pages), prompt, document_key)
             payload = json.loads(raw)
             if not isinstance(payload, dict):
                 raise ValueError("LLM payload is not a JSON object")
@@ -236,9 +247,13 @@ class LlmExtractor(Extractor):
             )
         return fields, errors, invalid_metadata_fields
 
-    def _call(self, marked_text: str, prompt: str) -> str:
+    def _call(self, marked_text: str, prompt: str, document_key: str = "") -> str:
         if self.transport is not None:
             return self.transport(f"{prompt}\n\n{marked_text}")
+        # Cloudflare credentials come from settings, not the constructor, so
+        # this branch is checked before the api_key guard below.
+        if self.provider == "cloudflare":
+            return self._call_cloudflare(marked_text, prompt, document_key)
         if not self.api_key:
             raise ExtractorError("no API key configured for LLM extraction")
         if self.provider == "anthropic":
@@ -270,4 +285,45 @@ class LlmExtractor(Extractor):
             model=self.model or "gpt-4o-mini",
             messages=[{"role": "user", "content": f"{prompt}\n\n{marked_text}"}],
         )
+        return response.choices[0].message.content or ""
+
+    def _call_cloudflare(self, marked_text: str, prompt: str, document_key: str = "") -> str:
+        """Call Workers AI and translate every failure into the fallback contract.
+
+        A 429 means the Neuron quota or rate limit is exhausted and a 5xx means
+        the upstream model failed. Neither is a reason for the packet to fail:
+        both raise ExtractorError, which extract() converts into a deterministic
+        fallback result carrying the reason, so the audit continues and the
+        document is marked for review with an honest error string.
+        """
+        model = self.model or cloudflare_model()
+        # An explicit token (tests, one-off scripts) wins over settings.
+        client = build_ai_client(api_token=self.api_key or None)
+        try:
+            response = client.chat.completions.create(
+                model=model,
+                messages=[{"role": "user", "content": f"{prompt}\n\n{marked_text}"}],
+            )
+        except Exception as exc:
+            status, cf_ray = describe_provider_error(exc)
+            logger.warning(
+                "Cloudflare Workers AI failure: document_type=%s model=%s status=%s "
+                "cf-ray=%s error=%s",
+                document_key or "unknown",
+                model,
+                status if status is not None else "none",
+                cf_ray or "none",
+                exc,
+            )
+            if is_quota_exhausted(status):
+                raise ExtractorError(
+                    "Cloudflare Workers AI rate or Neuron quota exhausted "
+                    f"(status 429, cf-ray {cf_ray or 'none'}); deterministic fallback used."
+                ) from exc
+            if is_upstream_failure(status):
+                raise ExtractorError(
+                    f"Cloudflare Workers AI upstream error (status {status}, "
+                    f"cf-ray {cf_ray or 'none'}); deterministic fallback used."
+                ) from exc
+            raise ExtractorError(f"Cloudflare Workers AI request failed: {exc}") from exc
         return response.choices[0].message.content or ""
