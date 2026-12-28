@@ -121,6 +121,7 @@ function ShellFrame({
             breadcrumbs={breadcrumbsFor(location.pathname, meta)}
             onNewPacket={() => setIntakeOpen(true)}
             onSignOut={() => void handleSignOut()}
+            onSwitchWorkspace={(id) => void handleWorkspaceSwitch(id)}
             session={session}
             signingOut={signingOut}
           />

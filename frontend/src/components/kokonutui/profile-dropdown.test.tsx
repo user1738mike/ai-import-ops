@@ -1,36 +1,50 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import ProfileDropdown, { type ProfileDropdownProps } from "./profile-dropdown";
+import ProfileDropdown, { type Account } from "./profile-dropdown";
 
-const BASE: ProfileDropdownProps = {
+const NAIROBI: Account = {
+  id: "2",
   name: "Jane Wanjiru",
   email: "jane@coastcustoms.co.ke",
   agencyName: "Coast Customs Agency",
   kraPin: "P051234567X",
   role: "owner",
+  plan: "Agency",
 };
 
-function renderMenu(overrides: Partial<ProfileDropdownProps> = {}) {
-  return render(
-    <MemoryRouter>
-      <ProfileDropdown {...BASE} {...overrides} />
-    </MemoryRouter>,
-  );
+const MOMBASA: Account = {
+  id: "5",
+  name: "Jane Wanjiru",
+  email: "jane@coastcustoms.co.ke",
+  agencyName: "Mombasa Imports",
+  kraPin: "",
+  role: "admin",
+};
+
+function renderMenu(
+  accounts: Account[] = [NAIROBI],
+  extra: Partial<React.ComponentProps<typeof ProfileDropdown>> = {},
+) {
+  return render(<ProfileDropdown accounts={accounts} defaultAccountId={accounts[0]?.id} {...extra} />);
 }
 
-async function openMenu(user: ReturnType<typeof userEvent.setup>) {
-  const trigger = screen.getByRole("button", { name: "Open profile menu" });
+// Both pages of the panel carry role="menu"; the main page is the named one.
+const mainMenu = () => screen.queryByRole("menu", { name: /Account menu for/ });
+
+async function openMenu(
+  user: ReturnType<typeof userEvent.setup>,
+  container: HTMLElement = document.body,
+) {
+  const trigger = within(container).getByRole("button", { name: "Open profile menu" });
   await user.click(trigger);
-  await screen.findByRole("menu");
+  await screen.findByRole("menu", { name: /Account menu for/ });
   return trigger;
 }
 
 describe("ProfileDropdown", () => {
   beforeEach(() => {
-    // jsdom has no ResizeObserver; the panel observes its own height.
     vi.stubGlobal(
       "ResizeObserver",
       class {
@@ -39,70 +53,111 @@ describe("ProfileDropdown", () => {
         disconnect() {}
       },
     );
+    // jsdom has no pointer capture; the held sign-out uses it.
+    Element.prototype.setPointerCapture = vi.fn();
+    Element.prototype.releasePointerCapture = vi.fn();
   });
 
   it("shows the real identity, agency, role and KRA PIN", async () => {
     const user = userEvent.setup();
-    renderMenu();
+    const { container } = renderMenu();
     await openMenu(user);
+    // Identity and the agency block sit above the menu rows, inside the panel.
+    const panel = container.firstElementChild as HTMLElement;
 
-    expect(screen.getByText("Jane Wanjiru")).toBeInTheDocument();
-    expect(screen.getByText("jane@coastcustoms.co.ke")).toBeInTheDocument();
-    expect(screen.getByText("Coast Customs Agency")).toBeInTheDocument();
-    expect(screen.getByText("owner")).toBeInTheDocument();
-    const pin = screen.getByText("P051234567X");
-    expect(pin).toBeInTheDocument();
+    // The name also appears in the switcher page's account list; the header copy
+    // is the one beside the agency block.
+    expect(within(panel).getAllByText("Jane Wanjiru").length).toBeGreaterThan(0);
+    expect(within(panel).getAllByText("jane@coastcustoms.co.ke").length).toBeGreaterThan(0);
+    expect(within(panel).getAllByText("Coast Customs Agency").length).toBeGreaterThan(0);
+    expect(within(panel).getByText("owner")).toBeInTheDocument();
+    // Plan pill beside the name, plus the "Agency" term in the agency block.
+    expect(within(panel).getAllByText("Agency")).toHaveLength(2);
+    const pin = within(panel).getByText("P051234567X");
     expect(pin.className).toContain("font-mono");
   });
 
-  it("says PIN not set in amber when the PIN is missing or malformed", async () => {
+  it("says PIN not set in amber when the PIN is blank or malformed", async () => {
     const user = userEvent.setup();
-    renderMenu({ kraPin: "" });
-    await openMenu(user);
+    renderMenu([{ ...NAIROBI, kraPin: "" }]);
+    const blank = renderMenu([{ ...NAIROBI, kraPin: "" }]);
+    await openMenu(user, blank.container);
+    expect(within(blank.container).getByText("PIN not set").className).toContain("amber");
+    expect(within(blank.container).queryByText("P051234567X")).toBeNull();
+    blank.unmount();
 
-    const chip = screen.getByText("PIN not set");
-    expect(chip.className).toContain("amber");
-    expect(screen.queryByText("P051234567X")).toBeNull();
+    const malformed = renderMenu([{ ...NAIROBI, kraPin: "P0512345X" }]);
+    await openMenu(user, malformed.container);
+    expect(within(malformed.container).getByText("PIN not set")).toBeInTheDocument();
+    expect(within(malformed.container).queryByText("P0512345X")).toBeNull();
   });
 
-  it("rejects a malformed PIN as firmly as a missing one", async () => {
+  it("falls back to initials rather than calling a remote avatar service", async () => {
     const user = userEvent.setup();
-    renderMenu({ kraPin: "P0512345X" });
-    await openMenu(user);
+    const { container } = renderMenu();
+    // Initials, never an <img> and never a DiceBear request.
+    expect(container.textContent).toContain("JW");
+    expect(container.querySelector("img")).toBeNull();
 
-    expect(screen.getByText("PIN not set")).toBeInTheDocument();
-    expect(screen.queryByText("P0512345X")).toBeNull();
+    await openMenu(user);
+    expect(container.innerHTML).not.toContain("dicebear");
   });
 
-  it("falls back to initials when no avatar is set, and renders one when it is", async () => {
+  it("switches agency through onAccountChange", async () => {
     const user = userEvent.setup();
-    const { unmount } = renderMenu();
+    const onAccountChange = vi.fn();
+    renderMenu([NAIROBI, MOMBASA], { onAccountChange });
     await openMenu(user);
-    expect(screen.getAllByText("JW").length).toBeGreaterThan(0);
-    expect(screen.queryByRole("img")).toBeNull();
-    unmount();
 
-    const { container } = renderMenu({ avatarUrl: "https://example.test/avatar.png" });
-    const avatar = container.querySelector("img");
-    expect(avatar).toHaveAttribute("src", "https://example.test/avatar.png");
-    expect(container.textContent).not.toContain("JW");
+    await user.click(within(mainMenu()!).getByRole("menuitem", { name: /Switch agency/ }));
+    await user.click(await screen.findByRole("menuitemradio", { name: /Mombasa Imports/ }));
+
+    expect(onAccountChange).toHaveBeenCalledWith(expect.objectContaining({ id: "5" }));
+    await waitFor(() =>
+      expect(screen.getByRole("menuitemradio", { name: /Mombasa Imports/ })).toBeInTheDocument(),
+    );
   });
 
-  it("calls onSignOut when Sign out is chosen", async () => {
+  it("does not offer a switcher for a single agency", async () => {
+    const user = userEvent.setup();
+    renderMenu();
+    await openMenu(user);
+    // The second page always renders its own "back" row; only the main page's
+    // entry is the switcher.
+    const menu = mainMenu()!;
+    expect(within(menu).queryByRole("menuitem", { name: /Switch agency/ })).toBeNull();
+  });
+
+  it("signs out only after the row is held", async () => {
     const user = userEvent.setup();
     const onSignOut = vi.fn();
-    renderMenu({ onSignOut });
+    renderMenu([NAIROBI], { onSignOut, holdDuration: 300 });
     await openMenu(user);
 
-    await user.click(screen.getByRole("menuitem", { name: /Sign out/ }));
+    const signOut = screen.getByRole("menuitem", { name: /Sign out/ });
+    await user.click(signOut);
+    expect(onSignOut).not.toHaveBeenCalled();
 
-    expect(onSignOut).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        signOut.dispatchEvent(
+          new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1 }),
+        );
+      });
+      act(() => {
+        vi.advanceTimersByTime(400);
+      });
+      expect(onSignOut).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("disables Sign out, with a reason, when sign-out is not configured", async () => {
+  it("renders Sign out disabled, with the reason, when sign-out is not configured", async () => {
     const user = userEvent.setup();
     const onSignOut = vi.fn();
-    renderMenu({ onSignOut, signOutDisabled: true });
+    renderMenu([NAIROBI], { onSignOut, signOutDisabled: true });
     await openMenu(user);
 
     const signOut = screen.getByRole("menuitem", { name: /Sign out/ });
@@ -114,12 +169,18 @@ describe("ProfileDropdown", () => {
 
   it("opens from the keyboard, walks the items, and restores focus on Escape", async () => {
     const user = userEvent.setup();
-    const trigger = renderMenu() && screen.getByRole("button", { name: "Open profile menu" });
+    renderMenu([NAIROBI], {
+      items: [
+        { label: "Agency settings", onSelect: () => undefined },
+        { label: "Importer clients", onSelect: () => undefined },
+      ],
+    });
+    const trigger = screen.getByRole("button", { name: "Open profile menu" });
     trigger.focus();
     expect(trigger).toHaveFocus();
 
     await user.keyboard("{ArrowDown}");
-    await screen.findByRole("menu");
+    await screen.findByRole("menu", { name: /Account menu for/ });
     expect(screen.getByRole("menuitem", { name: /Agency settings/ })).toHaveFocus();
 
     await user.keyboard("{ArrowDown}");
@@ -127,17 +188,20 @@ describe("ProfileDropdown", () => {
 
     await user.keyboard("{Escape}");
     await waitFor(() => expect(trigger).toHaveFocus());
-    expect(screen.queryByRole("menu")).toBeNull();
+    expect(mainMenu()).toBeNull();
   });
 
-  it("opens the keyboard-shortcuts overlay from the menu", async () => {
+  it("runs a menu item's action and closes", async () => {
     const user = userEvent.setup();
     const onOpenShortcuts = vi.fn();
-    renderMenu({ onOpenShortcuts });
+    renderMenu([NAIROBI], {
+      items: [{ label: "Keyboard shortcuts", value: "?", onSelect: onOpenShortcuts }],
+    });
     await openMenu(user);
 
     await user.click(screen.getByRole("menuitem", { name: /Keyboard shortcuts/ }));
 
     expect(onOpenShortcuts).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mainMenu()).toBeNull());
   });
 });

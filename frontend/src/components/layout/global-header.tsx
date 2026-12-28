@@ -17,7 +17,7 @@ import { getShipmentPage } from "../../lib/api";
 import { exceptionCount, useTriageSummary } from "../../lib/summary-store";
 import type { Session, Shipment } from "../../lib/types";
 import { clearanceStageLabels, cn } from "../../lib/utils";
-import { useClientFilter, useWorkspace } from "../../lib/workspace-store";
+import { useClientFilter } from "../../lib/workspace-store";
 import { AccountMenu } from "./account-menu";
 import { StatusPill } from "../data/status-pill";
 import { Input } from "../ui/input";
@@ -219,6 +219,7 @@ interface GlobalHeaderProps {
   session: Session;
   signingOut: boolean;
   onSignOut: () => void;
+  onSwitchWorkspace: (id: number) => void;
 }
 
 // The header's own way in. Same destinations as the rail, so a clerk who
@@ -240,9 +241,9 @@ export function GlobalHeader({
   session,
   signingOut,
   onSignOut,
+  onSwitchWorkspace,
 }: GlobalHeaderProps) {
   const { clientFilter, setClientFilter } = useClientFilter();
-  const { me } = useWorkspace();
   const { counts } = useTriageSummary();
   const pathname = useLocation().pathname;
   const openExceptions = exceptionCount(counts);
@@ -347,8 +348,8 @@ export function GlobalHeader({
           <span className="hidden sm:inline">New Shipment Packet</span>
         </ShimmerButton>
         <AccountMenu
-          me={me}
           onSignOut={onSignOut}
+          onSwitchWorkspace={onSwitchWorkspace}
           session={session}
           signingOut={signingOut}
         />
