@@ -16,9 +16,7 @@ def _workspace_with_owner(username: str = "pin-owner") -> tuple[Workspace, objec
     WorkspaceMembership.objects.create(
         workspace=workspace, user=user, role=WorkspaceMembership.Role.OWNER
     )
-    UserProfile.objects.create(
-        user=user, company_name=workspace.name, default_workspace=workspace
-    )
+    UserProfile.objects.create(user=user, company_name=workspace.name, default_workspace=workspace)
     return workspace, user
 
 

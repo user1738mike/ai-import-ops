@@ -43,10 +43,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--model",
             default="",
-            help=(
-                "Override the model id. Cloudflare defaults to "
-                f"{DEFAULT_CLOUDFLARE_MODEL}."
-            ),
+            help=("Override the model id. Cloudflare defaults to " f"{DEFAULT_CLOUDFLARE_MODEL}."),
         )
         parser.add_argument("--prompt", default=DEFAULT_PROMPT, help="Prompt to send.")
         parser.add_argument(
@@ -58,8 +55,8 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         provider = (
-            options["provider"] or getattr(settings, "AI_PROVIDER", "") or ""
-        ).strip().lower()
+            (options["provider"] or getattr(settings, "AI_PROVIDER", "") or "").strip().lower()
+        )
         if not provider:
             raise CommandError(
                 "No provider selected: set AI_PROVIDER=cloudflare (or pass --provider), "

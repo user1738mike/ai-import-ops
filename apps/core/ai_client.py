@@ -18,9 +18,7 @@ from typing import Any
 
 # Cloudflare Workers AI exposes an OpenAI-compatible surface under the
 # account-scoped path. The account id is interpolated, never defaulted.
-CLOUDFLARE_BASE_URL_TEMPLATE = (
-    "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1"
-)
+CLOUDFLARE_BASE_URL_TEMPLATE = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1"
 
 # Structured extraction needs a model that can hold a strict JSON contract with
 # a citation per field. The 120B reasoner is the default; the 8B instruct model

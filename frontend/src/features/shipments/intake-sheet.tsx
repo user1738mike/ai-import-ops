@@ -10,7 +10,7 @@ import { NumberInput } from "../../components/ui/number-input";
 import { Label } from "../../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Sheet } from "../../components/ui/sheet";
-import { getImporterClients, ingestShipment } from "../../lib/api";
+import { getImporterClients, getShipmentPage, ingestShipment, uploadDocument } from "../../lib/api";
 import type { DocumentType, ImporterClient, Shipment, TransportMode } from "../../lib/types";
 import { documentTypeLabel } from "../../lib/utils";
 
@@ -81,6 +81,10 @@ export function IntakeSheet({ open, onOpenChange, onIngested }: IntakeSheetProps
   const [clientsError, setClientsError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [matches, setMatches] = useState<Shipment[]>([]);
+  const [matchesLoading, setMatchesLoading] = useState(false);
+  const [matchesError, setMatchesError] = useState<string | null>(null);
+  const [attachTarget, setAttachTarget] = useState<number | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -100,6 +104,72 @@ export function IntakeSheet({ open, onOpenChange, onIngested }: IntakeSheetProps
       });
     return () => controller.abort();
   }, [open]);
+
+  // A clerk who is re-sending paperwork for a shipment that already exists should
+  // not have to build a second file for it: the B/L or reference typed above is
+  // enough to suggest the register's own rows.
+  const lookupTerm = (meta.billOrAwb.trim() || meta.reference.trim()).slice(0, 64);
+
+  useEffect(() => {
+    if (!open || lookupTerm.length < 4) {
+      setMatches([]);
+      setMatchesError(null);
+      setMatchesLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setMatchesLoading(true);
+    const timer = window.setTimeout(() => {
+      getShipmentPage({ search: lookupTerm, page_size: 3 }, controller.signal)
+        .then((response) => {
+          setMatches(response.results);
+          setMatchesError(null);
+        })
+        .catch((requestError: unknown) => {
+          if (controller.signal.aborted) return;
+          setMatchesError(
+            requestError instanceof Error
+              ? requestError.message
+              : "Could not search the register.",
+          );
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setMatchesLoading(false);
+        });
+    }, 350);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [lookupTerm, open]);
+
+  async function attachTo(shipment: Shipment) {
+    setError(null);
+    if (!queue.length) {
+      setError("Add the source PDFs before attaching them to an existing shipment.");
+      return;
+    }
+    setAttachTarget(shipment.id);
+    try {
+      for (const item of queue) {
+        await uploadDocument(shipment.id, {
+          document_type: item.documentType,
+          file: item.file,
+        });
+      }
+      reset();
+      onOpenChange(false);
+      onIngested(shipment);
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Could not attach the documents to that shipment.",
+      );
+    } finally {
+      setAttachTarget(null);
+    }
+  }
 
   function reset() {
     setMeta(EMPTY_META);
@@ -345,6 +415,60 @@ export function IntakeSheet({ open, onOpenChange, onIngested }: IntakeSheetProps
               />
             </div>
           </div>
+        </section>
+
+        <section className="space-y-2">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+            Attach to existing shipment
+          </h3>
+          {lookupTerm.length < 4 ? (
+            <p className="text-[11px] text-stone-500">
+              Type the B/L or AWB number (or a reference) above and the register's own shipments
+              are offered here.
+            </p>
+          ) : matchesLoading ? (
+            <p className="flex items-center gap-2 text-[12px] text-stone-500" role="status">
+              <Loader2 aria-hidden="true" className="size-3.5 animate-spin text-indigo-600" />
+              Searching the register for {lookupTerm}…
+            </p>
+          ) : matchesError ? (
+            <Alert title="Register search failed" tone="error">
+              {matchesError}
+            </Alert>
+          ) : matches.length ? (
+            <ul className="space-y-1">
+              {matches.map((shipment) => (
+                <li
+                  className="flex items-center gap-2 rounded-md border border-stone-200 bg-stone-50 px-2 py-1.5"
+                  key={shipment.id}
+                >
+                  <span className="min-w-0 flex-1">
+                    <Mono className="block truncate text-[12px] font-semibold text-stone-900">
+                      {shipment.reference}
+                    </Mono>
+                    <span className="block truncate text-[11px] text-stone-500">
+                      {shipment.importer_name} · {shipment.bill_or_awb_number || "no B/L"}
+                    </span>
+                  </span>
+                  <Button
+                    disabled={attachTarget !== null}
+                    onClick={() => void attachTo(shipment)}
+                    size="xs"
+                    variant="outline"
+                  >
+                    {attachTarget === shipment.id ? (
+                      <Loader2 aria-hidden="true" className="animate-spin" />
+                    ) : null}
+                    Attach documents
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[11px] text-stone-500">
+              No shipment carries {lookupTerm} yet — the form below opens a new one.
+            </p>
+          )}
         </section>
 
         <section className="space-y-2">

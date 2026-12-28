@@ -14,6 +14,7 @@ import { Label } from "../../components/ui/label";
 import { updateWorkspace } from "../../lib/api";
 import { formatShortDate } from "../../lib/utils";
 import { useWorkspace } from "../../lib/workspace-store";
+import { InboxSettingsCard } from "./inbox-settings-card";
 
 /**
  * Settings reads from GET /api/accounts/auth/me/. The one editable value is the
@@ -198,6 +199,8 @@ export function SettingsPage() {
               </Link>
             </div>
           </Card>
+
+          <InboxSettingsCard />
         </div>
       ) : (
         <div className="mt-3 flex items-center gap-2 text-[13px] text-stone-500" role="status">

@@ -6,13 +6,13 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('accounts', '0002_workspace_userprofile_default_workspace_and_more'),
+        ("accounts", "0002_workspace_userprofile_default_workspace_and_more"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='workspace',
-            name='kra_pin',
-            field=models.CharField(blank=True, default='', max_length=16),
+            model_name="workspace",
+            name="kra_pin",
+            field=models.CharField(blank=True, default="", max_length=16),
         ),
     ]

@@ -31,9 +31,7 @@ class _RecordingExtractor:
 def test_cloudflare_provider_is_built_from_its_own_settings(monkeypatch):
     monkeypatch.setattr(pipeline, "LlmExtractor", _RecordingExtractor)
     with override_settings(CLOUDFLARE_AI_MODEL="@cf/meta/llama-3.1-8b-instruct"):
-        result = pipeline.extract_document(
-            pdf_path=FIXTURE, document_type="commercial_invoice"
-        )
+        result = pipeline.extract_document(pdf_path=FIXTURE, document_type="commercial_invoice")
 
     assert _RecordingExtractor.captured["provider"] == "cloudflare"
     assert _RecordingExtractor.captured["model"] == "@cf/meta/llama-3.1-8b-instruct"
@@ -53,9 +51,7 @@ def test_cloudflare_model_falls_back_to_the_client_default(monkeypatch):
     assert _RecordingExtractor.captured["model"] is None
 
 
-@override_settings(
-    AI_PROVIDER="cloudflare", CLOUDFLARE_ACCOUNT_ID="acct", CLOUDFLARE_API_TOKEN=""
-)
+@override_settings(AI_PROVIDER="cloudflare", CLOUDFLARE_ACCOUNT_ID="acct", CLOUDFLARE_API_TOKEN="")
 def test_half_configured_cloudflare_stays_deterministic(monkeypatch):
     def _must_not_build(**kwargs):
         raise AssertionError("LlmExtractor must not be built without a token")
@@ -79,9 +75,7 @@ def test_no_provider_keeps_the_regex_path(monkeypatch):
     assert result.extractor_used == "fallback"
 
 
-@override_settings(
-    AI_PROVIDER="anthropic", AI_API_KEY="sk-ant-test", AI_MODEL="claude-sonnet-4-5"
-)
+@override_settings(AI_PROVIDER="anthropic", AI_API_KEY="sk-ant-test", AI_MODEL="claude-sonnet-4-5")
 def test_anthropic_path_is_unchanged(monkeypatch):
     monkeypatch.setattr(pipeline, "LlmExtractor", _RecordingExtractor)
     pipeline.extract_document(pdf_path=FIXTURE, document_type="commercial_invoice")

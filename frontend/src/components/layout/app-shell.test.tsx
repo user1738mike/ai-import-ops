@@ -13,6 +13,7 @@ const apiMocks = vi.hoisted(() => ({
   signOut: vi.fn(),
   activateWorkspace: vi.fn(),
   getShipmentPage: vi.fn(),
+  getInbox: vi.fn(),
 }));
 
 vi.mock("../../lib/api", () => ({
@@ -89,6 +90,10 @@ describe("AppShell", () => {
       generated_at: "2026-12-26T08:00:00Z",
     });
     apiMocks.getImporterClients.mockResolvedValue([]);
+    apiMocks.getInbox.mockResolvedValue({
+      results: [],
+      counts: { unprocessed: 0, waiting: 0, attachments: 0 },
+    });
     apiMocks.getMe.mockResolvedValue(me);
   });
 
@@ -102,6 +107,32 @@ describe("AppShell", () => {
     expect(rail).toHaveTextContent("Billing & Usage");
     // 2 missing paperwork + 1 mismatch; demurrage risk is money, not a document exception.
     expect(await screen.findByLabelText("3 open exceptions")).toHaveTextContent("3");
+  });
+
+  it("puts Inbox above Control Tower and badges what is waiting there", async () => {
+    apiMocks.getInbox.mockResolvedValue({
+      results: [],
+      counts: { unprocessed: 2, waiting: 2, attachments: 5 },
+    });
+    renderShell();
+
+    const rail = screen.getByLabelText("Workspace navigation");
+    expect(rail).toHaveTextContent("Inbox");
+    const labels = Array.from(rail.querySelectorAll("a")).map((link) => link.textContent ?? "");
+    expect(labels.findIndex((label) => label.includes("Inbox"))).toBeLessThan(
+      labels.findIndex((label) => label.includes("Control Tower")),
+    );
+    expect(
+      await screen.findByLabelText("2 messages waiting in the inbox"),
+    ).toHaveTextContent("2");
+  });
+
+  it("hides the inbox badge when nothing is waiting", async () => {
+    renderShell();
+
+    const rail = screen.getByLabelText("Workspace navigation");
+    expect(rail).toHaveTextContent("Inbox");
+    expect(screen.queryByLabelText(/messages waiting in the inbox/)).not.toBeInTheDocument();
   });
 
   it("shows the workspace and plan inside the switcher", async () => {

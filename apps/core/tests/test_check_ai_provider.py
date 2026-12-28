@@ -25,9 +25,7 @@ def _client(outcome):
         calls.append(kwargs)
         if isinstance(outcome, BaseException):
             raise outcome
-        return SimpleNamespace(
-            choices=[SimpleNamespace(message=SimpleNamespace(content=outcome))]
-        )
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=outcome))])
 
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     return client, calls

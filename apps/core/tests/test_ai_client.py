@@ -70,9 +70,7 @@ def test_builds_client_with_timeout_and_no_silent_retries(monkeypatch):
     monkeypatch.setattr(openai, "OpenAI", Recorder)
     build_ai_client(timeout=7.5)
 
-    assert captured["base_url"] == (
-        "https://api.cloudflare.com/client/v4/accounts/acct-123/ai/v1"
-    )
+    assert captured["base_url"] == ("https://api.cloudflare.com/client/v4/accounts/acct-123/ai/v1")
     assert captured["api_key"] == "tok-abc"
     assert captured["timeout"] == 7.5
     # Retries are a caller decision: a quota error must surface, not be re-spent.
