@@ -71,7 +71,13 @@ def get_attachment(request, attachment_id: int) -> InboxAttachment:
 
 
 class InboxListView(APIView):
-    """Unprocessed mail, with the attachments and the suggested owner."""
+    """Mail waiting for a clerk, with its attachments and the suggested owner.
+
+    ``counts`` separates the three numbers the UI shows: ``unprocessed`` (no
+    classification yet), ``waiting`` (unprocessed plus classified-but-unfiled —
+    the queue the rail badges) and ``attachments`` (documents sitting in those
+    messages, so an empty inbox cannot report a stray document count).
+    """
 
     permission_classes = (IsAuthenticated,)
 

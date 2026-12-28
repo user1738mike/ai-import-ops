@@ -437,3 +437,96 @@ def test_the_command_reports_a_mailbox_that_cannot_be_polled(workspace_owner):
     workspace, _user = workspace_owner
     with pytest.raises(CommandError):
         call_command("ingest_inbox", "--workspace", str(workspace.pk))
+
+
+# --- the failure paths a provider or a clerk will actually hit ---------------
+
+
+@pytest.mark.django_db
+def test_a_pdf_over_the_size_cap_is_refused(workspace_owner, monkeypatch):
+    workspace, _user = workspace_owner
+    monkeypatch.setattr("apps.inbox.views.MAX_FORWARD_BYTES", 10)
+
+    response = post_pdf(address=forward_address(workspace))
+
+    assert response.status_code == 400
+    assert "is larger than" in str(response.data["files"])
+    assert InboxMessage.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_an_unknown_mode_is_refused(api_client):
+    response = api_client.patch(
+        reverse("inbox-settings"), {"mode": "carrier-pigeon"}, format="json"
+    )
+
+    assert response.status_code == 400
+    assert "Choose one of" in str(response.data["mode"])
+
+
+@pytest.mark.django_db
+def test_a_non_numeric_imap_port_is_refused(api_client, workspace_owner):
+    response = api_client.patch(
+        reverse("inbox-settings"),
+        {"imap": {"host": "imap.forwarder.co.ke", "port": "not-a-port"}},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert "Use a port number" in str(response.data["imap.port"])
+
+
+@pytest.mark.django_db
+def test_an_unknown_message_id_is_not_found(api_client):
+    for route, payload in (
+        ("inbox-create-shipment", {"importer_name": "Mombasa Imports Ltd"}),
+        ("inbox-attach", {"shipment_id": 1}),
+    ):
+        response = api_client.post(reverse(route, args=[9999]), payload, format="json")
+        assert response.status_code == 404, route
+
+
+@pytest.mark.django_db
+def test_another_workspaces_message_is_invisible(api_client, workspace_owner):
+    from apps.accounts.models import InboxSettings as Settings
+
+    other_user = get_user_model().objects.create_user(username="other-clerk", password="x")
+    other_workspace = Workspace.objects.create(name="Rival Customs", created_by=other_user)
+    other_address = Settings.objects.create(workspace=other_workspace).forward_address
+    created = post_pdf(address=other_address, message_id="<rival-1@example.co.ke>")
+
+    assert created.status_code == 201
+    listed = api_client.get(reverse("inbox-list"))
+    assert listed.data["results"] == []
+    attachment_id = created.data["attachments"][0]["id"]
+    assert api_client.get(reverse("inbox-attachment-file", args=[attachment_id])).status_code == 404
+    assert (
+        api_client.delete(reverse("inbox-message-dismiss", args=[created.data["id"]])).status_code
+        == 404
+    )
+
+
+@pytest.mark.django_db
+def test_a_file_missing_from_disk_is_a_404(api_client, workspace_owner):
+    workspace, _user = workspace_owner
+    created = post_pdf(address=forward_address(workspace))
+    attachment = InboxAttachment.objects.get(pk=created.data["attachments"][0]["id"])
+    attachment.file.storage.delete(attachment.file.name)
+
+    response = api_client.get(reverse("inbox-attachment-file", args=[attachment.pk]))
+
+    assert response.status_code == 404
+    assert "no longer on disk" in str(response.data["detail"])
+
+
+@pytest.mark.django_db
+def test_a_caller_with_no_workspace_sees_an_empty_inbox():
+    lone = get_user_model().objects.create_user(username="no-workspace", password="x")
+    client = APIClient()
+    client.force_authenticate(user=lone)
+
+    response = client.get(reverse("inbox-list"))
+
+    assert response.status_code == 200
+    assert response.data["results"] == []
+    assert response.data["counts"] == {"unprocessed": 0, "waiting": 0, "attachments": 0}

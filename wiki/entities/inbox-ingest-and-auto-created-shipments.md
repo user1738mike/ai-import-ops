@@ -51,7 +51,8 @@ returns `None` for a repeat; `triage_message` is the one rule that matters:
 3. Anything else waits for a clerk. The queue is the product, not an error state.
 
 `mailbox.py` parses saved `.eml` files and polls IMAP over `IMAP4_SSL` for UNSEEN
-mail, never marking anything read.
+mail, fetching with `BODY.PEEK[]` rather than `RFC822` so a crash between fetch and
+store re-reads instead of leaving the packet `\Seen` and invisible to the clerk.
 
 ## Endpoints — `apps/inbox/views.py`, `urls.py`
 
@@ -75,6 +76,13 @@ repeated Message-ID answers 400. `PATCH` never returns the IMAP password, only
 saved message, `--imap` to poll, `--limit`, `--dry-run`, and a refusal when a
 forwarding-only workspace is asked to poll.
 
+## The three counts
+
+`GET /api/inbox/` returns `unprocessed` (no classification yet), `waiting`
+(unprocessed plus classified-but-unfiled — the queue the rail badge shows, hidden at
+zero) and `attachments` (documents inside those waiting messages, which is why the
+screen's header says "N documents" beside "N messages").
+
 ## Frontend
 
 - `src/lib/inbox-store.tsx` — one fetch of `/api/inbox/` shared by the rail badge and
@@ -97,8 +105,10 @@ forwarding-only workspace is asked to poll.
 ## Tests
 
 - `apps/inbox/tests/test_classification.py` (10), `test_matching.py` (11),
-  `test_api.py` (19) — the last covers the webhook, dedupe, the queue, all three ways
-  to empty it, reclassification, the file stream, settings, and the management command.
+  `test_api.py` (26) and `test_mailbox.py` (17) — together they cover the webhook,
+  dedupe, the size cap, the queue, all three ways to empty it, reclassification, the
+  file stream (including a file deleted from disk), settings, IMAP polling against a
+  stand-in client (which asserts `BODY.PEEK[]`), and the command's four paths.
 - `apps/inbox/tests/pdf_builder.py` builds a real single-page Helvetica PDF so the
   suite classifies actual bytes rather than a mocked string.
 - Frontend: `inbox-page.test.tsx` (7), `inbox-settings-card.test.tsx` (4), plus

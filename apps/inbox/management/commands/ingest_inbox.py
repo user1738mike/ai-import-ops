@@ -74,13 +74,14 @@ class Command(BaseCommand):
             return
 
         source = InboxSource.FORWARD if eml else InboxSource.IMAP
-        created = duplicates = empty = 0
+        created = duplicates = empty = would_ingest = 0
         for mail in mails:
             if not mail.has_pdf:
                 empty += 1
                 self.stdout.write(self.style.WARNING(f"Skipped “{mail.subject}”: no PDF attached."))
                 continue
             if options["dry_run"]:
+                would_ingest += 1
                 self.stdout.write(f"Would ingest “{mail.subject}” with {len(mail.files)} PDF(s).")
                 continue
             message = create_message(
@@ -104,11 +105,21 @@ class Command(BaseCommand):
                 f"{triage.status}: {triage.reason}"
             )
 
-        if not options["dry_run"]:
-            settings_row = InboxSettings.objects.filter(workspace=workspace).first()
-            if settings_row is not None:
-                settings_row.last_ingested_at = timezone.now()
-                settings_row.save(update_fields=["last_ingested_at"])
+        if options["dry_run"]:
+            # A dry run writes nothing, not even last_ingested_at, so the count it
+            # reports must say "would" rather than claim an ingest that never happened.
+            self.stdout.write(
+                self.style.SUCCESS(
+                    f"Dry run: {would_ingest} message(s) would be ingested, "
+                    f"{empty} skipped for having no PDF."
+                )
+            )
+            return
+
+        settings_row = InboxSettings.objects.filter(workspace=workspace).first()
+        if settings_row is not None:
+            settings_row.last_ingested_at = timezone.now()
+            settings_row.save(update_fields=["last_ingested_at"])
         self.stdout.write(
             self.style.SUCCESS(
                 f"Ingested {created}, duplicates {duplicates}, without PDFs {empty}."

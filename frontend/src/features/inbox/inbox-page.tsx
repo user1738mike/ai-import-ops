@@ -138,7 +138,9 @@ export function InboxPage() {
     });
   }
 
-  const unclassified = counts.attachments;
+  // Documents sitting in messages that are still waiting, not a guess at how
+  // many are unclassified — the server counts attachments, so the label says so.
+  const waitingDocuments = counts.attachments;
 
   return (
     <div className="flex min-h-0 w-full flex-1 flex-col">
@@ -155,8 +157,8 @@ export function InboxPage() {
         </div>
         <div className="flex items-center gap-2">
           <Mono className="text-[11px] tabular-nums text-stone-500">
-            {counts.waiting} message{counts.waiting === 1 ? "" : "s"} · {unclassified} document
-            {unclassified === 1 ? "" : "s"}
+            {counts.waiting} message{counts.waiting === 1 ? "" : "s"} · {waitingDocuments}{" "}
+            document{waitingDocuments === 1 ? "" : "s"}
           </Mono>
           <Button disabled={loading} onClick={refresh} size="small" variant="outline">
             <RefreshCw aria-hidden="true" className={loading ? "animate-spin" : undefined} />

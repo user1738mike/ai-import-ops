@@ -105,11 +105,12 @@ def read_eml(path: str | Path) -> ParsedMail:
 
 
 def fetch_imap(settings_row, *, limit: int = 20) -> list[ParsedMail]:
-    """Pull unseen messages from the workspace's IMAP mailbox.
+    r"""Pull unseen messages from the workspace's IMAP mailbox.
 
-    Only the envelope and attachments leave the server; nothing is marked seen
-    until the caller has stored it, so a crash mid-ingest re-reads rather than
-    losing a packet.
+    Only the envelope and attachments leave the server, and ``BODY.PEEK[]`` is
+    deliberate: plain ``RFC822`` sets \Seen on the mailbox, so a crash between
+    fetch and store would leave a packet permanently unread by us *and* by the
+    clerk's mail client. Peeking means a failed ingest simply re-reads.
     """
     if not settings_row.imap_configured:
         raise MailboxError("This workspace has no IMAP host, username, or password configured.")
@@ -128,7 +129,7 @@ def fetch_imap(settings_row, *, limit: int = 20) -> list[ParsedMail]:
             raise MailboxError("The mailbox refused the UNSEEN search.")
         ids = (data[0] or b"").split()[-limit:]
         for message_id in ids:
-            status, payload = client.fetch(message_id, "(RFC822)")
+            status, payload = client.fetch(message_id, "(BODY.PEEK[])")
             if status != "OK" or not payload:
                 continue
             raw = next(
