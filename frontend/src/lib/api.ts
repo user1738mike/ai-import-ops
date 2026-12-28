@@ -329,6 +329,17 @@ export function getDemurrageSettings(
   });
 }
 
+export function updateWorkspace(
+  workspaceId: number,
+  input: { name?: string; kra_pin?: string },
+): Promise<{ id: number; name: string; kra_pin: string; role: string | null }> {
+  return request(`/api/accounts/workspaces/${workspaceId}/`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
 export function updateDemurrageSettings(
   shipmentId: number,
   input: {

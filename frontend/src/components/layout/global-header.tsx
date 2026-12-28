@@ -1,11 +1,24 @@
-import { ArrowUpDown, ChevronRight, FileSearch, Loader2, Plus, Search, X } from "lucide-react";
+import {
+  ArrowUpDown,
+  Building2,
+  ChevronRight,
+  FileSearch,
+  FileStack,
+  Loader2,
+  Plus,
+  Search,
+  Settings,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { getShipmentPage } from "../../lib/api";
-import type { Shipment } from "../../lib/types";
+import { exceptionCount, useTriageSummary } from "../../lib/summary-store";
+import type { Session, Shipment } from "../../lib/types";
 import { clearanceStageLabels, cn } from "../../lib/utils";
-import { useClientFilter } from "../../lib/workspace-store";
+import { useClientFilter, useWorkspace } from "../../lib/workspace-store";
+import { AccountMenu } from "./account-menu";
 import { StatusPill } from "../data/status-pill";
 import { Input } from "../ui/input";
 import { ShimmerButton } from "../ui/shimmer-button";
@@ -203,11 +216,38 @@ export function OmniSearch({ className }: { className?: string }) {
 interface GlobalHeaderProps {
   breadcrumbs: { label: string; to?: string }[];
   onNewPacket: () => void;
+  session: Session;
+  signingOut: boolean;
+  onSignOut: () => void;
 }
 
-/** 48px global header: breadcrumb + scope pill, omni-search, one primary action. */
-export function GlobalHeader({ breadcrumbs, onNewPacket }: GlobalHeaderProps) {
+// The header's own way in. Same destinations as the rail, so a clerk who
+// collapsed the sidebar keeps one-click navigation.
+const HEADER_NAV = [
+  { href: "/shipments", label: "Shipments", icon: FileStack },
+  { href: "/clients", label: "Clients", icon: Building2 },
+  { href: "/settings", label: "Settings", icon: Settings },
+] as const;
+
+function isActive(pathname: string, href: string): boolean {
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+/** 48px global header: breadcrumb + scope pill, primary nav, omni-search, account. */
+export function GlobalHeader({
+  breadcrumbs,
+  onNewPacket,
+  session,
+  signingOut,
+  onSignOut,
+}: GlobalHeaderProps) {
   const { clientFilter, setClientFilter } = useClientFilter();
+  const { me } = useWorkspace();
+  const { counts } = useTriageSummary();
+  const pathname = useLocation().pathname;
+  const openExceptions = exceptionCount(counts);
+  const pin = session.active_workspace?.kra_pin ?? "";
+  const pinIsValid = /^[A-Z][0-9]{9}[A-Z]$/.test(pin);
 
   return (
     <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center gap-3 border-b border-stone-200 bg-white px-3">
@@ -261,12 +301,57 @@ export function GlobalHeader({ breadcrumbs, onNewPacket }: GlobalHeaderProps) {
         ) : null}
       </nav>
 
-      <div className="ml-auto flex shrink-0 items-center gap-2">
+      <nav aria-label="Primary" className="ml-auto hidden shrink-0 items-center gap-0.5 md:flex">
+        {HEADER_NAV.map((item) => {
+          const active = isActive(pathname, item.href);
+          const badge = item.href === "/shipments" ? openExceptions : 0;
+          return (
+            <Link
+              aria-current={active ? "page" : undefined}
+              aria-label={item.label}
+              className={cn(
+                "relative inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:outline-none",
+                active
+                  ? "bg-stone-100 text-stone-900"
+                  : "text-stone-500 hover:bg-stone-50 hover:text-stone-900",
+              )}
+              key={item.href}
+              to={item.href}
+            >
+              <item.icon aria-hidden="true" className="size-3.5" />
+              <span className="hidden xl:inline">{item.label}</span>
+              {badge > 0 ? (
+                <span className="ml-0.5 rounded-full bg-red-100 px-1.5 font-mono text-[10px] tabular-nums text-red-700">
+                  {badge}
+                </span>
+              ) : null}
+            </Link>
+          );
+        })}
+      </nav>
+
+      <div className="ml-auto flex shrink-0 items-center gap-2 md:ml-3">
         <OmniSearch className="hidden sm:block" />
-        <ShimmerButton className="h-8" onClick={onNewPacket}>
+        <div className="hidden items-center gap-1.5 rounded-md border border-stone-200 px-2 py-1 lg:flex">
+          <span className="max-w-36 truncate text-[11px] font-semibold tracking-tight text-stone-700">
+            {session.active_workspace?.name ?? "No workspace"}
+          </span>
+          {pinIsValid ? (
+            <span className="font-mono text-[10px] tabular-nums text-stone-500">{pin}</span>
+          ) : (
+            <span className="text-[10px] font-medium text-amber-700">PIN not set</span>
+          )}
+        </div>
+        <ShimmerButton className="h-8 px-2 sm:px-3" onClick={onNewPacket}>
           <Plus aria-hidden="true" />
-          New Shipment Packet
+          <span className="hidden sm:inline">New Shipment Packet</span>
         </ShimmerButton>
+        <AccountMenu
+          me={me}
+          onSignOut={onSignOut}
+          session={session}
+          signingOut={signingOut}
+        />
       </div>
     </header>
   );

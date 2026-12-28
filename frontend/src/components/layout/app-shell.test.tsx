@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -68,6 +68,15 @@ function renderShell() {
 describe("AppShell", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    // The header's profile panel observes its own height; jsdom has no observer.
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
     apiMocks.getShipmentSummary.mockResolvedValue({
       counts: {
         all_active: 9,
@@ -153,5 +162,36 @@ describe("AppShell", () => {
       active_workspace: null,
       workspaces: [],
     });
+  });
+
+  it("carries the primary nav and a profile menu bound to the real session", async () => {
+    const user = userEvent.setup();
+    const { onSessionChange } = renderShell();
+    await screen.findByText("Register body");
+
+    const nav = screen.getByRole("navigation", { name: "Primary" });
+    expect(within(nav).getByRole("link", { name: "Shipments" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(within(nav).getByRole("link", { name: "Clients" })).not.toHaveAttribute(
+      "aria-current",
+    );
+    expect(within(nav).getByRole("link", { name: "Settings" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Open profile menu" }));
+    const menu = await screen.findByRole("menu", { name: /Account menu for wafula/ });
+    // Identity block sits above the menu rows: the whole panel is the scope.
+    const panel = screen.getByRole("button", { name: "Open profile menu" }).parentElement!;
+    expect(within(panel).getByText("wafula@example.co.ke")).toBeInTheDocument();
+    expect(within(panel).getAllByText("Nairobi Retail").length).toBeGreaterThan(0);
+    // No PIN on this workspace: the panel says so rather than inventing one.
+    expect(within(panel).getAllByText("PIN not set").length).toBeGreaterThan(0);
+
+    await user.click(within(menu).getByRole("menuitem", { name: /Sign out/ }));
+    await waitFor(() => expect(apiMocks.signOut).toHaveBeenCalledTimes(1));
+    expect(onSessionChange).toHaveBeenCalledWith(
+      expect.objectContaining({ authenticated: false }),
+    );
   });
 });

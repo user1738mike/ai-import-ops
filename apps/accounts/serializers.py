@@ -1,5 +1,7 @@
 """JSON serializers for workspace, client, and authentication APIs."""
 
+import re
+
 from django.contrib.auth import get_user_model, password_validation
 from pydantic import ValidationError as PydanticValidationError
 from rest_framework import serializers
@@ -11,6 +13,8 @@ from apps.accounts.services import active_workspace_for_request
 
 User = get_user_model()
 
+KRA_PIN_PATTERN = r"[A-Z][0-9]{9}[A-Z]"
+
 
 class WorkspaceSerializer(serializers.ModelSerializer):
     role = serializers.SerializerMethodField()
@@ -21,6 +25,7 @@ class WorkspaceSerializer(serializers.ModelSerializer):
         fields = (
             "id",
             "name",
+            "kra_pin",
             "plan_config",
             "is_active",
             "role",
@@ -28,6 +33,21 @@ class WorkspaceSerializer(serializers.ModelSerializer):
             "updated_at",
         )
         read_only_fields = ("id", "is_active", "role", "created_at", "updated_at")
+
+    def validate_kra_pin(self, value: str) -> str:
+        """Blank clears the PIN; anything else must be a KRA-shaped PIN.
+
+        Format only: the platform does not pretend to verify that KRA issued it,
+        and a wrong-but-well-formed PIN is caught by pre-flight, not here.
+        """
+        pin = (value or "").strip().upper()
+        if not pin:
+            return ""
+        if not re.fullmatch(KRA_PIN_PATTERN, pin):
+            raise serializers.ValidationError(
+                "KRA PIN must look like P051234567X — one letter, nine digits, one letter."
+            )
+        return pin
 
     def get_role(self, workspace: Workspace) -> str | None:
         request = self.context.get("request")
