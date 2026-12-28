@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import { IntakeSheet } from "../../features/shipments/intake-sheet";
 import { activateWorkspace, signOut } from "../../lib/api";
+import { ShortcutsProvider } from "../../lib/shortcuts-store";
 import { SummaryProvider, useTriageSummary } from "../../lib/summary-store";
 import type { Session, Shipment } from "../../lib/types";
 import { useClientFilter, WorkspaceProvider, useWorkspace } from "../../lib/workspace-store";
@@ -12,6 +13,7 @@ import { SidebarInset, SidebarProvider } from "../ui/sidebar";
 import { AppSidebar } from "./app-sidebar";
 import { breadcrumbsFor } from "./breadcrumbs";
 import { GlobalHeader } from "./global-header";
+import { ShortcutsOverlay } from "./shortcuts-overlay";
 import { PageMetaProvider, usePageMeta } from "./page-meta";
 import { ShellActionsProvider } from "./shell-actions";
 
@@ -31,9 +33,11 @@ export function AppShell({ session, onSessionChange, children }: AppShellProps) 
     <WorkspaceProvider>
       <SummaryProvider>
         <PageMetaProvider>
-          <ShellFrame onSessionChange={onSessionChange} session={session}>
-            {children}
-          </ShellFrame>
+          <ShortcutsProvider>
+            <ShellFrame onSessionChange={onSessionChange} session={session}>
+              {children}
+            </ShellFrame>
+          </ShortcutsProvider>
         </PageMetaProvider>
       </SummaryProvider>
     </WorkspaceProvider>
@@ -116,6 +120,9 @@ function ShellFrame({
           <GlobalHeader
             breadcrumbs={breadcrumbsFor(location.pathname, meta)}
             onNewPacket={() => setIntakeOpen(true)}
+            onSignOut={() => void handleSignOut()}
+            session={session}
+            signingOut={signingOut}
           />
           {accountError ? (
             <div className="px-3 pt-2">
@@ -140,6 +147,7 @@ function ShellFrame({
           onOpenChange={setIntakeOpen}
           open={intakeOpen}
         />
+        <ShortcutsOverlay />
       </SidebarProvider>
     </ShellActionsProvider>
   );

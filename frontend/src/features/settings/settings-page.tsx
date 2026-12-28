@@ -1,4 +1,5 @@
 import { Building2, CreditCard, Loader2, ShieldCheck, UserRound } from "lucide-react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { Mono } from "../../components/data/mono";
@@ -7,19 +8,24 @@ import { StatusPill } from "../../components/data/status-pill";
 import { Alert } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
+import { Dialog, DialogContent } from "../../components/ui/dialog";
+import { Input } from "../../components/ui/input";
+import { Label } from "../../components/ui/label";
+import { updateWorkspace } from "../../lib/api";
 import { formatShortDate } from "../../lib/utils";
 import { useWorkspace } from "../../lib/workspace-store";
 
 /**
- * Settings is a read-only account surface for now: every value below comes from
- * GET /api/accounts/auth/me/. No editable control is rendered, because there is
- * no profile-update endpoint to wire it to.
+ * Settings reads from GET /api/accounts/auth/me/. The one editable value is the
+ * agency KRA PIN, because it has a real write path: PATCH
+ * /api/accounts/workspaces/{id}/ (owner/admin only, format-validated server-side).
  *
  * TODO: missing endpoint PATCH /api/accounts/auth/me/ (profile + workspace name),
- * after which the identity card can become a form.
+ * after which the identity card can become a form too.
  */
 export function SettingsPage() {
   const { me, meLoading, meError, refreshMe, clients } = useWorkspace();
+  const [pinOpen, setPinOpen] = useState(false);
 
   return (
     <div className="w-full px-3 py-3">
@@ -111,6 +117,24 @@ export function SettingsPage() {
                   {me.workspaces.length}
                 </dd>
               </div>
+              <div className="flex items-baseline justify-between gap-3">
+                <dt className="text-stone-500">Agency KRA PIN</dt>
+                <dd className="flex items-center gap-2">
+                  {me.active_workspace?.kra_pin ? (
+                    <Mono className="text-[12px] text-stone-900">{me.active_workspace.kra_pin}</Mono>
+                  ) : (
+                    <span className="text-[11px] font-medium text-amber-700">PIN not set</span>
+                  )}
+                  <Button
+                    disabled={!me.active_workspace}
+                    onClick={() => setPinOpen(true)}
+                    size="xs"
+                    variant="outline"
+                  >
+                    Set PIN
+                  </Button>
+                </dd>
+              </div>
             </dl>
             <div className="mt-3 flex items-center gap-2 border-t border-stone-100 pt-2">
               <ShieldCheck aria-hidden="true" className="size-3.5 text-emerald-600" />
@@ -181,6 +205,102 @@ export function SettingsPage() {
           Reading the workspace profile…
         </div>
       )}
+
+      {me?.active_workspace ? (
+        <AgencyPinDialog
+          currentPin={me.active_workspace.kra_pin ?? ""}
+          onOpenChange={setPinOpen}
+          onSaved={refreshMe}
+          open={pinOpen}
+          workspaceId={me.active_workspace.id}
+        />
+      ) : null}
     </div>
+  );
+}
+
+const KRA_PIN_PATTERN = /^[A-Z][0-9]{9}[A-Z]$/;
+
+/**
+ * The agency's KRA PIN. Validated here for shape only and again on the server;
+ * a blank value clears it, which is why the header must render "PIN not set"
+ * rather than an empty chip.
+ */
+function AgencyPinDialog({
+  open,
+  onOpenChange,
+  workspaceId,
+  currentPin,
+  onSaved,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  workspaceId: number;
+  currentPin: string;
+  onSaved: () => void;
+}) {
+  const [value, setValue] = useState(currentPin);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const normalised = value.trim().toUpperCase();
+  const valid = normalised === "" || KRA_PIN_PATTERN.test(normalised);
+
+  async function save() {
+    setError(null);
+    if (!valid) {
+      setError("A KRA PIN is one letter, nine digits and one letter — for example P051234567X.");
+      return;
+    }
+    setSaving(true);
+    try {
+      await updateWorkspace(workspaceId, { kra_pin: normalised });
+      onSaved();
+      onOpenChange(false);
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error ? requestError.message : "Could not save the KRA PIN.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog onOpenChange={onOpenChange} open={open}>
+      <DialogContent
+        className="w-[min(96vw,440px)]"
+        description="Printed on the terminal header and the entry pack. Leave blank to clear it."
+        title="Agency KRA PIN"
+      >
+        <div className="space-y-3 p-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="kra-pin">KRA PIN</Label>
+            <Input
+              autoComplete="off"
+              className="font-mono uppercase"
+              id="kra-pin"
+              maxLength={11}
+              onChange={(event) => setValue(event.target.value)}
+              placeholder="P051234567X"
+              value={value}
+            />
+            <p className="text-[11px] text-stone-500">
+              Format: one letter, nine digits, one letter. The platform stores it; KRA verifies it in
+              pre-flight.
+            </p>
+          </div>
+          {error ? <Alert title="Could not save" tone="error">{error}</Alert> : null}
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => onOpenChange(false)} size="small" variant="outline">
+              Cancel
+            </Button>
+            <Button disabled={saving || !valid} onClick={() => void save()} size="small">
+              {saving ? <Loader2 aria-hidden="true" className="animate-spin" /> : null}
+              Save PIN
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

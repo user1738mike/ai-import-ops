@@ -11,6 +11,10 @@ class Workspace(models.Model):
         on_delete=models.PROTECT,
         related_name="created_workspaces",
     )
+    # The agency's own KRA PIN, printed in the terminal header and client packs.
+    # Blank is a legitimate state: the header renders "PIN not set" rather than
+    # inventing a value.
+    kra_pin = models.CharField(max_length=16, blank=True, default="")
     plan_config = models.JSONField(null=True, blank=True, default=None)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)

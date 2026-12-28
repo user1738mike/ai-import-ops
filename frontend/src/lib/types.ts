@@ -30,6 +30,10 @@ export type TriageStatus =
 export interface Workspace {
   id: number;
   name: string;
+  /** The agency's own KRA PIN; empty until set in Settings. */
+  kra_pin?: string;
+  /** The caller's role in this workspace (owner | admin | member). */
+  role?: string | null;
 }
 
 export interface Session {
