@@ -115,6 +115,11 @@ interface ProfileDropdownProps extends Omit<HTMLAttributes<HTMLDivElement>, "onC
   holdDuration?: number;
   /** Renders Sign out disabled instead of hold-to-confirm. */
   signOutDisabled?: boolean;
+  /**
+   * Avatar-only trigger that opens its panel to the right. For narrow hosts
+   * such as the collapsed rail, where the 240px identity card cannot fit.
+   */
+  compact?: boolean;
 }
 
 const STATUSES: {
@@ -274,6 +279,7 @@ function Identity({
   status,
   transition,
   stacked,
+  avatarOnly = false,
 }: {
   uid: string;
   shared: boolean;
@@ -282,8 +288,22 @@ function Identity({
   status?: AccountStatus;
   transition: ValueAnimationTransition<number>;
   stacked: boolean;
+  /** Trigger variant for a narrow host: the avatar alone, still shared. */
+  avatarOnly?: boolean;
 }) {
   const hidden = shared ? undefined : "invisible";
+  if (avatarOnly) {
+    return (
+      <motion.span
+        className={cn("relative z-20 block", hidden)}
+        key={shared ? "avatar-shared" : "avatar-static"}
+        layoutId={shared ? `${uid}-avatar` : undefined}
+        transition={transition}
+      >
+        <Avatar account={account} className="size-8" status={status} tone={tone} />
+      </motion.span>
+    );
+  }
   return (
     <span
       className={cn(
@@ -644,6 +664,7 @@ export default function ProfileDropdown({
   onSignOut,
   holdDuration = 1200,
   signOutDisabled = false,
+  compact = false,
   className,
   ...props
 }: ProfileDropdownProps) {
@@ -678,8 +699,16 @@ export default function ProfileDropdown({
   const h = useMotionValue(0);
   const pageX = useMotionValue(0);
   const bodyOpacity = useMotionValue(1);
-  const outerClip = useMotionTemplate`inset(0px 0px calc(100% - ${h}px) calc(100% - ${w}px) round ${RADIUS}px)`;
-  const innerClip = useMotionTemplate`inset(1px 1px calc(100% - ${h}px + 1px) calc(100% - ${w}px + 1px) round ${RADIUS - 1}px)`;
+  // The clip starts as a trigger-sized rect in one corner of the panel and
+  // springs out to fill it. Upstream anchors that corner bottom-right, for a
+  // trigger in a top bar; the compact rail sits bottom-left, so its panel grows
+  // up and to the right from the same corner of the button.
+  const outerClipRight = useMotionTemplate`inset(0px 0px calc(100% - ${h}px) calc(100% - ${w}px) round ${RADIUS}px)`;
+  const outerClipLeft = useMotionTemplate`inset(0px calc(100% - ${w}px) calc(100% - ${h}px) 0px round ${RADIUS}px)`;
+  const innerClipRight = useMotionTemplate`inset(1px 1px calc(100% - ${h}px + 1px) calc(100% - ${w}px + 1px) round ${RADIUS - 1}px)`;
+  const innerClipLeft = useMotionTemplate`inset(1px calc(100% - ${w}px + 1px) calc(100% - ${h}px + 1px) 1px round ${RADIUS - 1}px)`;
+  const outerClip = compact ? outerClipLeft : outerClipRight;
+  const innerClip = compact ? innerClipLeft : innerClipRight;
   const pageTransform = useMotionTemplate`translate3d(${pageX}px, 0, 0)`;
 
   const account = accounts.find((entry) => entry.id === accountId) ?? accounts[0] ?? {
@@ -901,7 +930,10 @@ export default function ProfileDropdown({
         aria-expanded={sharedInPanel}
         aria-haspopup="menu"
         aria-label="Open profile menu"
-        className="flex w-auto items-center gap-2.5 rounded-full border border-stone-200 bg-white p-1 pr-1.5 text-left outline-none transition-colors duration-150 hover:border-stone-300 hover:bg-stone-50 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white xl:w-60 xl:rounded-2xl xl:p-2 xl:pr-3"
+        className={cn(
+          "flex w-auto items-center gap-2.5 rounded-full border border-stone-200 bg-white p-1 pr-1.5 text-left outline-none transition-colors duration-150 hover:border-stone-300 hover:bg-stone-50 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white",
+          !compact && "xl:w-60 xl:rounded-2xl xl:p-2 xl:pr-3",
+        )}
         onClick={(event) => {
           const via = viaOf(event);
           openMenu(via, via === "keyboard" ? "first" : "menu");
@@ -921,32 +953,56 @@ export default function ProfileDropdown({
         type="button"
       >
         <span className="min-w-0 flex-1">
-          <span className="hidden xl:block">
-            <Identity
-              account={account}
-              shared={!sharedInPanel}
-              stacked={false}
-              status={statusProp ? status : undefined}
-              tone={tone}
-              transition={sharedTransition}
-              uid={uid}
-            />
-          </span>
-          <span className="block xl:hidden">
-            <Avatar account={account} className="size-8" tone={tone} />
-          </span>
+          {compact ? (
+            <span className="flex items-center">
+              <Identity
+                account={account}
+                avatarOnly
+                shared={!sharedInPanel}
+                stacked={false}
+                status={statusProp ? status : undefined}
+                tone={tone}
+                transition={sharedTransition}
+                uid={uid}
+              />
+            </span>
+          ) : (
+            <>
+              <span className="hidden xl:block">
+                <Identity
+                  account={account}
+                  shared={!sharedInPanel}
+                  stacked={false}
+                  status={statusProp ? status : undefined}
+                  tone={tone}
+                  transition={sharedTransition}
+                  uid={uid}
+                />
+              </span>
+              <span className="block xl:hidden">
+                <Avatar account={account} className="size-8" tone={tone} />
+              </span>
+            </>
+          )}
         </span>
         <ChevronsUpDown
           aria-hidden="true"
           className={cn(
-            "hidden size-4 shrink-0 text-stone-400 transition-opacity duration-150 xl:block",
+            "size-4 shrink-0 text-stone-400 transition-opacity duration-150",
+            compact ? "hidden" : "hidden xl:block",
             phase !== "closed" && "opacity-0",
           )}
         />
       </button>
 
       {phase === "closed" ? null : (
-        <div className="pointer-events-none absolute top-0 right-0 z-10" style={{ width: PANEL_W }}>
+        <div
+          className={cn(
+            "pointer-events-none absolute z-10",
+            compact ? "bottom-0 left-0" : "top-0 right-0",
+          )}
+          style={{ width: PANEL_W }}
+        >
           <div
             aria-hidden="true"
             className="absolute inset-0 [filter:drop-shadow(0_12px_24px_rgb(0_0_0/0.08))_drop-shadow(0_2px_4px_rgb(0_0_0/0.04))]"

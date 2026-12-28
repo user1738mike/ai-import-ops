@@ -16,7 +16,7 @@ import {
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import { cn, initialsOf } from "../../lib/utils";
+import { cn } from "../../lib/utils";
 import { planLabel, useClientFilter, useWorkspace } from "../../lib/workspace-store";
 import type { ImporterClient, Session } from "../../lib/types";
 import { exceptionCount, useTriageSummary } from "../../lib/summary-store";
@@ -49,6 +49,7 @@ import {
   useSidebar,
 } from "../ui/sidebar";
 import { NewClientDialog } from "../../features/clients/new-client-dialog";
+import { AccountMenu } from "./account-menu";
 
 const OPERATIONAL_NAV = [
   { key: "control-tower", label: "Control Tower", icon: FileStack, href: "/shipments" },
@@ -374,19 +375,15 @@ export function AppSidebar({
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>
-          <div className="flex items-center gap-2 rounded-md px-2 py-1.5 group-data-[collapsible=icon]:hidden">
-            <span className="grid size-7 shrink-0 place-items-center rounded-full bg-stone-100 font-mono text-[10px] font-semibold text-stone-600">
-              {initialsOf(username)}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[12px] font-medium text-stone-800">
-                {username}
-              </span>
-              <span className="block truncate font-mono text-[10px] tabular-nums text-stone-500">
-                {session.active_workspace ? `WS-${session.active_workspace.id}` : "No workspace"}
-              </span>
-            </span>
-          </div>
+          {/* The profile lives in the rail, so identity, agency and sign-out are
+              one press away from wherever the clerk already is. */}
+          <AccountMenu
+            compact
+            onSignOut={onSignOut}
+            onSwitchWorkspace={onSwitchWorkspace}
+            session={session}
+            signingOut={signingOut}
+          />
         </SidebarFooter>
       </Sidebar>
 

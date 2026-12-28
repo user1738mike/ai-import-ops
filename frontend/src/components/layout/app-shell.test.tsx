@@ -179,10 +179,12 @@ describe("AppShell", () => {
     );
     expect(within(nav).getByRole("link", { name: "Settings" })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Open profile menu" }));
+    const header = screen.getByRole("banner");
+    const headerTrigger = within(header).getByRole("button", { name: "Open profile menu" });
+    await user.click(headerTrigger);
     const menu = await screen.findByRole("menu", { name: /Account menu for wafula/ });
     // Identity block sits above the menu rows: the whole panel is the scope.
-    const panel = screen.getByRole("button", { name: "Open profile menu" }).parentElement!;
+    const panel = headerTrigger.parentElement!;
     // Also listed on the switcher page, hence getAllByText.
     expect(within(panel).getAllByText("wafula@example.co.ke").length).toBeGreaterThan(0);
     expect(within(panel).getAllByText("Nairobi Retail").length).toBeGreaterThan(0);
@@ -210,5 +212,23 @@ describe("AppShell", () => {
     expect(onSessionChange).toHaveBeenCalledWith(
       expect.objectContaining({ authenticated: false }),
     );
+  });
+
+  it("carries the same profile menu in the rail footer", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await screen.findByText("Register body");
+
+    const footer = document.querySelector<HTMLElement>('[data-sidebar="footer"]');
+    expect(footer).not.toBeNull();
+    const trigger = within(footer!).getByRole("button", { name: "Open profile menu" });
+    // Compact trigger: initials only, so it fits the 48px icon rail.
+    expect(within(trigger).getAllByText("W").length).toBeGreaterThan(0);
+    expect(within(trigger).queryByText("wafula")).toBeNull();
+
+    await user.click(trigger);
+    const menu = await screen.findByRole("menu", { name: /Account menu for wafula/ });
+    expect(within(menu).getByRole("menuitem", { name: /Agency settings/ })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: /Importer clients/ })).toBeInTheDocument();
   });
 });
