@@ -18,7 +18,37 @@ in Kenya, starting with the Kenya ACD four-document match. -->
 
 ## Local Setup
 
-<!-- TODO: step-by-step clone, venv, install, env copy commands. -->
+The backend runs with no database server: `config.settings.dev` (the default for
+`manage.py`) falls back to a file-backed SQLite database at `db.sqlite3` in the
+repository root whenever `DATABASE_URL` is unset. The file is git-ignored and
+survives a restart of the dev server; set `DATABASE_URL` (or fill in `.env`) to
+point at Postgres instead.
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements/dev.txt
+
+python manage.py migrate          # creates db.sqlite3 on the first run
+python scripts/seed_demo_data.py  # optional: a demo agency and four packets
+
+python manage.py runserver 0.0.0.0:8000
+```
+
+```bash
+cd frontend
+npm install
+npm run dev       # http://127.0.0.1:5173, /api proxied to :8000
+npm run verify    # typecheck, lint, tests, build — the full frontend gate
+```
+
+`npm run build` plus `npx vite preview --host 0.0.0.0 --port 4173` serves the
+built bundle with the same `/api` proxy, which is what the preview host uses.
+
+The seed script is demo data for a local database, not part of the product: it
+creates the `Coast Customs` agency, two users, one importer, and four packets
+(`SHP-2026-0001` a live conflict, `…0002` clean with a client portal link,
+`…0003` blocked by the KRA pre-flight, `…0004` still arriving). It rebuilds only
+those four references, and only when you run it.
 
 ## Environment Variables
 
