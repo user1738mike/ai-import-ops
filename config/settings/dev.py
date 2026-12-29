@@ -21,11 +21,17 @@ if not os.environ.get("DATABASE_URL"):
 ALLOWED_HOSTS = ["*"]
 
 # The Vite development server proxies API requests to Django, but the browser
-# still sends the frontend origin on CSRF-protected writes such as workspace
-# registration. Trust both supported local Vite hostnames in development.
+# still sends the frontend origin on CSRF-protected writes such as sign-in.
+# Trust the supported local Vite hostnames in development, on the default
+# port and on the next one: Vite is often run as `--port 5174` when 5173 is
+# already taken, and Django's CSRF origin check has no wildcard-port form,
+# so an unlisted port fails sign-in with a 403. These are exact localhost
+# origins in development settings only; production trusts FRONTEND_ORIGIN.
 LOCAL_FRONTEND_ORIGINS = [
     "http://127.0.0.1:5173",
     "http://localhost:5173",
+    "http://127.0.0.1:5174",
+    "http://localhost:5174",
 ]
 CORS_ALLOWED_ORIGINS = list(
     dict.fromkeys([*CORS_ALLOWED_ORIGINS, *LOCAL_FRONTEND_ORIGINS])
