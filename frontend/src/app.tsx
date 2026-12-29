@@ -112,6 +112,15 @@ const SettingsPage = lazy(() =>
     "settings",
   ),
 );
+const SupplierLayoutsPage = lazy(() =>
+  loadRoute(
+    () =>
+      import("./features/settings/layouts-page").then((module) => ({
+        default: module.SupplierLayoutsPage,
+      })),
+    "supplier layouts",
+  ),
+);
 
 function FullScreenStatus({ label }: { label: string }) {
   return (
@@ -406,6 +415,18 @@ export function App() {
             session={activeSession}
           >
             <SettingsPage />
+          </ShellRoute>
+        }
+      />
+      <Route
+        path="/settings/layouts"
+        element={
+          <ShellRoute
+            onSessionChange={setSession}
+            screen="supplier layouts"
+            session={activeSession}
+          >
+            <SupplierLayoutsPage />
           </ShellRoute>
         }
       />

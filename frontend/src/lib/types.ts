@@ -65,12 +65,32 @@ export interface ExtractedField {
   method: string;
 }
 
+export interface SupplierLayoutRef {
+  id: number;
+  supplier_name: string;
+  document_type: DocumentType;
+  sample_count: number;
+}
+
+export interface SupplierLayout extends SupplierLayoutRef {
+  document_type_label: string;
+  confidence: string;
+  last_seen_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ExtractionRun {
   id: number;
   extractor_used: "llm" | "fallback" | "manual" | "none";
   fields: Record<string, ExtractedField>;
   errors: string[];
   created_at: string;
+  supplier_layout: SupplierLayoutRef | null;
+  layout_similarity: string | null;
+  /** Any extracted value below the review confidence floor (the server's
+   * "classifier is unsure" signal behind Mark as new supplier layout). */
+  needs_review: boolean;
 }
 
 export interface ShipmentDocument {

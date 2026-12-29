@@ -41,6 +41,7 @@ import {
   deleteDocument,
   flagDiscrepancyPattern,
   getDiscrepancyRecommendation,
+  markDocumentLayout,
   resolveDiscrepancy,
   reviewField,
   runComplianceCheck,
@@ -71,6 +72,32 @@ type RecommendationState =
 
 const ZOOM_STEPS = [0.75, 1, 1.25, 1.5];
 const LOW_CONFIDENCE = 0.6;
+
+/** Lowercase nouns for the layout badge, singular and plural side by side so
+ * "1 prior invoice" and "6 prior invoices" both read correctly. */
+const LAYOUT_NOUNS: Record<string, { singular: string; plural: string }> = {
+  commercial_invoice: { singular: "invoice", plural: "invoices" },
+  freight_invoice: { singular: "freight invoice", plural: "freight invoices" },
+  bill_of_lading: { singular: "bill of lading", plural: "bills of lading" },
+  airway_bill: { singular: "airway bill", plural: "airway bills" },
+  packing_list: { singular: "packing list", plural: "packing lists" },
+  export_declaration: { singular: "export declaration", plural: "export declarations" },
+  certificate_of_origin: {
+    singular: "certificate of origin",
+    plural: "certificates of origin",
+  },
+  insurance_certificate: {
+    singular: "insurance certificate",
+    plural: "insurance certificates",
+  },
+  idf_permit: { singular: "IDF permit", plural: "IDF permits" },
+};
+
+function layoutNoun(documentType: string, count: number): string {
+  const entry = LAYOUT_NOUNS[documentType];
+  if (!entry) return documentType.replaceAll("_", " ");
+  return count === 1 ? entry.singular : entry.plural;
+}
 
 const RULE_LABELS: Record<string, string> = {
   gross_weight_mismatch: "WEIGHT MISMATCH · KG",
@@ -184,6 +211,7 @@ export function VerifyPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [markingLayout, setMarkingLayout] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [manual, setManual] = useState({
     field_name: "",
@@ -310,6 +338,36 @@ export function VerifyPage() {
    * just deleted is worse than one that takes a second longer. A failed
    * re-audit never hides the deletion that already happened.
    */
+  /**
+   * Teach the layout library from the document on screen. Only offered when
+   * the extraction is unsure (below the review confidence floor) and no
+   * layout carried it; the server refuses documents it cannot attribute to
+   * a supplier, and says why, rather than learning from a guess.
+   */
+  async function markAsSupplierLayout() {
+    if (!selectedDocument) return;
+    setMarkingLayout(true);
+    try {
+      const layout = await markDocumentLayout(selectedDocument.id);
+      pushToast({
+        description: `${layout.supplier_name} · ${layout.document_type_label} · ${layout.sample_count} sample(s) counted.`,
+        title: "Supplier layout marked",
+      });
+      refresh();
+    } catch (requestError) {
+      pushToast({
+        description:
+          requestError instanceof Error
+            ? requestError.message
+            : "This document could not be marked as a supplier layout.",
+        title: "Could not mark layout",
+        tone: "error",
+      });
+    } finally {
+      setMarkingLayout(false);
+    }
+  }
+
   async function removeDocument() {
     if (!selectedDocument) return;
     const removedId = selectedDocument.id;
@@ -663,6 +721,35 @@ export function VerifyPage() {
 
         {selectedDocument ? (
           <>
+            {/* The selected document's layout provenance: the layout that
+                read it, or the offer to teach one when the extraction is
+                unsure and no layout exists yet. The switcher above already
+                names the file, so this row carries only the layout fact. */}
+            <div className="flex flex-wrap items-center gap-2 border-b border-stone-200 bg-white px-3 py-1.5">
+              {selectedDocument.latest_extraction?.supplier_layout ? (
+                <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-800">
+                  This layout matches{" "}
+                  {selectedDocument.latest_extraction.supplier_layout.sample_count} prior{" "}
+                  {layoutNoun(
+                    selectedDocument.document_type,
+                    selectedDocument.latest_extraction.supplier_layout.sample_count,
+                  )}{" "}
+                  from {selectedDocument.latest_extraction.supplier_layout.supplier_name}
+                </span>
+              ) : selectedDocument.latest_extraction?.needs_review ? (
+                <Button
+                  disabled={markingLayout}
+                  onClick={() => void markAsSupplierLayout()}
+                  size="xs"
+                  variant="outline"
+                >
+                  {markingLayout ? (
+                    <Loader2 aria-hidden="true" className="animate-spin" />
+                  ) : null}
+                  Mark as new supplier layout
+                </Button>
+              ) : null}
+            </div>
             <div className="flex flex-wrap items-center gap-0.5 border-b border-stone-200 bg-white px-3 py-1.5">
               <Button
                 aria-label="Previous page"

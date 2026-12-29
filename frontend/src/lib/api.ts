@@ -36,6 +36,7 @@ import type {
   ShipmentListResponse,
   ShipmentSummaryResponse,
   SimulationResponse,
+  SupplierLayout,
   TariffSearchResponse,
   TriageStatus,
   UploadDocumentInput,
@@ -554,6 +555,28 @@ export function convertQuote(input: {
 
 export function getBillingUsage(signal?: AbortSignal): Promise<BillingUsage> {
   return request<BillingUsage>("/api/billing/usage/", { signal });
+}
+
+export function getSupplierLayouts(signal?: AbortSignal): Promise<SupplierLayout[]> {
+  return request<SupplierLayout[]>("/api/settings/layouts/", { signal });
+}
+
+export function deleteSupplierLayout(layoutId: number): Promise<void> {
+  return request<void>(`/api/settings/layouts/${layoutId}/`, { method: "DELETE" });
+}
+
+export function relearnSupplierLayout(layoutId: number): Promise<SupplierLayout> {
+  return request<SupplierLayout>(`/api/settings/layouts/${layoutId}/relearn/`, {
+    method: "POST",
+  });
+}
+
+export function markDocumentLayout(documentId: number): Promise<SupplierLayout> {
+  return request<SupplierLayout>("/api/settings/layouts/from-document/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ document_id: documentId }),
+  });
 }
 
 export function resolveDiscrepancy(

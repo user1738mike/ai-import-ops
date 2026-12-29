@@ -17,9 +17,12 @@ from apps.documents.extractors.base import (
     UnextractedField,
 )
 from apps.documents.extractors.fallback_extractor import RegexExtractor
+from apps.documents.extractors.layout import layout_fingerprint
 from apps.documents.extractors.llm_extractor import LlmExtractor
 from apps.documents.extractors.pdf_source import PdfTextSource
 from apps.documents.extractors.schema import schema_for
+from apps.documents.services.layouts import find_matching_layout
+from apps.documents.services.layouts import layout_hints as layout_hints_for
 
 logger = logging.getLogger(__name__)
 
@@ -88,8 +91,19 @@ def extract_document(
     document_id: str | None = None,
     extractor: Extractor | None = None,
     allow_manual_fallback: bool = True,
+    workspace=None,
+    layout_hints: dict | None = None,
 ) -> ExtractionResultDataclass:
-    """Extract one PDF with auditable fields; optionally return a manual-entry result if empty."""
+    """Extract one PDF with auditable fields; optionally return a manual-entry result if empty.
+
+    When a workspace is given, the document's structure is checked against
+    the supplier layout library before any prompt is spent: an earned
+    layout (five or more prior samples) steers the LLM prompt, and the
+    match is stamped on the result for the upload pipeline to persist.
+    Explicit ``layout_hints`` (the relearn path) take precedence over the
+    lookup. An injected ``extractor`` is used as-is — hints only reach the
+    provider-built LLM extractor.
+    """
     pages = PdfTextSource(pdf_path).pages()
     raw_text = "\n\n".join(pages)
     if not raw_text.strip():
@@ -104,6 +118,15 @@ def extract_document(
         )
 
     resolved_document_id = document_id or Path(pdf_path).stem or document_type
+    fingerprint = layout_fingerprint(pages)
+    matched_layout = None
+    matched_similarity = None
+    effective_hints = layout_hints
+    if effective_hints is None and workspace is not None:
+        match = find_matching_layout(workspace, document_type, fingerprint)
+        if match is not None:
+            matched_layout, matched_similarity = match
+            effective_hints = layout_hints_for(matched_layout)
     fallback = RegexExtractor()
     provider_kwargs = _llm_kwargs()
     if extractor is not None:
@@ -111,9 +134,15 @@ def extract_document(
         used_fallback = bool(result.errors) or extractor.name.startswith("fallback")
     elif provider_kwargs is not None:
         try:
+            # Only pass layout hints when a layout matched: injected
+            # LlmExtractor factories in callers/tests may not accept the
+            # kwarg, and a generic extraction should look exactly as before.
+            llm_kwargs = dict(provider_kwargs)
+            if effective_hints is not None:
+                llm_kwargs["layout_hints"] = effective_hints
             result = LlmExtractor(
                 fallback=fallback,
-                **provider_kwargs,
+                **llm_kwargs,
             ).extract(document_type, pages, resolved_document_id)
             used_fallback = bool(result.errors)
         except Exception as exc:
@@ -157,6 +186,9 @@ def extract_document(
         raw_text=raw_text,
         extractor_used=extractor_used,
         errors=errors,
+        layout_fingerprint=fingerprint,
+        supplier_layout_id=matched_layout.pk if matched_layout is not None else None,
+        layout_similarity=matched_similarity,
     )
     has_valid_fields = any(
         field is not None and field.value is not None and str(field.value).strip()

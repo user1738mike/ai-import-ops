@@ -76,6 +76,12 @@ class ExtractionResultDataclass:
     raw_text: str | None = None
     extractor_used: str = "fallback"
     errors: list[str] = field(default_factory=list)
+    # Structural fingerprint of the pages and the learned layout (if any)
+    # that steered this extraction. The upload pipeline stamps both onto
+    # the ExtractionRun and counts the document toward the layout library.
+    layout_fingerprint: dict | None = None
+    supplier_layout_id: int | None = None
+    layout_similarity: Decimal | None = None
 
     def to_field_values(self) -> dict[str, Any]:
         """Return values only; confidence never gates checker input."""

@@ -122,6 +122,54 @@ class DocumentFieldVerification(models.Model):
         return f"{self.document_id}:{self.field_name} ({self.status})"
 
 
+class SupplierLayout(models.Model):
+    """One supplier's document structure, learned from its own shipments.
+
+    The fingerprint holds heading anchors (see
+    ``apps.documents.extractors.layout``), never extracted values, so two
+    invoices from the same supplier share a layout even though every amount
+    and reference differs. Rows accumulate samples from the first document
+    seen; below ``MIN_LEARNED_SAMPLES`` a row records learning without
+    steering extraction, and at five it starts being offered to the LLM
+    extractor as a layout-specific prompt. ``confidence`` is the mean anchor
+    similarity of the samples counted against the stored prototype.
+    """
+
+    workspace = models.ForeignKey(
+        "accounts.Workspace",
+        on_delete=models.CASCADE,
+        related_name="supplier_layouts",
+    )
+    supplier_name = models.CharField(max_length=255)
+    # Normalised identity (see extractors.layout.supplier_key); the display
+    # name above keeps the first-seen casing.
+    supplier_key = models.CharField(max_length=255)
+    document_type = models.CharField(max_length=32, choices=DOCUMENT_TYPE_CHOICES)
+    layout_fingerprint = models.JSONField(default=dict)
+    fingerprint_hash = models.CharField(max_length=64)
+    sample_count = models.PositiveIntegerField(default=0)
+    confidence = models.DecimalField(max_digits=5, decimal_places=4, default=0)
+    last_seen_at = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("supplier_name", "document_type", "-last_seen_at", "-pk")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("workspace", "document_type", "supplier_key", "fingerprint_hash"),
+                name="unique_supplier_layout_per_fingerprint",
+            )
+        ]
+        indexes = [
+            models.Index(fields=("workspace", "document_type", "supplier_key")),
+            models.Index(fields=("workspace", "document_type", "-sample_count")),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.supplier_name} {self.document_type} ({self.sample_count})"
+
+
 class ExtractionRun(models.Model):
     """The exact field values and provenance returned for a document."""
 
@@ -141,6 +189,22 @@ class ExtractionRun(models.Model):
     )
     fields = models.JSONField(default=dict)
     errors = models.JSONField(default=list)
+    # The learned layout this extraction used, when one had been earned.
+    # Null similarity with a layout set means a clerk stamped the run by
+    # marking the document as a new layout, rather than the matcher did.
+    supplier_layout = models.ForeignKey(
+        SupplierLayout,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="extraction_runs",
+    )
+    layout_similarity = models.DecimalField(
+        max_digits=5,
+        decimal_places=4,
+        null=True,
+        blank=True,
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

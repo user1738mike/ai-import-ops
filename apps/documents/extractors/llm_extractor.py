@@ -87,6 +87,27 @@ def build_prompt(document_type: str) -> str:
     )
 
 
+def build_layout_prompt(document_type: str, layout_hints: dict) -> str:
+    """Build the prompt for a supplier whose layout has been learned.
+
+    The generic prompt already lists every field; what a learned layout
+    adds is *where* this supplier prints them — the heading labels from its
+    stored fingerprint — so the model reads each field under its own
+    heading instead of hunting the page. The appended text is extraction
+    guidance only and carries none of the forbidden comparison vocabulary
+    (a test asserts that over the generated prompt).
+    """
+    anchors = [a for a in layout_hints.get("anchors") or [] if not a.startswith("header:")]
+    supplier = layout_hints.get("supplier_name") or "this supplier"
+    guidance = (
+        f"\n\nKnown layout: documents issued by {supplier} use the same "
+        f"headings on every {document_type}. Headings in this layout: "
+        f"{', '.join(anchors)}. Read each field from the text printed "
+        "under its heading, after the heading label."
+    )
+    return build_prompt(document_type) + guidance
+
+
 class LlmExtractor(Extractor):
     """Calls a provider API, or falls back to a deterministic extractor."""
 
@@ -100,6 +121,7 @@ class LlmExtractor(Extractor):
         transport: Callable[[str], str] | None = None,
         fallback: Extractor | None = None,
         prompt: str = DEFAULT_PROMPT,
+        layout_hints: dict | None = None,
     ) -> None:
         if fallback is None:
             from apps.documents.extractors.fallback_extractor import RegexExtractor
@@ -111,6 +133,10 @@ class LlmExtractor(Extractor):
         self.transport = transport
         self.fallback: Extractor = fallback
         self.prompt = prompt
+        # A learned supplier layout (see services/layouts.py). When set, the
+        # generic prompt gains the supplier's own headings; see
+        # build_layout_prompt. Plain dict so the extractor stays DB-free.
+        self.layout_hints = layout_hints
         lowered = self.prompt.lower()
         for term in FORBIDDEN_PROMPT_TERMS:
             if term in lowered:
@@ -119,7 +145,12 @@ class LlmExtractor(Extractor):
                 )
 
     def extract(self, document_key: str, pages: list[str], document_id: str) -> ExtractionResult:
-        prompt = build_prompt(document_key) if self.prompt == DEFAULT_PROMPT else self.prompt
+        if self.prompt == DEFAULT_PROMPT and self.layout_hints:
+            prompt = build_layout_prompt(document_key, self.layout_hints)
+        elif self.prompt == DEFAULT_PROMPT:
+            prompt = build_prompt(document_key)
+        else:
+            prompt = self.prompt
         try:
             raw = self._call(self._marked_pages(pages), prompt, document_key)
             payload = json.loads(raw)
