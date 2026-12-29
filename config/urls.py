@@ -23,6 +23,8 @@ urlpatterns = [
     path("api/simulator/", include("apps.landed_cost.simulator_urls")),
     path("api/billing/", include("apps.billing.urls")),
     path("api/inbox/", include("apps.inbox.urls")),
+    path("api/portal/", include("apps.portal.portal_urls")),
+    path("api/notifications/", include("apps.portal.notification_urls")),
     path("accounts/", include("apps.accounts.urls")),
     path("", include("apps.shipments.urls_ui")),
 ]

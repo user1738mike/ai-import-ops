@@ -10,6 +10,8 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework.test import APIClient
 
+from apps.accounts.models import ImporterClient
+from apps.accounts.services import create_workspace_for_user
 from apps.documents.tests.support import build_bundle
 from apps.shipments.models import Shipment
 
@@ -33,12 +35,22 @@ def disable_llm(settings):
 
 
 def _shipment(user, reference="SHP-EXPORT-0001"):
+    workspace = create_workspace_for_user(user, f"{reference} workspace")
+    importer = ImporterClient.objects.create(
+        workspace=workspace,
+        name="Nairobi Retail Ltd",
+        tax_id="P051234567X",
+        created_by=user,
+    )
     return Shipment.objects.create(
         reference=reference,
         importer_name="Nairobi Retail Ltd",
+        importer_client=importer,
+        workspace=workspace,
         transport_mode="sea",
+        port_of_loading="CNSHA",
         port_of_discharge="KEMBA",
-        bill_or_awb_number="MSKU9048210",
+        bill_or_awb_number="MSKU9048211",
         created_by=user,
     )
 
@@ -65,11 +77,11 @@ def _valuation(client, shipment):
             "rate_date": "2026-12-20",
             "lines": [
                 {
-                    "description": "Switchgear panel",
+                    "description": "Control panels",
                     "quantity": "10",
                     "unit": "pcs",
                     "unit_price": "2.50",
-                    "hs_code": "853710",
+                    "hs_code": "8537100000",
                     "non_excisable": True,
                 }
             ],
@@ -79,11 +91,51 @@ def _valuation(client, shipment):
     assert response.status_code == 201, response.data
 
 
+# A packet whose documents agree with each other and with the valuation the
+# export tests save, so the export gates are about the gates rather than fixtures.
+READY_OVERRIDES = {
+    "commercial_invoice": {
+        "hs_code": "8537100000",
+        "product_name": "Control panels",
+        "value": "25.00",
+        "freight_amount": "5.00",
+    },
+    "packing_list": {"hs_code": "8537100000", "product_name": "Control panels"},
+    "export_declaration": {
+        "hs_code": "8537100000",
+        "product_name": "Control panels",
+        "value": "25.00",
+    },
+    "bill_of_lading": {
+        "product_name": "Control panels",
+        "container_number": "MSKU9048211",
+    },
+    "freight_invoice": {"freight_amount": "5.00"},
+    "idf_permit": {
+        "idf_number": "IDF-2026-000123",
+        "importer_name": "Nairobi Retail Ltd",
+        "hs_code": "8537100000",
+    },
+}
+
+
+def _preflight(client, shipment):
+    response = client.post(
+        reverse("shipment-preflight", kwargs={"shipment_id": shipment.pk}),
+        {},
+        format="json",
+    )
+    assert response.status_code == 201, response.data
+    return response.data
+
+
 def _ready_shipment(client, user, reference="SHP-EXPORT-READY"):
     shipment = _shipment(user, reference)
-    build_bundle(shipment)
+    build_bundle(shipment, overrides=READY_OVERRIDES)
     _check(client, shipment)
     _valuation(client, shipment)
+    report = _preflight(client, shipment)
+    assert report["blockers"] == [], report["blockers"]
     return shipment
 
 
@@ -96,11 +148,16 @@ def test_empty_packet_reports_every_gate_as_blocked(client_for, broker):
     assert response.status_code == 200
     body = response.data
     assert body["ready"] is False
-    assert [gate["key"] for gate in body["gates"]] == ["discrepancies", "documents", "valuation"]
+    assert [gate["key"] for gate in body["gates"]] == [
+        "discrepancies",
+        "documents",
+        "valuation",
+        "preflight",
+    ]
     assert all(gate["passed"] is False for gate in body["gates"])
     assert [download["enabled"] for download in body["downloads"]] == [False, False, False]
     codes = {blocker["code"] for blocker in body["blockers"]}
-    assert {"no_check", "no_valuation"} <= codes
+    assert {"no_check", "no_valuation", "preflight_not_run"} <= codes
 
 
 @pytest.mark.django_db
@@ -157,7 +214,7 @@ def test_customs_entry_csv_carries_the_declaration_data(client_for, broker):
     rows = list(csv.reader(io.StringIO(response.content.decode())))
     flat = [";".join(row) for row in rows]
     assert any("853710" in line for line in flat)
-    assert any("MSKU9048210" in line for line in flat)
+    assert any("MSKU9048211" in line for line in flat)
     assert any("Rules version;acd_v1" in line for line in flat)
     assert any("Total" in line and "KES" in line for line in flat) or any(
         "KES Total" in line for line in flat

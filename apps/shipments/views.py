@@ -1,5 +1,8 @@
 """Shipment and compliance-run HTTP endpoints."""
 
+import json
+
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 from django.db.models import Count
 from django.http import HttpResponse
@@ -57,6 +60,7 @@ from apps.shipments.services.milestones import (
     milestone_payload,
 )
 from apps.shipments.services.orchestration import run_check_for_shipment
+from apps.shipments.services.preflight import latest_preflight, report_payload, run_preflight
 from apps.shipments.services.queue_actions import bulk_accept
 from apps.shipments.services.references import next_shipment_reference
 
@@ -79,6 +83,7 @@ class ShipmentViewSet(
         "check_runs__documents",
         "discrepancy_resolutions",
         "document_deletions",
+        "client_links",
     )
     serializer_class = ShipmentSerializer
     permission_classes = (IsAuthenticated,)
@@ -91,6 +96,7 @@ class ShipmentViewSet(
                 "check_runs__documents",
                 "discrepancy_resolutions",
                 "document_deletions",
+                "client_links",
             )
             .select_related("importer_client")
         )
@@ -653,6 +659,53 @@ class ShipmentAuditReportView(_ExportView):
         return self.deliver(
             body,
             filename=f"{shipment.reference}-audit-report.json",
+            content_type="application/json",
+        )
+
+
+class ShipmentPreflightView(APIView):
+    """Run the eight deterministic KRA pre-flight checks and persist the report."""
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(
+        request=None,
+        responses={status.HTTP_201_CREATED: dict},
+        tags=["Shipment pre-flight"],
+    )
+    def post(self, request, shipment_id: int):
+        shipment = get_object_or_404(shipments_for_request(request), pk=shipment_id)
+        run = run_preflight(shipment, actor=request.user)
+        return Response(report_payload(run), status=status.HTTP_201_CREATED)
+
+
+class ShipmentPreflightLatestView(APIView):
+    """The pre-flight that speaks for this file: the newest one."""
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(responses={status.HTTP_200_OK: dict}, tags=["Shipment pre-flight"])
+    def get(self, request, shipment_id: int):
+        shipment = get_object_or_404(shipments_for_request(request), pk=shipment_id)
+        run = latest_preflight(shipment)
+        if run is None:
+            raise NotFound("No KRA pre-flight has run for this shipment yet.")
+        return Response(report_payload(run))
+
+
+class ShipmentPreflightReportView(_ExportView):
+    """The latest pre-flight report as a file, for the entry pack."""
+
+    @extend_schema(responses={status.HTTP_200_OK: dict}, tags=["Shipment pre-flight"])
+    def get(self, request, shipment_id: int):
+        shipment = self.get_shipment(request, shipment_id)
+        run = latest_preflight(shipment)
+        if run is None:
+            raise NotFound("No KRA pre-flight has run for this shipment yet.")
+        body = json.dumps(report_payload(run), indent=2, cls=DjangoJSONEncoder) + "\n"
+        return self.deliver(
+            body,
+            filename=f"{shipment.reference}-preflight-report.json",
             content_type="application/json",
         )
 

@@ -113,7 +113,12 @@ const status = {
 } as ComplianceStatus;
 
 async function renderWorkbench(
-  overrides: { status?: ComplianceStatus; shipment?: Shipment; refresh?: () => void } = {},
+  overrides: {
+    status?: ComplianceStatus;
+    shipment?: Shipment;
+    refresh?: () => void;
+    preflightFocus?: { documentType: string; fieldName: string; pageNumber: number; nonce: number } | null;
+  } = {},
 ) {
   const { VerifyPage } = await import("./verify-page");
   const { ToastProvider } = await import("../../components/ui/toast");
@@ -130,6 +135,7 @@ async function renderWorkbench(
                 valuation: null,
                 refresh: overrides.refresh ?? (() => {}),
                 openUpload: () => {},
+                preflightFocus: overrides.preflightFocus ?? null,
               }}
             />
           }
@@ -484,5 +490,53 @@ describe("deleting the document on screen", () => {
     expect(await screen.findByText(/file removed from the packet/)).toBeInTheDocument();
     expect(screen.getByText("Commercial invoice · invoice.pdf")).toBeInTheDocument();
     expect(screen.getByText("1 event")).toBeInTheDocument();
+  });
+});
+
+describe("a pre-flight row that points at a field", () => {
+  beforeEach(() => {
+    viewer.mounts = 0;
+    viewer.failOnMounts = 0;
+    viewer.throwOnMounts = 0;
+  });
+
+  it("moves the viewer to the cited page and pins the cited field", async () => {
+    const cited = {
+      ...shipment,
+      documents: [
+        {
+          ...shipment.documents[0],
+          latest_extraction: {
+            id: 5,
+            document: 11,
+            rules_version: "extraction_v1",
+            extractor: "fallback",
+            created_at: "2026-12-27T08:00:00Z",
+            fields: {
+              hs_code: {
+                value: "8537100000",
+                confidence: 0.93,
+                source_snippet: "HS 8537100000",
+                page_number: 3,
+              },
+            },
+          },
+        },
+      ],
+    } as unknown as Shipment;
+    await renderWorkbench({
+      shipment: cited,
+      preflightFocus: {
+        documentType: "commercial_invoice",
+        fieldName: "hs_code",
+        pageNumber: 3,
+        nonce: 1,
+      },
+    });
+
+    // The pin is the workbench's own record of the jump…
+    expect(await screen.findByText("Pinned: hs code · Page 3")).toBeInTheDocument();
+    // …and the toolbar agrees the viewer moved.
+    expect(screen.getByLabelText("Discrepancy and field inspector")).toBeInTheDocument();
   });
 });

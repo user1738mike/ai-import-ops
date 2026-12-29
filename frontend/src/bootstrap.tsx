@@ -5,6 +5,7 @@ import { BrowserRouter } from "react-router-dom";
 import { App } from "./app";
 import { TerminalBoundary } from "./components/layout/terminal-boundary";
 import { BUILD_ID } from "./lib/build-id";
+import { installPreferences } from "./lib/preferences";
 import { reloadOnceForStaleBundle } from "./lib/stale-bundle";
 
 /**
@@ -149,6 +150,9 @@ export function mountTerminal(
     </BrowserRouter>
   ),
 ): Root {
+  // The stored theme goes on <html> before the first paint, so a clerk who chose
+  // Dark never sees the light palette flash. See lib/preferences.ts.
+  installPreferences();
   // Make the running code identifiable from the page itself, without devtools.
   document.documentElement.dataset.build = BUILD_ID;
   console.info(`[metis] build ${BUILD_ID}`);

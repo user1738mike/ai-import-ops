@@ -1,5 +1,10 @@
 import type {
+  AgentNotification,
   BillingUsage,
+  ClientPortalLink,
+  NotificationFeed,
+  PortalPayload,
+  PortalUploadResult,
   ComplianceStatus,
   DocumentType,
   DocumentDeletionRecord,
@@ -14,6 +19,7 @@ import type {
   InboxMessage,
   InboxSettings,
   LandedCostResponse,
+  PreflightReport,
   BulkAcceptResponse,
   CustomerTier,
   DiscrepancyRecommendation,
@@ -458,6 +464,45 @@ export async function downloadExportPack(
   return response.blob();
 }
 
+/** Run the eight KRA pre-flight checks and persist the verdict. */
+export function runPreflight(shipmentId: number): Promise<PreflightReport> {
+  return request<PreflightReport>(`/api/shipments/${shipmentId}/preflight/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+}
+
+/** The pre-flight that speaks for this file, or `null` when none has run. */
+export async function getLatestPreflight(
+  shipmentId: number,
+  signal?: AbortSignal,
+): Promise<PreflightReport | null> {
+  try {
+    return await request<PreflightReport>(
+      `/api/shipments/${shipmentId}/preflight/latest/`,
+      { signal },
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+export async function downloadPreflightReport(shipmentId: number): Promise<Blob> {
+  const response = await fetch(`/api/shipments/${shipmentId}/export/preflight-report/`, {
+    credentials: "include",
+  });
+  if (!response.ok) {
+    const contentType = response.headers.get("content-type") ?? "";
+    const body: unknown = contentType.includes("application/json")
+      ? await response.json()
+      : await response.text();
+    throw new ApiError(getErrorMessage(body), response.status);
+  }
+  return response.blob();
+}
+
 export function getLandedCost(
   shipmentId: number,
   signal?: AbortSignal,
@@ -636,3 +681,61 @@ export function updateInboxSettings(input: {
     body: JSON.stringify(input),
   });
 }
+
+/* ------------------------------------------------------------ client portal */
+
+/**
+ * Create the shareable link, or rotate it. Rotation is deliberately not a
+ * separate verb: handing out a second link must not silently leave the first
+ * one alive, because a leaked URL is the reason this button gets pressed.
+ */
+export function createClientLink(shipmentId: number): Promise<ClientPortalLink> {
+  return request<ClientPortalLink>(`/api/shipments/${shipmentId}/client-link/`, {
+    method: "POST",
+  });
+}
+
+export function revokeClientLink(shipmentId: number): Promise<ClientPortalLink> {
+  return request<ClientPortalLink>(`/api/shipments/${shipmentId}/client-link/`, {
+    method: "DELETE",
+  });
+}
+
+/** The public page. No session: the token is the whole authorisation. */
+export function getPortal(token: string, signal?: AbortSignal): Promise<PortalPayload> {
+  return request<PortalPayload>(`/api/portal/${token}/`, { signal });
+}
+
+export function uploadToPortal(
+  token: string,
+  input: { document_type: DocumentType; file: File },
+): Promise<PortalUploadResult> {
+  const body = new FormData();
+  body.set("document_type", input.document_type);
+  body.set("file", input.file);
+  return request<PortalUploadResult>(`/api/portal/${token}/upload/`, {
+    method: "POST",
+    body,
+  });
+}
+
+export function askPortalQuestion(
+  token: string,
+  input: { body: string; asked_by_name?: string },
+): Promise<{ body: string; asked_by_name: string; created_at: string }> {
+  return request(`/api/portal/${token}/question/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export function getNotifications(signal?: AbortSignal): Promise<NotificationFeed> {
+  return request<NotificationFeed>("/api/notifications/", { signal });
+}
+
+export function markNotificationsRead(): Promise<{ unread_count: number; marked: number }> {
+  return request(`/api/notifications/read/`, { method: "POST" });
+}
+
+export type { AgentNotification };

@@ -19,6 +19,7 @@ const apiMocks = vi.hoisted(() => ({
   getShipment: vi.fn(),
   getComplianceStatus: vi.fn(),
   getLandedCost: vi.fn(),
+  getLatestPreflight: vi.fn(),
   signIn: vi.fn(),
 }));
 
@@ -33,6 +34,7 @@ vi.mock("./lib/api", async (importOriginal) => {
     getShipment: apiMocks.getShipment,
     getComplianceStatus: apiMocks.getComplianceStatus,
     getLandedCost: apiMocks.getLandedCost,
+    getLatestPreflight: apiMocks.getLatestPreflight,
     signIn: apiMocks.signIn,
   };
 });
@@ -141,6 +143,7 @@ beforeEach(async () => {
   );
   apiMocks.getComplianceStatus.mockResolvedValue(compliance);
   apiMocks.getLandedCost.mockResolvedValue({ valuation: null });
+  apiMocks.getLatestPreflight.mockResolvedValue(null);
   const { App } = await import("./app");
   AppUnderTest = App;
 });

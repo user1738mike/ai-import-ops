@@ -1,10 +1,7 @@
-"use client";
-
-import { Building2, Keyboard, Settings } from "lucide-react";
+import { Building2, LayoutGrid, Settings } from "lucide-react";
 import { useMemo } from "react";
-import { useNavigate } from "react-router-dom";
 
-import { useShortcuts } from "../../lib/shortcuts-store";
+import { useStatusPreference, useThemePreference } from "../../lib/preferences";
 import { planLabel, useWorkspace } from "../../lib/workspace-store";
 import type { Session } from "../../lib/types";
 import ProfileDropdown, { type Account, type ProfileMenuItem } from "../kokonutui/profile-dropdown";
@@ -14,8 +11,14 @@ interface AccountMenuProps {
   signingOut: boolean;
   onSignOut: () => void;
   onSwitchWorkspace: (id: number) => void;
-  /** Avatar-only trigger, for the rail footer. */
+  /** Opens the live "new importer client" dialog; the menu's add row. */
+  onAddAccount?: () => void;
+  /** Rail rows the sidebar adds: filter by client, clear the filter. */
+  extraItems?: ProfileMenuItem[];
+  /** Avatar-and-name trigger for the rail when it is open. */
   compact?: boolean;
+  /** Avatar-only trigger for the 58px rail. */
+  collapsed?: boolean;
 }
 
 /**
@@ -26,17 +29,25 @@ interface AccountMenuProps {
  * activation endpoint as the rail. Every value comes from the server — the user
  * from the session, the agency name, role and KRA PIN from the active workspace.
  * A blank or malformed PIN reads "PIN not set"; nothing is invented.
+ *
+ * The three route rows are `href`s, which the dropdown pushes through React
+ * Router, so choosing Control Tower is a client-side navigation. Status and
+ * theme are device preferences held in lib/preferences.ts; sign-out is held for
+ * a second, because it is the one row that ends the session.
  */
 export function AccountMenu({
   session,
   signingOut,
   onSignOut,
   onSwitchWorkspace,
+  onAddAccount,
+  extraItems,
   compact = false,
+  collapsed = false,
 }: AccountMenuProps) {
-  const navigate = useNavigate();
-  const { setOpen } = useShortcuts();
   const { me } = useWorkspace();
+  const [status, setStatus] = useStatusPreference();
+  const [theme, setTheme] = useThemePreference();
 
   const accounts = useMemo<Account[]>(
     () =>
@@ -44,7 +55,14 @@ export function AccountMenu({
         id: String(workspace.id),
         name: session.user?.username ?? "Signed in",
         email: session.user?.email ?? "",
-        plan: workspace.id === session.active_workspace?.id ? planLabel(me) : undefined,
+        // The pill beside the name: the real tier, or the fact that the plan is
+        // unset. Never a made-up tier — billing reports the truth.
+        plan:
+          workspace.id === session.active_workspace?.id
+            ? me?.plan.configured
+              ? me.plan.label
+              : "Not configured"
+            : undefined,
         agencyName: workspace.name,
         kraPin: workspace.kra_pin ?? "",
         role: workspace.role ?? "",
@@ -55,51 +73,63 @@ export function AccountMenu({
   const items = useMemo<ProfileMenuItem[]>(
     () => [
       {
-        label: "Agency settings",
-        icon: <Settings aria-hidden="true" className="size-4" />,
-        onSelect: () => navigate("/settings"),
+        label: "Control Tower",
+        icon: <LayoutGrid aria-hidden="true" className="size-4" />,
+        href: "/shipments",
       },
       {
-        label: "Importer clients",
+        label: "Importer Clients",
         icon: <Building2 aria-hidden="true" className="size-4" />,
-        onSelect: () => navigate("/clients"),
+        href: "/clients",
       },
       {
-        label: "Keyboard shortcuts",
-        icon: <Keyboard aria-hidden="true" className="size-4" />,
-        value: "?",
-        onSelect: () => setOpen(true),
+        label: "Agency Settings & KRA PIN",
+        icon: <Settings aria-hidden="true" className="size-4" />,
+        value: "⌘,",
+        href: "/settings",
       },
+      ...(extraItems ?? []),
     ],
-    [navigate, setOpen],
+    [extraItems],
   );
+
+  const workspaceName = session.active_workspace?.name ?? "No workspace";
 
   return (
     <ProfileDropdown
       accounts={accounts}
+      className={compact ? "w-full" : undefined}
+      collapsed={collapsed}
       compact={compact}
       defaultAccountId={String(session.active_workspace?.id ?? accounts[0]?.id ?? "")}
+      holdDuration={1000}
       items={items}
       onAccountChange={(account) => onSwitchWorkspace(Number(account.id))}
+      onAddAccount={onAddAccount}
       onSignOut={onSignOut}
+      onStatusChange={setStatus}
+      onThemeChange={setTheme}
       signOutDisabled={signingOut || session.user === null}
+      signOutDisabledReason={signingOut ? "Signing out…" : "Sign-out not configured"}
+      status={status}
+      theme={theme}
+      triggerTitle={
+        collapsed
+          ? `${session.user?.username ?? "Signed in"} · ${workspaceName}`
+          : undefined
+      }
       triggerExtra={
         compact ? (
           <span className="flex min-w-0 flex-col group-data-[collapsible=icon]:hidden">
             <span className="truncate text-[12px] font-semibold tracking-tight text-stone-900">
-              {session.user?.username ?? "Signed in"}
+              {workspaceName}
             </span>
             <span className="truncate font-mono text-[10px] tabular-nums text-stone-500">
-              {[session.active_workspace?.role, session.active_workspace?.name]
-                .filter(Boolean)
-                .join(" · ") || "No workspace"}
+              {[planLabel(me), session.active_workspace?.role].filter(Boolean).join(" · ")}
             </span>
           </span>
         ) : undefined
       }
-      {...(compact
-        ? { title: `${session.user?.username ?? "Signed in"} · ${session.active_workspace?.name ?? "No workspace"}` }
-        : {})}
     />
   );
 }
