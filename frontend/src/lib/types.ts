@@ -116,7 +116,11 @@ export interface ComplianceStatus {
 
 export interface DiscrepancyResolution {
   id: number;
-  resolution_action: "accept_source_a" | "accept_source_b" | "override";
+  resolution_action:
+    | "accept_source_a"
+    | "accept_source_b"
+    | "accept_recommended"
+    | "override";
   accepted_document: string;
   reason: string;
   resolved_by: number | null;
@@ -137,6 +141,81 @@ export interface Discrepancy {
   resolvable: boolean;
   unresolved: boolean;
   resolution: DiscrepancyResolution | null;
+}
+
+export interface ConsistencyCheckPayload {
+  check_type: "arithmetic" | "plausibility";
+  field_name: string;
+  passed: boolean;
+  message: string;
+}
+
+export interface DocumentConsistencyReport {
+  checks: ConsistencyCheckPayload[];
+  checked: number;
+  failed: number;
+  failures: string[];
+}
+
+/**
+ * What the reconciliation copilot would accept for one finding. A null
+ * recommendation is a valid answer: the pattern library has not seen this pair
+ * often enough, and the card falls back to asking the clerk.
+ */
+export interface DiscrepancyRecommendation {
+  finding_key: string;
+  field_name: string;
+  documents: string[];
+  recommended_document_type: string | null;
+  /** A ratio from `Decimal`, never re-derived here. */
+  confidence: string;
+  reasons: string[];
+  weaker_document: string | null;
+  sample_count: number;
+  min_samples: number;
+  pattern: {
+    importer_name: string;
+    supplier_name: string;
+    hs_code: string;
+    field_name: string;
+    document_type: string;
+    usually_correct_document_type: string;
+    sample_count: number;
+    disagreement_count: number;
+    confidence: string;
+  } | null;
+  consistency: Record<string, DocumentConsistencyReport>;
+  generated_at: string;
+}
+
+export interface PatternFlagResponse {
+  flag: {
+    id: number;
+    finding_key: string;
+    field_name: string;
+    documents: string[];
+    correct_document_type: string;
+    recommended_document_type: string;
+    agreed: boolean;
+    note: string;
+    flagged_by_username: string | null;
+    flagged_at: string;
+  };
+  pattern_entry: {
+    id: number;
+    importer_name: string;
+    supplier_name: string;
+    hs_code: string;
+    field_name: string;
+    document_type: string;
+    usually_correct_document_type: string;
+    sample_count: number;
+    disagreement_count: number;
+    /** A ratio from `Decimal`, never re-derived here. */
+    confidence: string;
+    last_seen_at: string;
+  };
+  recommendation: DiscrepancyRecommendation;
 }
 
 export interface FailureDetail {

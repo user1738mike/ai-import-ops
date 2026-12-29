@@ -1,10 +1,25 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect, useState } from "react";
 import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ComplianceStatus, Shipment } from "../../lib/types";
+import type {
+  ComplianceStatus,
+  Discrepancy,
+  DiscrepancyRecommendation,
+  Shipment,
+} from "../../lib/types";
+
+const api = vi.hoisted(() => ({
+  getDiscrepancyRecommendation: vi.fn(),
+  flagDiscrepancyPattern: vi.fn(),
+  resolveDiscrepancy: vi.fn(),
+  reviewField: vi.fn(),
+  addManualField: vi.fn(),
+}));
+
+vi.mock("../../lib/api", () => ({ ...api, ApiError: class ApiError extends Error {} }));
 
 /**
  * The source pane is the only part of the workbench that can fail on its own.
@@ -89,9 +104,11 @@ const status = {
   ready_for_lodgement: false,
 } as ComplianceStatus;
 
-async function renderWorkbench() {
+async function renderWorkbench(overrides: { status?: ComplianceStatus } = {}) {
   const { VerifyPage } = await import("./verify-page");
+  const { ToastProvider } = await import("../../components/ui/toast");
   render(
+    <ToastProvider>
     <MemoryRouter initialEntries={["/shipments/7/verify"]}>
       <Routes>
         <Route
@@ -99,7 +116,7 @@ async function renderWorkbench() {
             <Outlet
               context={{
                 shipment,
-                status,
+                status: overrides.status ?? status,
                 valuation: null,
                 refresh: () => {},
                 openUpload: () => {},
@@ -111,7 +128,8 @@ async function renderWorkbench() {
           <Route element={<VerifyPage />} path="verify" />
         </Route>
       </Routes>
-    </MemoryRouter>,
+    </MemoryRouter>
+    </ToastProvider>,
   );
 }
 
@@ -153,5 +171,189 @@ describe("VerifyPage when the source viewer fails", () => {
     expect(await screen.findByText("Viewer ready.")).toBeInTheDocument();
     expect(screen.queryByText("The source PDF could not be displayed")).toBeNull();
     await waitFor(() => expect(viewer.mounts).toBe(2));
+  });
+});
+
+const conflict: Discrepancy = {
+  finding_key: "key-value",
+  code: "mismatch",
+  field_name: "value",
+  documents: ["commercial_invoice", "bill_of_lading"],
+  message: "value differs: 100.00 vs 101.00",
+  values: { commercial_invoice: "100.00", bill_of_lading: "101.00" },
+  severity: "error",
+  resolvable: true,
+  unresolved: true,
+  resolution: null,
+};
+
+const conflictStatus = {
+  ...status,
+  check_run: { id: 1, rules_version: "acd_v1", passed: false },
+  discrepancies: [conflict],
+  unresolved_discrepancy_count: 1,
+} as unknown as ComplianceStatus;
+
+function recommendation(overrides: Partial<DiscrepancyRecommendation> = {}): DiscrepancyRecommendation {
+  return {
+    finding_key: "key-value",
+    field_name: "value",
+    documents: ["commercial_invoice", "bill_of_lading"],
+    recommended_document_type: "bill_of_lading",
+    confidence: "0.76",
+    reasons: [
+      "Bill of lading has been the kept source for value 6 times for Nairobi Retail Ltd.",
+      "Commercial invoice fails 1 internal check against 0 for Bill of lading.",
+    ],
+    weaker_document: "commercial_invoice",
+    sample_count: 6,
+    min_samples: 5,
+    pattern: null,
+    consistency: {},
+    generated_at: "2026-12-29T10:00:00Z",
+    ...overrides,
+  };
+}
+
+describe("the discrepancy card and the copilot", () => {
+  beforeEach(() => {
+    api.getDiscrepancyRecommendation.mockReset();
+    api.flagDiscrepancyPattern.mockReset();
+    api.resolveDiscrepancy.mockReset();
+    viewer.mounts = 0;
+    viewer.failOnMounts = 0;
+  });
+
+  it("leads with the recommended document and keeps the other side secondary", async () => {
+    const user = userEvent.setup();
+    api.getDiscrepancyRecommendation.mockResolvedValue(recommendation());
+    api.resolveDiscrepancy.mockResolvedValue({ resolution: { accepted_document: "bill_of_lading" } });
+    await renderWorkbench({ status: conflictStatus });
+
+    const primary = await screen.findByRole("button", {
+      name: /Accept Bill of lading \(recommended\)/,
+    });
+    expect(primary).toBeInTheDocument();
+    expect(screen.getByText("0.76")).toBeInTheDocument();
+    // The losing side is still one click away, as the secondary action.
+    expect(screen.getByRole("button", { name: "Accept Commercial invoice" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Override" })).toBeInTheDocument();
+
+    await user.click(primary);
+
+    await waitFor(() =>
+      expect(api.resolveDiscrepancy).toHaveBeenCalledWith(7, "key-value", {
+        accept: "recommended",
+      }),
+    );
+    // The toast says what was accepted, because the card itself disappears.
+    expect(await screen.findByText("Accepted Bill of lading as recommended")).toBeInTheDocument();
+  });
+
+  it("explains the recommendation, including which document is weaker", async () => {
+    const user = userEvent.setup();
+    api.getDiscrepancyRecommendation.mockResolvedValue(recommendation());
+    await renderWorkbench({ status: conflictStatus });
+
+    await user.click(await screen.findByRole("button", { name: "Why this recommendation?" }));
+
+    const panel = screen.getByText("Weaker document:").closest("div")!;
+    expect(
+      within(panel).getByText(/Bill of lading has been the kept source for value 6 times/),
+    ).toBeInTheDocument();
+    expect(within(panel).getByText(/fails 1 internal check/)).toBeInTheDocument();
+    expect(within(panel).getByText("Commercial invoice")).toBeInTheDocument();
+  });
+
+  it("falls back to the two sources when the sample count is too low", async () => {
+    api.getDiscrepancyRecommendation.mockResolvedValue(
+      recommendation({
+        recommended_document_type: null,
+        confidence: "0.00",
+        sample_count: 2,
+        reasons: ["Bill of lading has been kept 2 times before.", "That is below the 5..."],
+      }),
+    );
+    await renderWorkbench({ status: conflictStatus });
+
+    expect(
+      await screen.findByText("No recommendation available — sample count too low."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("(2 of 5)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Accept Commercial invoice" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Accept Bill of lading" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /\(recommended\)/ })).toBeNull();
+  });
+
+  it("says so when the recommendation itself cannot be loaded", async () => {
+    api.getDiscrepancyRecommendation.mockRejectedValue(new Error("copilot timed out"));
+    await renderWorkbench({ status: conflictStatus });
+
+    expect(await screen.findByText(/Recommendation unavailable: copilot timed out/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    // The clerk can still settle the conflict by hand.
+    expect(screen.getByRole("button", { name: "Accept Commercial invoice" })).toBeInTheDocument();
+  });
+
+  it("records a pattern flag and reports the new sample count", async () => {
+    const user = userEvent.setup();
+    api.getDiscrepancyRecommendation.mockResolvedValue(recommendation());
+    api.flagDiscrepancyPattern.mockResolvedValue({
+      flag: {
+        id: 1,
+        finding_key: "key-value",
+        field_name: "value",
+        documents: ["commercial_invoice", "bill_of_lading"],
+        correct_document_type: "commercial_invoice",
+        recommended_document_type: "bill_of_lading",
+        agreed: false,
+        note: "The B/L carried the old price.",
+        flagged_by_username: "clerk",
+        flagged_at: "2026-12-29T10:05:00Z",
+      },
+      pattern_entry: {
+        id: 9,
+        importer_name: "Nairobi Retail Ltd",
+        supplier_name: "",
+        hs_code: "",
+        field_name: "value",
+        document_type: "bill_of_lading",
+        usually_correct_document_type: "commercial_invoice",
+        sample_count: 3,
+        disagreement_count: 0,
+        confidence: "0.60",
+        last_seen_at: "2026-12-29T10:05:00Z",
+      },
+      recommendation: recommendation({ recommended_document_type: null, confidence: "0.00" }),
+    });
+    await renderWorkbench({ status: conflictStatus });
+
+    await user.click(await screen.findByRole("button", { name: "Flag as pattern" }));
+    // The clerk disagrees with the copilot, so the other side starts selected.
+    expect(screen.getByRole("button", { name: "Flag Commercial invoice as correct" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await user.type(
+      screen.getByPlaceholderText("What did you see? (optional)"),
+      "The B/L carried the old price.",
+    );
+    await user.click(screen.getByRole("button", { name: "Save pattern" }));
+
+    await waitFor(() =>
+      expect(api.flagDiscrepancyPattern).toHaveBeenCalledWith(7, "key-value", {
+        correct_document_type: "commercial_invoice",
+        note: "The B/L carried the old price.",
+      }),
+    );
+    expect(
+      await screen.findByText("Pattern recorded: Commercial invoice"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/3 recorded decisions now favour it/)).toBeInTheDocument();
+    // The panel closes and the fresh answer is shown in place.
+    expect(screen.queryByRole("button", { name: "Save pattern" })).toBeNull();
+    expect(
+      await screen.findByText("No recommendation available — sample count too low."),
+    ).toBeInTheDocument();
   });
 });
