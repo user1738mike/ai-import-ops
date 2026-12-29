@@ -24,7 +24,13 @@ from rest_framework.views import APIView
 from apps.accounts.models import InboxSettings, WorkspaceMembership
 from apps.accounts.services import active_workspace_for_request
 from apps.documents.taxonomy import CANONICAL_DOCUMENT_TYPES, canonical_document_type
-from apps.inbox.models import InboxAttachment, InboxMessage, InboxStatus
+from apps.inbox.models import (
+    InboxAttachment,
+    InboxAttachmentProcessingStatus,
+    InboxMessage,
+    InboxProcessingStatus,
+    InboxStatus,
+)
 from apps.inbox.serializers import (
     AttachToShipmentSerializer,
     InboxAttachmentSerializer,
@@ -34,11 +40,13 @@ from apps.inbox.serializers import (
 )
 from apps.inbox.services.ingest import (
     IncomingFile,
+    activity_for_workspace,
     attach_to_shipment,
     create_message,
     create_shipment_from_message,
     extracted_metadata_for_message,
     scan_attachment,
+    shipment_groups_for_workspace,
     triage_message,
 )
 from apps.inbox.services.mailbox import MailboxError, test_imap_connection
@@ -170,6 +178,17 @@ class InboxListView(APIView):
                 "attachments", filter=Q(attachments__document_type=""), distinct=True
             ),
         ).filter(Q(blank_types__gt=0) | Q(min_confidence__isnull=True) | Q(min_confidence__lt=0.8))
+        # Processing health and duplicate copies are part of the queue's
+        # operational summary: a clerk deciding what to touch first needs
+        # the failures and the repeats counted here, not discovered by
+        # scrolling. Duplicates count *extra* copies of a hash already in
+        # the waiting queue.
+        duplicate_groups = (
+            InboxAttachment.objects.filter(inbox_message__in=waiting.values("pk"), file_hash__gt="")
+            .values("file_hash")
+            .annotate(copies=Count("pk"))
+            .filter(copies__gt=1)
+        )
         counts = {
             "unprocessed": waiting.filter(status=InboxStatus.UNPROCESSED).count(),
             "waiting": waiting.count(),
@@ -177,6 +196,20 @@ class InboxListView(APIView):
             "matched": base.filter(status=InboxStatus.MATCHED).count(),
             "dismissed": base.filter(status=InboxStatus.DISMISSED).count() if privileged else 0,
             "attachments": waiting.aggregate(total=Sum("attachment_count"))["total"] or 0,
+            "processing_pending": waiting.filter(
+                processing_status__in=(
+                    InboxProcessingStatus.PENDING,
+                    InboxProcessingStatus.PROCESSING,
+                )
+            ).count(),
+            "processing_failed": waiting.filter(
+                Q(processing_status=InboxProcessingStatus.FAILED)
+                | Q(processing_error__gt="")
+                | Q(attachments__processing_status=InboxAttachmentProcessingStatus.FAILED)
+            )
+            .distinct()
+            .count(),
+            "duplicate_attachments": sum(int(row["copies"]) - 1 for row in duplicate_groups),
             "can_view_dismissed": privileged,
         }
 
@@ -254,6 +287,32 @@ class InboxListView(APIView):
                 },
             }
         )
+
+
+class InboxGroupsView(APIView):
+    """Waiting packets grouped by the shipment they appear to belong to."""
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(responses=dict, tags=["Inbox"])
+    def get(self, request):
+        workspace = active_workspace_for_request(request)
+        return Response(shipment_groups_for_workspace(workspace))
+
+
+class InboxActivityView(APIView):
+    """Recent inbox evidence: received, classified, matched, corrected, failed."""
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(responses=dict, tags=["Inbox"])
+    def get(self, request):
+        try:
+            limit = min(max(int(request.query_params.get("limit") or 30), 1), 100)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError({"limit": "Limit must be a number."}) from exc
+        workspace = active_workspace_for_request(request)
+        return Response(activity_for_workspace(workspace, limit=limit))
 
 
 class InboxForwardView(APIView):
@@ -751,11 +810,13 @@ class InboxSettingsTestConnectionView(APIView):
 
 
 __all__ = [
+    "InboxActivityView",
     "InboxAttachmentFileView",
     "InboxAttachView",
     "InboxCreateShipmentView",
     "InboxDismissView",
     "InboxForwardView",
+    "InboxGroupsView",
     "InboxListView",
     "InboxReclassifyView",
     "InboxRetryView",

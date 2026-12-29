@@ -157,5 +157,21 @@ navigates to the recorded page and snippet instead.
   port, username, password, security mode SSL/STARTTLS/plain) offers Test Connection,
   Save Connection and Disconnect. The stored password is never serialised and never
   appears in an error message.
+- **Intelligence Inbox command centre.** `/inbox` is titled Intelligence Inbox and
+  opens with an operational overview strip (waiting, needs-review, processing-failed
+  and documents-waiting counts, each filtering the queue). URL-synced sections
+  (`?view=`) sit beside the triage workspace: **Shipment groups** groups waiting
+  packets by suggested/matched shipment (else B/L, else importer) with the weakest
+  grouping confidence and packet completeness over eight slots (B/L and AWB share
+  one slot; filed shipment documents count toward it); **Needs attention** buckets
+  the latest waiting packets by processing failure, unclassified/low-confidence
+  documents, ambiguous matches (top two candidates within 0.10), missing
+  identifiers and duplicate hashes, with Review and Retry wired to the same APIs
+  as Incoming; **Activity** lists received / classified / matched / shipment-created /
+  manual-correction / processing-failure events derived from persisted timestamps
+  (`GET /api/inbox/activity/`). Groups come from `GET /api/inbox/groups/`; the list
+  counts additionally carry `processing_pending`, `processing_failed` and
+  `duplicate_attachments` (extra copies of a waiting hash). No section renders a
+  control the API cannot serve.
 - **Auto-created badge.** Inbox-created shipments show “Auto-created: Needs Review” in the
   Control Tower until the shipment passes the verified stage.

@@ -28,7 +28,12 @@ from django.utils import timezone
 
 from apps.documents.models import Document
 from apps.documents.services.upload import save_uploaded_document
-from apps.documents.taxonomy import canonical_document_type
+from apps.documents.taxonomy import (
+    CANONICAL_DOCUMENT_TYPES,
+    DOCUMENT_TYPE_LABELS,
+    TRANSPORT_DOCUMENT_FAMILY,
+    canonical_document_type,
+)
 from apps.inbox.models import (
     InboxAttachment,
     InboxAttachmentProcessingStatus,
@@ -43,6 +48,7 @@ from apps.inbox.services.matching import (
     best_match,
     confidence_is_high,
     create_draft_shipment,
+    normalise,
     shipments_for_workspace,
     signals_for_attachment,
 )
@@ -570,6 +576,264 @@ def process_inbox_message(message: InboxMessage) -> TriageResult:
     message.processed_at = timezone.now()
     message.save(update_fields=["processed_at", "processing_error", "processing_status", "status"])
     return result
+
+
+def _packet_slots(present: set[str]) -> tuple[int, int, list[str]]:
+    """(slots present, slot count, missing labels) for a packet's types.
+
+    The bill of lading and the airway bill are one slot, not two: a packet
+    carries one or the other, never both, so completeness must not demand
+    both. Every other canonical type is its own slot.
+    """
+    slots_present = 0
+    slot_count = 0
+    missing: list[str] = []
+    transport_seen = False
+    for document_type in CANONICAL_DOCUMENT_TYPES:
+        if document_type in TRANSPORT_DOCUMENT_FAMILY:
+            if transport_seen:
+                continue
+            transport_seen = True
+            slot_count += 1
+            if present & TRANSPORT_DOCUMENT_FAMILY:
+                slots_present += 1
+            else:
+                missing.append("Bill of lading / airway bill")
+            continue
+        slot_count += 1
+        if document_type in present:
+            slots_present += 1
+        else:
+            missing.append(DOCUMENT_TYPE_LABELS[document_type])
+    return slots_present, slot_count, missing
+
+
+def shipment_groups_for_workspace(workspace, *, limit: int = 100) -> list[dict]:
+    """Waiting packets grouped by the shipment they look like they belong to.
+
+    The grouping key is the strongest evidence available, in order: the
+    shipment a clerk already filed the packet against, the top suggested
+    shipment, the B/L or AWB number read off the pages, then the importer.
+    A packet with none of those is its own one-message group. Grouping
+    confidence is the weakest top-candidate confidence in the group — the
+    number a clerk would want before trusting the whole pile — and packet
+    completeness unions the types already filed on the shipment with the
+    types waiting in the inbox.
+    """
+    if workspace is None:
+        return []
+    messages = (
+        InboxMessage.objects.filter(
+            workspace=workspace,
+            status__in=(InboxStatus.UNPROCESSED, InboxStatus.CLASSIFIED),
+        )
+        .select_related("matched_shipment")
+        .prefetch_related("attachments")
+        .order_by("-received_at", "-pk")[:limit]
+    )
+    groups: dict[str, dict] = {}
+    for message in messages:
+        candidates = candidate_matches_for_message(message, limit=1)
+        top = candidates[0] if candidates else None
+        metadata = extracted_metadata_for_message(message)
+        shipment = message.matched_shipment or (top.shipment if top else None)
+        if shipment is not None:
+            key = f"shipment:{shipment.pk}"
+            reference = shipment.reference
+            importer_name = shipment.importer_name
+        elif metadata["bill_or_awb_number"]:
+            key = f"bill:{normalise(metadata['bill_or_awb_number'])}"
+            reference = metadata["bill_or_awb_number"]
+            importer_name = metadata["importer_name"]
+        elif metadata["importer_name"]:
+            key = f"importer:{normalise(metadata['importer_name'])}"
+            reference = "Unassigned packet"
+            importer_name = metadata["importer_name"]
+        else:
+            key = f"message:{message.pk}"
+            reference = message.subject or "Unassigned packet"
+            importer_name = ""
+        group = groups.setdefault(
+            key,
+            {
+                "key": key,
+                "shipment": shipment,
+                "reference": reference,
+                "importer_name": importer_name,
+                "messages": [],
+                "document_types": set(),
+                "confidences": [],
+                "latest_received_at": message.received_at,
+            },
+        )
+        if group["shipment"] is None and shipment is not None:
+            group["shipment"] = shipment
+            group["reference"] = reference
+            group["importer_name"] = importer_name
+        group["messages"].append(
+            {
+                "id": message.pk,
+                "subject": message.subject,
+                "from_email": message.from_email,
+                "received_at": message.received_at,
+                "status": message.status,
+                "attachment_count": message.attachment_count,
+            }
+        )
+        group["document_types"].update(
+            attachment.document_type
+            for attachment in message.attachments.all()
+            if attachment.document_type
+        )
+        if top is not None:
+            group["confidences"].append(float(top.confidence))
+
+    payload: list[dict] = []
+    for group in groups.values():
+        shipment = group["shipment"]
+        present = set(group["document_types"])
+        if shipment is not None:
+            present.update(shipment.documents.values_list("document_type", flat=True))
+        slots_present, slot_count, missing = _packet_slots(present)
+        payload.append(
+            {
+                "key": group["key"],
+                "shipment_id": shipment.pk if shipment is not None else None,
+                "reference": group["reference"],
+                "importer_name": group["importer_name"],
+                "grouping_confidence": (
+                    min(group["confidences"]) if group["confidences"] else None
+                ),
+                "completeness_percent": (
+                    round(100 * slots_present / slot_count) if slot_count else 0
+                ),
+                "document_slots_present": slots_present,
+                "document_slot_count": slot_count,
+                "document_types_present": [
+                    document_type
+                    for document_type in CANONICAL_DOCUMENT_TYPES
+                    if document_type in present
+                ],
+                "missing_document_labels": missing,
+                "message_count": len(group["messages"]),
+                "document_count": sum(message["attachment_count"] for message in group["messages"]),
+                "latest_received_at": group["latest_received_at"],
+                "messages": group["messages"],
+            }
+        )
+    return payload
+
+
+def activity_for_workspace(workspace, *, limit: int = 30) -> list[dict]:
+    """The inbox's recent evidence trail, newest first.
+
+    Derived from timestamps the pipeline already persists — receipt,
+    processing completion, filing, reclassification and draft creation —
+    so the feed is the audit screen's raw material without inventing an
+    event the database never recorded.
+    """
+    if workspace is None:
+        return []
+    events: list[dict] = []
+
+    def add(kind, occurred_at, title, detail, message=None, attachment=None, shipment=None):
+        events.append(
+            {
+                "kind": kind,
+                "occurred_at": occurred_at,
+                "title": title,
+                "detail": detail,
+                "message_id": message.pk if message is not None else None,
+                "attachment_id": attachment.pk if attachment is not None else None,
+                "shipment_id": shipment.pk if shipment is not None else None,
+                "shipment_reference": shipment.reference if shipment is not None else "",
+            }
+        )
+
+    messages = (
+        InboxMessage.objects.filter(workspace=workspace)
+        .select_related("matched_shipment")
+        .prefetch_related("attachments")
+        .order_by("-received_at", "-pk")[:100]
+    )
+    for message in messages:
+        packet = message.subject or message.from_email or "Untitled packet"
+        add(
+            "received",
+            message.received_at,
+            "Document received",
+            f"{packet} · {message.attachment_count} document(s) via {message.source}",
+            message=message,
+        )
+        failed_attachment = any(
+            attachment.processing_status == InboxAttachmentProcessingStatus.FAILED
+            for attachment in message.attachments.all()
+        )
+        if (
+            message.processing_status == InboxProcessingStatus.FAILED or failed_attachment
+        ) and message.processed_at:
+            add(
+                "processing_failed",
+                message.processed_at,
+                "Processing failure",
+                message.processing_error or f"{packet} could not be fully read.",
+                message=message,
+            )
+        elif message.status == InboxStatus.MATCHED and message.matched_shipment_id:
+            if message.processed_at:
+                add(
+                    "matched",
+                    message.processed_at,
+                    "Shipment matched",
+                    f"{packet} filed against {message.matched_shipment.reference}.",
+                    message=message,
+                    shipment=message.matched_shipment,
+                )
+        elif message.status == InboxStatus.CLASSIFIED and message.processed_at:
+            add(
+                "classified",
+                message.processed_at,
+                "Document classified",
+                f"{packet} classified and waiting for a decision.",
+                message=message,
+            )
+
+    reclassified = (
+        InboxAttachment.objects.filter(
+            inbox_message__workspace=workspace,
+            reclassified_at__isnull=False,
+        )
+        .select_related("inbox_message", "reclassified_by")
+        .order_by("-reclassified_at", "-pk")[:100]
+    )
+    for attachment in reclassified:
+        label = DOCUMENT_TYPE_LABELS.get(attachment.document_type, attachment.document_type)
+        detail = f"{attachment.filename} reclassified as {label}"
+        if attachment.reclassified_by_id:
+            detail += f" by {attachment.reclassified_by.get_username()}"
+        add(
+            "manual_correction",
+            attachment.reclassified_at,
+            "Manual correction",
+            detail,
+            message=attachment.inbox_message,
+            attachment=attachment,
+        )
+
+    drafts = Shipment.objects.filter(workspace=workspace, created_from_inbox=True).order_by(
+        "-created_at", "-pk"
+    )[:100]
+    for shipment in drafts:
+        add(
+            "shipment_created",
+            shipment.created_at,
+            "Shipment created",
+            f"{shipment.reference} opened from the inbox for {shipment.importer_name}.",
+            shipment=shipment,
+        )
+
+    events.sort(key=lambda event: event["occurred_at"], reverse=True)
+    return events[:limit]
 
 
 def workspace_forward_address(workspace) -> str:

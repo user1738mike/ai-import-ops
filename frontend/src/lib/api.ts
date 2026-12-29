@@ -17,7 +17,9 @@ import type {
   ImporterClient,
   InboxListResponse,
   InboxMessage,
+  InboxActivityEvent,
   InboxSettings,
+  InboxShipmentGroup,
   LandedCostResponse,
   PreflightReport,
   BulkAcceptResponse,
@@ -672,6 +674,19 @@ export function getInboxMessage(
   signal?: AbortSignal,
 ): Promise<InboxMessage> {
   return request<InboxMessage>(`/api/inbox/${messageId}/`, { signal });
+}
+
+export function getInboxShipmentGroups(
+  signal?: AbortSignal,
+): Promise<InboxShipmentGroup[]> {
+  return request<InboxShipmentGroup[]>("/api/inbox/groups/", { signal });
+}
+
+export function getInboxActivity(
+  limit = 30,
+  signal?: AbortSignal,
+): Promise<InboxActivityEvent[]> {
+  return request<InboxActivityEvent[]>(`/api/inbox/activity/?limit=${limit}`, { signal });
 }
 
 export function retryInboxMessage(messageId: number): Promise<InboxMessage> {

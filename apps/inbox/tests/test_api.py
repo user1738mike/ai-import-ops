@@ -189,6 +189,9 @@ def test_the_queue_is_empty_before_anything_arrives(api_client):
         "matched": 0,
         "dismissed": 0,
         "attachments": 0,
+        "processing_pending": 0,
+        "processing_failed": 0,
+        "duplicate_attachments": 0,
         "can_view_dismissed": True,
     }
     assert response.data["pagination"]["total"] == 0
@@ -854,3 +857,127 @@ def test_forward_still_ingests_when_the_broker_is_down(api_client, workspace_own
     message = InboxMessage.objects.get(message_id="<broker-down@example.co.ke>")
     assert message.processing_status == "pending"
     assert message.attachments.count() == 1
+
+
+# --- the command centre: counts, groups, activity ---------------------------
+
+
+@pytest.mark.django_db
+def test_queue_counts_processing_health_and_duplicate_copies(workspace_owner, api_client):
+    workspace, _user = workspace_owner
+    address = forward_address(workspace)
+    # The same pages twice: two waiting packets carrying one hash each.
+    post_pdf(address=address, message_id="<dup-1@example.co.ke>")
+    post_pdf(address=address, message_id="<dup-2@example.co.ke>")
+    first, second = InboxMessage.objects.order_by("pk")
+    first.status = "classified"
+    first.processing_status = "failed"
+    first.processing_error = "reader unavailable"
+    first.save(update_fields=["status", "processing_status", "processing_error"])
+    second.status = "classified"
+    second.processing_status = "pending"
+    second.save(update_fields=["status", "processing_status"])
+
+    counts = api_client.get(reverse("inbox-list")).data["counts"]
+
+    assert counts["waiting"] == 2
+    assert counts["processing_failed"] == 1
+    assert counts["processing_pending"] == 1
+    # One of the two identical attachments is an extra copy.
+    assert counts["duplicate_attachments"] == 1
+
+
+@pytest.mark.django_db
+def test_shipment_groups_collect_packets_by_their_suggested_owner(workspace_owner, api_client):
+    workspace, user = workspace_owner
+    existing = Shipment.objects.create(
+        reference="SHP-TEST-0142",
+        importer_name="Nairobi Retail Ltd",
+        bill_or_awb_number="MSCU9048210",
+        workspace=workspace,
+        created_by=user,
+    )
+    address = forward_address(workspace)
+    post_pdf(address=address, message_id="<grp-1@example.co.ke>", subject="First packet")
+    post_pdf(address=address, message_id="<grp-2@example.co.ke>", subject="Second packet")
+
+    response = api_client.get(reverse("inbox-groups"))
+
+    assert response.status_code == 200, response.data
+    (group,) = [row for row in response.data if row["shipment_id"] == existing.pk]
+    assert group["reference"] == "SHP-TEST-0142"
+    assert group["message_count"] == 2
+    assert group["document_count"] == 2
+    assert group["grouping_confidence"] is not None
+    assert float(group["grouping_confidence"]) >= 0.8
+    # Both packets carry a bill of lading and nothing else: one of the
+    # eight packet slots (transport count as one) is present.
+    assert group["document_types_present"] == ["bill_of_lading"]
+    assert group["document_slots_present"] == 1
+    assert group["document_slot_count"] == 8
+    assert "Commercial invoice" in group["missing_document_labels"]
+
+
+@pytest.mark.django_db
+def test_activity_reports_receipt_matching_creation_and_correction(workspace_owner, api_client):
+    workspace, _user = workspace_owner
+    address = forward_address(workspace)
+    # A confident B/L packet with no owner opens an auto-created draft.
+    created = post_pdf(address=address, message_id="<act-1@example.co.ke>")
+    assert created.status_code == 201, created.data
+    # A weak packet a clerk then reclassifies by hand.
+    weak = post_pdf(
+        address=address,
+        message_id="<act-2@example.co.ke>",
+        lines=WEAK_LINES,
+        filename="scan-0009.pdf",
+    )
+    assert weak.status_code == 201, weak.data
+    message_id = weak.data["id"]
+    attachment_id = weak.data["attachments"][0]["id"]
+    corrected = api_client.post(
+        reverse("inbox-attachment-reclassify", args=[attachment_id]),
+        {"document_type": "packing_list"},
+        format="json",
+    )
+    assert corrected.status_code == 200, corrected.data
+
+    response = api_client.get(reverse("inbox-activity"), {"limit": 20})
+
+    assert response.status_code == 200, response.data
+    kinds = [event["kind"] for event in response.data]
+    assert "received" in kinds
+    assert "matched" in kinds
+    assert "shipment_created" in kinds
+    assert "manual_correction" in kinds
+    correction = next(event for event in response.data if event["kind"] == "manual_correction")
+    assert correction["message_id"] == message_id
+    assert correction["attachment_id"] == attachment_id
+    assert "packing list" in correction["detail"].lower()
+    # Newest first.
+    stamps = [event["occurred_at"] for event in response.data]
+    assert stamps == sorted(stamps, reverse=True)
+
+
+@pytest.mark.django_db
+def test_groups_and_activity_never_leak_another_workspaces_mail(workspace_owner, api_client):
+    workspace, _user = workspace_owner
+    other_user = get_user_model().objects.create_user(username="inbox-outsider", password="x")
+    other_workspace = Workspace.objects.create(name="Other Customs", created_by=other_user)
+    WorkspaceMembership.objects.create(
+        workspace=other_workspace, user=other_user, role=WorkspaceMembership.Role.OWNER
+    )
+    UserProfile.objects.create(
+        user=other_user, company_name=other_workspace.name, default_workspace=other_workspace
+    )
+    post_pdf(
+        address=forward_address(other_workspace),
+        message_id="<other-ws@example.co.ke>",
+        subject="Other workspace packet",
+    )
+
+    groups = api_client.get(reverse("inbox-groups")).data
+    activity = api_client.get(reverse("inbox-activity")).data
+
+    assert all("Other workspace packet" != row["reference"] for row in groups)
+    assert all("Other workspace packet" not in event["detail"] for event in activity)
