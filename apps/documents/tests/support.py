@@ -94,7 +94,11 @@ def build_bundle(
     """Create the five-document ACD packet, with per-document overrides."""
     overrides = overrides or {}
     documents: dict[str, Document] = {}
-    for document_type, defaults in BUNDLE_FIELDS.items():
+    # An override may introduce a document type the default packet does not carry
+    # (an IDF/permit, for instance), so the override keys are walked too.
+    document_types = list(BUNDLE_FIELDS) + [key for key in overrides if key not in BUNDLE_FIELDS]
+    for document_type in document_types:
+        defaults = BUNDLE_FIELDS.get(document_type, {})
         if document_type in overrides and overrides[document_type] is None:
             # Explicitly omit this document from the packet.
             continue

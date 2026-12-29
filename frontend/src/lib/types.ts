@@ -297,6 +297,8 @@ export interface Shipment {
    * audit trail keeps so the shipment can still answer for it.
    */
   document_deletions?: DocumentDeletionRecord[];
+  /** The live client-portal link, or null when nothing is shared. */
+  client_link?: ClientPortalLink | null;
   latest_check: CheckRun | null;
   audit_status: ShipmentAuditStatus;
   free_days: ShipmentFreeDays;
@@ -455,7 +457,7 @@ export interface DemurragePayload {
 }
 
 export interface ExportGate {
-  key: "discrepancies" | "documents" | "valuation";
+  key: "discrepancies" | "documents" | "valuation" | "preflight";
   label: string;
   passed: boolean;
   detail: string;
@@ -482,8 +484,51 @@ export interface ExportPack {
   gates: ExportGate[];
   check_rules_version: string | null;
   checked_at: string | null;
+  preflight_status: PreflightOverallStatus | null;
+  preflight_checked_at: string | null;
   generated_at: string;
   downloads: ExportDownload[];
+}
+
+export type PreflightOverallStatus = "blocked" | "warned" | "clear";
+
+export type PreflightSeverity = "blocker" | "warning" | "info";
+
+export type PreflightCheckStatus = "pass" | "warn" | "fail" | "skipped";
+
+/** One row of the KRA pre-flight report, cited to the file it was read from. */
+export interface PreflightFinding {
+  check: string;
+  severity: PreflightSeverity;
+  message: string;
+  document_type: string;
+  field_name: string;
+  page_number: number | null;
+  value: string | null;
+  skipped: boolean;
+}
+
+export interface PreflightCheck {
+  key: string;
+  label: string;
+  status: PreflightCheckStatus;
+  findings: number;
+  detail: string;
+}
+
+export interface PreflightReport {
+  id: number;
+  shipment_id: number;
+  reference: string;
+  overall_status: PreflightOverallStatus;
+  rules_version: string;
+  created_at: string;
+  created_by: string | null;
+  counts: { blockers: number; warnings: number; info: number };
+  checks: PreflightCheck[];
+  blockers: PreflightFinding[];
+  warnings: PreflightFinding[];
+  info: PreflightFinding[];
 }
 
 export interface KesBreakdown {
@@ -831,4 +876,125 @@ export interface BulkAcceptResponse {
   skipped: number;
   failed: number;
   threshold: string;
+}
+
+/* ------------------------------------------------------------ client portal */
+
+export interface ClientPortalLink {
+  id: number;
+  token: string;
+  portal_path: string;
+  is_active: boolean;
+  created_at: string;
+  revoked_at: string | null;
+  last_viewed_at: string | null;
+  /** Present on the create/rotate answer only. */
+  rotated?: boolean;
+}
+
+export interface PortalStageStep {
+  value: ClearanceStage;
+  label: string;
+  state: "done" | "current" | "upcoming";
+  reached_at: string | null;
+}
+
+export interface PortalBlocker {
+  code: string;
+  /** One plain-English sentence, already written for a client. */
+  sentence: string;
+}
+
+export interface PortalDocumentType {
+  document_type: DocumentType;
+  label: string;
+}
+
+export interface PortalCostFigure {
+  key: string;
+  label: string;
+  amount: string;
+}
+
+export interface PortalLandedCost {
+  available: boolean;
+  currency: string;
+  computed_at: string | null;
+  figures: PortalCostFigure[];
+  total: string | null;
+  per_unit: string | null;
+  charges: { description: string; currency: string; amount: string }[];
+  note: string;
+}
+
+export interface PortalAuditEntry {
+  stage: ClearanceStage;
+  label: string;
+  sentence: string;
+  occurred_at: string;
+}
+
+export interface PortalQuestion {
+  body: string;
+  asked_by_name: string;
+  created_at: string;
+  answered_at: string | null;
+}
+
+export interface PortalPayload {
+  agency: { name: string; kra_pin: string };
+  shipment: {
+    reference: string;
+    importer_name: string;
+    transport_mode: TransportMode;
+    transport_mode_label: string;
+    bill_or_awb_number: string;
+    incoterm: string;
+    port_of_discharge: string;
+    ata_date: string | null;
+  };
+  stage: {
+    value: ClearanceStage;
+    label: string;
+    index: number;
+    total: number;
+    steps: PortalStageStep[];
+  };
+  blockers: PortalBlocker[];
+  missing_documents: PortalDocumentType[];
+  received_documents: (PortalDocumentType & { uploaded_at: string })[];
+  upload_options: PortalDocumentType[];
+  landed_cost: PortalLandedCost | null;
+  audit_trail: PortalAuditEntry[];
+  questions: PortalQuestion[];
+  shared_at: string;
+}
+
+export interface PortalUploadResult {
+  id: number;
+  document_type: DocumentType;
+  label: string;
+  filename: string;
+  uploaded_at: string;
+}
+
+export type AgentNotificationKind = "portal_upload" | "portal_question";
+
+export interface AgentNotification {
+  id: number;
+  shipment_id: number;
+  shipment_reference: string;
+  kind: AgentNotificationKind;
+  kind_label: string;
+  title: string;
+  body: string;
+  actor_label: string;
+  created_at: string;
+  read_at: string | null;
+  unread: boolean;
+}
+
+export interface NotificationFeed {
+  unread_count: number;
+  notifications: AgentNotification[];
 }

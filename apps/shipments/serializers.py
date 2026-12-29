@@ -27,6 +27,9 @@ class ShipmentSerializer(serializers.ModelSerializer):
     documents = serializers.SerializerMethodField()
     # Bounded: the audit trail shows recent removals, not the whole history.
     document_deletions = serializers.SerializerMethodField()
+    # The live portal link, so the header knows whether to offer "Share",
+    # "Copy link", or "Revoke link" without a second round trip.
+    client_link = serializers.SerializerMethodField()
     latest_check = serializers.SerializerMethodField()
     audit_status = serializers.SerializerMethodField()
     free_days = serializers.SerializerMethodField()
@@ -67,6 +70,7 @@ class ShipmentSerializer(serializers.ModelSerializer):
             "created_at",
             "documents",
             "document_deletions",
+            "client_link",
             "latest_check",
             "audit_status",
             "free_days",
@@ -110,6 +114,15 @@ class ShipmentSerializer(serializers.ModelSerializer):
             many=True,
             context=self.context,
         ).data
+
+    def get_client_link(self, obj: Shipment) -> dict | None:
+        """The active portal link, or None when nothing is being shared."""
+        from apps.portal.serializers import ClientPortalLinkSerializer
+
+        for link in obj.client_links.all():
+            if link.is_active:
+                return ClientPortalLinkSerializer(link).data
+        return None
 
     def get_document_deletions(self, obj: Shipment) -> list[dict]:
         """The removal record for documents this shipment no longer has."""

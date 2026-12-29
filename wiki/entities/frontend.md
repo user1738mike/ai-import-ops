@@ -35,7 +35,7 @@ remain for the Django templates only.
 | Open source PDF | `GET /api/documents/{id}/file/` | Authenticated, tenant-scoped PDF stream |
 | Milestone chain | `GET|POST /api/shipments/{id}/stage/` | Six stages with actors, `next_stage`, blockers; `POST` answers `409` with the blocker list while the packet is unclean |
 | Demurrage clock | `GET|PATCH /api/shipments/{id}/demurrage-settings/` | `ata_date`, `free_days_allowed`, nullable `daily_demurrage_rate`; money only when a rate exists |
-| Export pack | `GET /api/shipments/{id}/export-pack/` plus `export/{csv,audit-report,cost-summary}/` | Gates, blockers, per-file availability; downloads refuse with `409` until every gate passes |
+| Export pack | `GET /api/shipments/{id}/export-pack/` plus `export/{csv,audit-report,cost-summary}/` | Gates (including the KRA pre-flight, see [[kra-preflight]]), blockers, per-file availability; downloads refuse with `409` until every gate passes |
 | Landed cost | `GET|POST /api/shipments/{id}/landed-cost/`, `GET /api/tariffs/search/` | Saved valuation, invoice and KES columns, HS6 search with configured rates |
 | Simulator | `POST /api/simulator/landed-cost/`, `POST /api/simulator/convert-to-shipment/` | Quote on the same engine, then a live shipment |
 | Billing | `GET /api/billing/usage/` | Plan, cycle, fee or its absence, per-shipment register |
@@ -82,9 +82,13 @@ the screen.
 
 `/shipments/:id` is one file with three tabs and a pinned header shown on every
 tab: reference with a copy control, importer, B/L or AWB, Incoterm, mode and
-port, the readiness pill, re-audit, add document, and export entry pack. Tab
+port, the readiness pill, the KRA pre-flight pill and run button, re-audit, add
+document, and export entry pack. Tab
 badges carry live counts (open findings and unconfirmed fields, valuation
-state, filed documents). The rail links Control Tower, Simulator, and Billing;
+state, filed documents). The rail links Inbox, Exception Queue, Control
+Tower, Simulator and Billing, and its header holds the one profile menu —
+identity, agency, KRA PIN, routes, client scope and hold-to-sign-out (see
+[[shell-profile-menu]]);
 its red badge counts unresolved mismatches plus missing paperwork, because
 demurrage risk is money rather than a document exception and has its own
 Control Tower stat card. A `401` from any API call redirects to `/login?next=`

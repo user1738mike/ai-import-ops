@@ -133,7 +133,8 @@ function statusLabel(status: string): string {
 
 /** 50/50 workbench: the source PDF on the left, the audit verdict on the right. */
 export function VerifyPage() {
-  const { shipment, status, refresh, openUpload } = useOutletContext<ShipmentFileContext>();
+  const { shipment, status, refresh, openUpload, preflightFocus } =
+    useOutletContext<ShipmentFileContext>();
   const [selectedDocumentId, setSelectedDocumentId] = useState<number | null>(
     shipment.documents[0]?.id ?? null,
   );
@@ -237,6 +238,26 @@ export function VerifyPage() {
       setPinned({ field: fieldName, page: pageNumber });
     }
   }, []);
+
+  /**
+   * A pre-flight row asked for a page. The viewer moves to that document and
+   * page, and the field the check cited is selected so the audit pane shows the
+   * same value the report quoted.
+   */
+  useEffect(() => {
+    if (!preflightFocus) return;
+    const document = shipment.documents.find(
+      (candidate) => candidate.document_type === preflightFocus.documentType,
+    );
+    if (!document) return;
+    jumpTo(document.id, preflightFocus.fieldName, preflightFocus.pageNumber);
+    const names = Object.keys(document.latest_extraction?.fields ?? {});
+    const index = names.indexOf(preflightFocus.fieldName);
+    if (index >= 0) {
+      setFieldFilter("all");
+      setSelectedField(index);
+    }
+  }, [preflightFocus, shipment.documents, jumpTo]);
 
   const handleDocumentLoaded = useCallback((numPages: number) => {
     setPageCount(numPages);

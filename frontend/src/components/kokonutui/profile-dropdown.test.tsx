@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import ProfileDropdown, { type Account } from "./profile-dropdown";
@@ -203,5 +204,74 @@ describe("ProfileDropdown", () => {
 
     expect(onOpenShortcuts).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(mainMenu()).toBeNull());
+  });
+  it("collapses to a titled avatar that still opens the full panel", async () => {
+    const user = userEvent.setup();
+    const { container } = renderMenu([NAIROBI], {
+      collapsed: true,
+      items: [{ label: "Control Tower", href: "/shipments" }],
+    });
+
+    // The trigger is the avatar alone: 40px, tooltipped, with no identity text.
+    const trigger = screen.getByRole("button", { name: "Open profile menu" });
+    expect(trigger).toHaveClass("size-10");
+    expect(trigger).toHaveAttribute("title", "Jane Wanjiru");
+    expect(within(trigger).queryByText("Jane Wanjiru")).toBeNull();
+    expect(trigger.textContent).toContain("JW");
+
+    await user.click(trigger);
+    const menu = await screen.findByRole("menu", { name: /Account menu for Jane Wanjiru/ });
+    expect(within(menu).getByRole("menuitem", { name: /Control Tower/ })).toBeInTheDocument();
+    // The panel keeps its 288px width whatever the trigger does.
+    const panel = container.querySelector<HTMLElement>("[style*='width: 288px']");
+    expect(panel).not.toBeNull();
+  });
+
+  it("pushes an in-app route instead of loading a document", async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <ProfileDropdown
+                accounts={[NAIROBI]}
+                items={[{ label: "Agency settings", href: "/settings", value: "⌘," }]}
+              />
+            }
+          />
+          <Route path="/settings" element={<p>Settings route</p>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByRole("button", { name: "Open profile menu" }));
+    const menu = await screen.findByRole("menu", { name: /Account menu for Jane Wanjiru/ });
+    // Inside a router an href row is a button: the router owns the navigation.
+    const row = within(menu).getByRole("menuitem", { name: /Agency settings/ });
+    expect(row.tagName).toBe("BUTTON");
+    await user.click(row);
+
+    expect(await screen.findByText("Settings route")).toBeInTheDocument();
+  });
+
+  it("keeps a plain anchor when the host has no router", async () => {
+    const user = userEvent.setup();
+    renderMenu([NAIROBI], { items: [{ label: "Agency settings", href: "/settings" }] });
+    await openMenu(user);
+    // No router to push to, so the row stays a real anchor: it still works.
+    const row = screen.getByRole("menuitem", { name: /Agency settings/ });
+    expect(row.tagName).toBe("A");
+    expect(row).toHaveAttribute("href", "/settings");
+  });
+
+  it("explains a disabled sign-out with the reason the caller gave", async () => {
+    const user = userEvent.setup();
+    renderMenu([NAIROBI], { signOutDisabled: true, signOutDisabledReason: "Signing out…" });
+    await openMenu(user);
+    expect(screen.getByRole("menuitem", { name: /Sign out/ })).toHaveAttribute(
+      "title",
+      "Signing out…",
+    );
   });
 });

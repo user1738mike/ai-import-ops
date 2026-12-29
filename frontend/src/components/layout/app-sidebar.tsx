@@ -3,23 +3,20 @@ import {
   Calculator,
   Check,
   ChevronsRight,
-  ChevronsUpDown,
   CreditCard,
   FileStack,
   Inbox,
   ListOrdered,
   Loader2,
-  LogOut,
-  Plus,
   Search,
   Settings,
   X,
 } from "lucide-react";
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 
 import { cn } from "../../lib/utils";
-import { planLabel, useClientFilter, useWorkspace } from "../../lib/workspace-store";
+import { useClientFilter, useWorkspace } from "../../lib/workspace-store";
 import type { ImporterClient, Session } from "../../lib/types";
 import { exceptionCount, useTriageSummary } from "../../lib/summary-store";
 import { useInbox } from "../../lib/inbox-store";
@@ -28,15 +25,6 @@ import { Alert } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "../ui/command";
 import { Dialog, DialogContent } from "../ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "../ui/dropdown-menu";
 import {
   Sidebar,
   SidebarContent,
@@ -52,6 +40,7 @@ import {
   SidebarSeparator,
   useSidebar,
 } from "../ui/sidebar";
+import type { ProfileMenuItem } from "../kokonutui/profile-dropdown";
 import { NewClientDialog } from "../../features/clients/new-client-dialog";
 import { AccountMenu } from "./account-menu";
 
@@ -163,7 +152,10 @@ interface AppSidebarProps {
   onSwitchWorkspace: (id: number) => void;
 }
 
-/** White institutional rail: workspace switcher, two nav groups, collapse toggle. */
+/**
+ * White institutional rail: the profile menu (identity, agency, KRA PIN, routes,
+ * client scope, sign-out), two nav groups, and the collapse toggle.
+ */
 export function AppSidebar({
   session,
   activePath,
@@ -171,8 +163,7 @@ export function AppSidebar({
   onSignOut,
   onSwitchWorkspace,
 }: AppSidebarProps) {
-  const { open, toggleSidebar, setOpenMobile } = useSidebar();
-  const { me, meLoading } = useWorkspace();
+  const { open, isMobile, toggleSidebar, setOpenMobile } = useSidebar();
   const { clientFilter, setClientFilter } = useClientFilter();
   const { counts } = useTriageSummary();
   const { counts: inboxCounts } = useInbox();
@@ -183,97 +174,41 @@ export function AppSidebar({
   const inboxWaiting = inboxCounts.waiting;
   const openExceptions = openCount;
   const workspaceName = session.active_workspace?.name ?? "No workspace";
-  const username = session.user?.username ?? "Signed out";
 
-  const switcher = (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <SidebarMenuButton
-          aria-label="Workspace menu"
-          className="h-10 data-[state=open]:bg-stone-100"
-          tooltip={`${workspaceName} · ${planLabel(me)}`}
-        >
-          <span
-            aria-hidden="true"
-            className="grid size-10 shrink-0 place-items-center rounded-md bg-indigo-600 font-mono text-[12px] font-semibold text-white"
-          >
-            AI
-          </span>
-          <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5 group-data-[collapsible=icon]:hidden">
-            <span className="w-full truncate text-[13px] font-semibold tracking-tight text-stone-900">
-              {workspaceName}
-            </span>
-            <span className="w-full truncate font-mono text-[10px] tabular-nums text-stone-500">
-              {meLoading ? "Plan: loading…" : planLabel(me)}
-            </span>
-          </span>
-          <ChevronsUpDown
-            aria-hidden="true"
-            className="ml-auto size-3.5 shrink-0 text-stone-400 group-data-[collapsible=icon]:hidden"
-          />
-        </SidebarMenuButton>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-[260px]">
-        <div className="px-2 pb-1.5 pt-1">
-          <p className="truncate text-[13px] font-semibold text-stone-900">{workspaceName}</p>
-          <p className="truncate font-mono text-[10px] tabular-nums text-stone-500">
-            {planLabel(me)}
-          </p>
-          <p className="mt-1 truncate text-[11px] text-stone-500">
-            {username}
-            {session.user?.email ? ` · ${session.user.email}` : ""}
-          </p>
-        </div>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>Importer client</DropdownMenuLabel>
-        <DropdownMenuGroup>
-          <DropdownMenuItem onSelect={() => setFilterOpen(true)}>
-            <Search aria-hidden="true" className="size-3.5 text-stone-400" />
-            Filter by importer client…
-          </DropdownMenuItem>
-          {clientFilter ? (
-            <DropdownMenuItem onSelect={() => setClientFilter(null)}>
-              <X aria-hidden="true" className="size-3.5 text-stone-400" />
-              <span className="min-w-0 flex-1 truncate">Clear “{clientFilter.name}”</span>
-            </DropdownMenuItem>
-          ) : null}
-          <DropdownMenuItem onSelect={() => setNewClientOpen(true)}>
-            <Plus aria-hidden="true" className="size-3.5 text-stone-400" />
-            New importer client
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-        {session.workspaces.length > 1 ? (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel>Switch workspace</DropdownMenuLabel>
-            <DropdownMenuGroup>
-              {session.workspaces.map((workspace) => (
-                <DropdownMenuItem
-                  disabled={workspace.id === session.active_workspace?.id}
-                  key={workspace.id}
-                  onSelect={() => onSwitchWorkspace(workspace.id)}
-                >
-                  <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
-                  {workspace.id === session.active_workspace?.id ? (
-                    <Check aria-hidden="true" className="size-3.5 text-indigo-600" />
-                  ) : null}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuGroup>
-          </>
-        ) : null}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          className="text-red-700 focus:bg-red-50 focus:text-red-800"
-          disabled={signingOut}
-          onSelect={onSignOut}
-        >
-          <LogOut aria-hidden="true" className="size-3.5" />
-          Sign out
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+  const navigate = useNavigate();
+
+  // The menu's own hint for Settings is ⌘, — so it has to work. Cmd on macOS,
+  // Ctrl elsewhere; a modified comma belongs to nobody else in this app.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === ",") {
+        event.preventDefault();
+        navigate("/settings");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [navigate]);
+
+  // The rail's rows that only make sense here: the client scope lives in this
+  // component's dialogs, so the menu opens them rather than linking elsewhere.
+  const extraItems = useMemo<ProfileMenuItem[]>(() => {
+    const rows: ProfileMenuItem[] = [
+      {
+        label: "Filter by importer client",
+        icon: <Search aria-hidden="true" className="size-4" />,
+        onSelect: () => setFilterOpen(true),
+      },
+    ];
+    if (clientFilter) {
+      rows.push({
+        label: `Clear “${clientFilter.name}”`,
+        icon: <X aria-hidden="true" className="size-4" />,
+        onSelect: () => setClientFilter(null),
+      });
+    }
+    return rows;
+  }, [clientFilter, setClientFilter]);
 
   return (
     <>
@@ -295,7 +230,22 @@ export function AppSidebar({
           </div>
         }
       >
-        <SidebarHeader>{switcher}</SidebarHeader>
+        <SidebarHeader>
+          {/* Identity, agency, KRA PIN, routes and sign-out: the rail's one menu.
+              It is the avatar alone at 58px wide and the full card when open. */}
+          <AccountMenu
+            // The phone sheet is always full width, whatever the desktop rail is
+            // doing, so it never gets the avatar-only trigger.
+            collapsed={!open && !isMobile}
+            compact
+            extraItems={extraItems}
+            onAddAccount={() => setNewClientOpen(true)}
+            onSignOut={onSignOut}
+            onSwitchWorkspace={onSwitchWorkspace}
+            session={session}
+            signingOut={signingOut}
+          />
+        </SidebarHeader>
 
         <SidebarContent>
           <SidebarGroup>
@@ -357,17 +307,6 @@ export function AppSidebar({
                     </SidebarMenuItem>
                   );
                 })}
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    disabled={signingOut}
-                    onClick={onSignOut}
-                    tone="danger"
-                    tooltip="Sign out"
-                  >
-                    <LogOut aria-hidden="true" />
-                    <span className="truncate group-data-[collapsible=icon]:hidden">Sign Out</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
@@ -395,15 +334,6 @@ export function AppSidebar({
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>
-          {/* The profile lives in the rail, so identity, agency and sign-out are
-              one press away from wherever the clerk already is. */}
-          <AccountMenu
-            compact
-            onSignOut={onSignOut}
-            onSwitchWorkspace={onSwitchWorkspace}
-            session={session}
-            signingOut={signingOut}
-          />
         </SidebarFooter>
       </Sidebar>
 

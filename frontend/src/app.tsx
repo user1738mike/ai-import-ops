@@ -6,6 +6,7 @@ import { LoadingState } from "./components/data/states";
 import { AppShell } from "./components/layout/app-shell";
 import { RouteBoundary, loadRoute } from "./components/layout/route-boundary";
 import { Button } from "./components/ui/button";
+import { ToastProvider } from "./components/ui/toast";
 import { LoginPage } from "./features/auth/login-page";
 import { RegisterPage } from "./features/auth/register-page";
 import { ControlTowerPage } from "./features/shipments/control-tower-page";
@@ -91,6 +92,15 @@ const InboxPage = lazy(() =>
         default: module.InboxPage,
       })),
     "inbox",
+  ),
+);
+const PortalPage = lazy(() =>
+  loadRoute(
+    () =>
+      import("./features/portal/portal-page").then((module) => ({
+        default: module.PortalPage,
+      })),
+    "client portal",
   ),
 );
 const SettingsPage = lazy(() =>
@@ -189,9 +199,16 @@ export function App() {
     return () => controller.abort();
   }, []);
 
-  if (checkingSession) return <FullScreenStatus label="Loading your workspace" />;
+  // A portal link is opened by someone who has no session at all: the page must
+  // not wait for a session check it will never satisfy, and a failure in that
+  // check must not become the client's error screen.
+  const portalRoute = location.pathname.startsWith("/portal/");
 
-  if (sessionError) {
+  if (checkingSession && !portalRoute) {
+    return <FullScreenStatus label="Loading your workspace" />;
+  }
+
+  if (sessionError && !portalRoute) {
     return (
       <main className="grid min-h-screen place-items-center bg-stone-50 p-6">
         <div className="w-full max-w-md rounded-lg border border-stone-200 bg-white p-6 shadow-[0_1px_2px_rgba(28,25,23,0.04)]">
@@ -226,6 +243,19 @@ export function App() {
   return (
     <RouteBoundary screen="terminal">
       <Routes>
+      <Route
+        path="/portal/:token"
+        element={
+          <ToastProvider>
+            <RouteBoundary screen="client portal">
+              <Suspense fallback={<FullScreenStatus label="Opening your shipment" />}>
+                <PortalPage />
+              </Suspense>
+            </RouteBoundary>
+          </ToastProvider>
+        }
+      />
+
       <Route
         path="/login"
         element={

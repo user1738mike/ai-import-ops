@@ -1,6 +1,6 @@
-import { FilePlus2, PackageCheck, RefreshCw } from "lucide-react";
+import { FilePlus2, Loader2, PackageCheck, RefreshCw, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { NavLink, Outlet, useParams } from "react-router-dom";
+import { NavLink, Outlet, useNavigate, useParams } from "react-router-dom";
 
 import { CopyButton } from "../../components/data/copy-button";
 import { useRegisterPageMeta } from "../../components/layout/page-meta";
@@ -11,18 +11,31 @@ import { Button } from "../../components/ui/button";
 import {
   getComplianceStatus,
   getLandedCost,
+  getLatestPreflight,
   getShipment,
   runComplianceCheck,
+  runPreflight,
 } from "../../lib/api";
 import type {
   ComplianceStatus,
   DocumentType,
   LandedCostValuation,
+  PreflightReport,
   Shipment,
 } from "../../lib/types";
 import { formatTimestamp, transportModeLabels } from "../../lib/utils";
+import { ClientLinkControls } from "./client-link-controls";
 import { ExportPackDialog } from "./export-pack-dialog";
+import { PreflightReportDialog, type PreflightTarget } from "./preflight-report-dialog";
 import { UploadDocumentDialog } from "./upload-document-dialog";
+
+/**
+ * A page jump requested by the pre-flight report. The nonce makes two jumps to
+ * the same finding distinct, so a second click moves the viewer again.
+ */
+export interface PreflightFocus extends PreflightTarget {
+  nonce: number;
+}
 
 export interface ShipmentFileContext {
   shipment: Shipment;
@@ -30,6 +43,7 @@ export interface ShipmentFileContext {
   valuation: LandedCostValuation | null;
   refresh: () => void;
   openUpload: (documentType?: DocumentType) => void;
+  preflightFocus: PreflightFocus | null;
 }
 
 function unconfirmedCount(shipment: Shipment): number {
@@ -58,6 +72,12 @@ export function ShipmentFileShell() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadType, setUploadType] = useState<DocumentType>("commercial_invoice");
   const [exportOpen, setExportOpen] = useState(false);
+  const [preflight, setPreflight] = useState<PreflightReport | null>(null);
+  const [preflightOpen, setPreflightOpen] = useState(false);
+  const [preflightRunning, setPreflightRunning] = useState(false);
+  const [preflightError, setPreflightError] = useState<string | null>(null);
+  const [preflightFocus, setPreflightFocus] = useState<PreflightFocus | null>(null);
+  const navigate = useNavigate();
 
   const refresh = useCallback(() => setNonce((value) => value + 1), []);
 
@@ -70,11 +90,13 @@ export function ShipmentFileShell() {
       getShipment(id, controller.signal),
       getComplianceStatus(id, controller.signal),
       getLandedCost(id, controller.signal),
+      getLatestPreflight(id, controller.signal),
     ])
-      .then(([shipmentResult, statusResult, valuationResult]) => {
+      .then(([shipmentResult, statusResult, valuationResult, preflightResult]) => {
         setShipment(shipmentResult);
         setStatus(statusResult);
         setValuation(valuationResult.valuation);
+        setPreflight(preflightResult);
         setError(null);
       })
       .catch((requestError: unknown) => {
@@ -109,6 +131,41 @@ export function ShipmentFileShell() {
       setRechecking(false);
     }
   }
+
+  /**
+   * Run the eight checks and open the report on the result.
+   *
+   * The shipment file is refreshed afterwards because the export gate reads the
+   * pre-flight that was just saved: a header pill that says "Blocked" beside an
+   * export dialog that thinks nothing changed would be two truths.
+   */
+  async function runPreflightNow() {
+    setPreflightRunning(true);
+    setPreflightError(null);
+    try {
+      const report = await runPreflight(id);
+      setPreflight(report);
+      setPreflightOpen(true);
+      refresh();
+    } catch (requestError) {
+      setPreflightError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Could not run the KRA pre-flight.",
+      );
+      setPreflightOpen(true);
+    } finally {
+      setPreflightRunning(false);
+    }
+  }
+
+  const openFinding = useCallback(
+    (target: PreflightTarget) => {
+      setPreflightFocus((current) => ({ ...target, nonce: (current?.nonce ?? 0) + 1 }));
+      navigate(`/shipments/${id}/verify`);
+    },
+    [id, navigate],
+  );
 
   const auditBadge = useMemo(() => {
     if (!status) return null;
@@ -155,6 +212,20 @@ export function ShipmentFileShell() {
 
   const ready = shipment.audit_status.ready_to_lodge;
   const readinessTone: PillTone = ready ? "emerald" : shipment.audit_status.unresolved_count ? "red" : "amber";
+  const preflightLabel = preflight
+    ? preflight.overall_status === "clear"
+      ? "Clear"
+      : preflight.overall_status === "warned"
+        ? "Warned"
+        : "Blocked"
+    : "not run";
+  const preflightTone: PillTone = preflight
+    ? preflight.overall_status === "clear"
+      ? "emerald"
+      : preflight.overall_status === "warned"
+        ? "amber"
+        : "red"
+    : "neutral";
 
   const tabs = [
     {
@@ -216,6 +287,21 @@ export function ShipmentFileShell() {
           <StatusPill tone={readinessTone}>
             {ready ? "Ready to lodge" : "Audit blocked"}
           </StatusPill>
+          <button
+            aria-label="Open the KRA pre-flight report"
+            className="rounded-full transition-opacity hover:opacity-80"
+            onClick={() => setPreflightOpen(true)}
+            type="button"
+          >
+            <StatusPill tone={preflightTone}>
+              Pre-flight: {preflightLabel}
+            </StatusPill>
+          </button>
+          <ClientLinkControls
+            link={shipment.client_link ?? null}
+            onChanged={refresh}
+            shipmentId={shipment.id}
+          />
           <Button
             aria-label="Re-run the document audit"
             disabled={rechecking}
@@ -229,7 +315,20 @@ export function ShipmentFileShell() {
             <FilePlus2 aria-hidden="true" />
             Add document
           </Button>
-          <Button onClick={() => setExportOpen(true)} size="small">
+          <Button
+            aria-label="Run the KRA pre-flight"
+            disabled={preflightRunning}
+            onClick={() => void runPreflightNow()}
+            size="small"
+          >
+            {preflightRunning ? (
+              <Loader2 aria-hidden="true" className="animate-spin" />
+            ) : (
+              <ShieldCheck aria-hidden="true" />
+            )}
+            <span className="hidden lg:inline">Run KRA pre-flight</span>
+          </Button>
+          <Button onClick={() => setExportOpen(true)} size="small" variant="outline">
             <PackageCheck aria-hidden="true" />
             Export entry pack
           </Button>
@@ -275,6 +374,7 @@ export function ShipmentFileShell() {
             valuation,
             refresh,
             openUpload,
+            preflightFocus,
           } satisfies ShipmentFileContext
         }
       />
@@ -293,6 +393,17 @@ export function ShipmentFileShell() {
         onOpenChange={setExportOpen}
         open={exportOpen}
         reference={shipment.reference}
+        shipmentId={id}
+      />
+      <PreflightReportDialog
+        error={preflightError}
+        onJump={openFinding}
+        onOpenChange={setPreflightOpen}
+        onRun={() => void runPreflightNow()}
+        open={preflightOpen}
+        reference={shipment.reference}
+        report={preflight}
+        running={preflightRunning}
         shipmentId={id}
       />
     </div>

@@ -23,6 +23,8 @@ export function documentTypeLabel(documentType: string): string {
     insurance_certificate: "Insurance certificate",
     idf_permit: "IDF / permit",
     freight_invoice: "Freight invoice",
+    shipment: "Shipment file",
+    importer_client: "Importer record",
   };
   return labels[documentType] ?? documentType;
 }

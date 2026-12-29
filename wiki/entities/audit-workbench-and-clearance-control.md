@@ -15,7 +15,7 @@ typed by the operator or computed by the deterministic engine in
 | Advance one stage | `POST /api/shipments/{id}/stage/` | Optional `target_stage`, `note`; `409` with `blockers[{code,message}]` while the packet is not clean, otherwise the refreshed payload plus `advanced` |
 | Read the demurrage clock | `GET /api/shipments/{id}/demurrage-settings/` | `ata_date`, `free_days_allowed`, `free_days_remaining`, `days_overdue`, `status`, `daily_demurrage_rate`, `monetary_demurrage`, `notice` |
 | Edit the clock | `PATCH /api/shipments/{id}/demurrage-settings/` | `ata_date`, `free_days_allowed` (0–60), `daily_demurrage_rate` (nullable) |
-| Export readiness | `GET /api/shipments/{id}/export-pack/` | `ready`, `gates[3]`, `blockers`, `downloads[3]`, `check_rules_version`, `generated_at` |
+| Export readiness | `GET /api/shipments/{id}/export-pack/` | `ready`, `gates[4]`, `blockers`, `downloads[3]`, `check_rules_version`, `preflight_status`, `preflight_checked_at`, `generated_at` |
 | Customs entry data | `GET /api/shipments/{id}/export/csv/` | `<ref>-customs-entry.csv`; `409` + blockers when not ready |
 | Audit report | `GET /api/shipments/{id}/export/audit-report/` | `<ref>-audit-report.json`: rules version, per-document hashes and extraction runs, valuation totals, milestones |
 | Cost summary | `GET /api/shipments/{id}/export/cost-summary/` | `<ref>-landed-cost.csv`: the statutory chain in invoice currency beside KES |
@@ -53,7 +53,7 @@ not configured.
 
 ## Export gates
 
-`export_readiness` evaluates three gates and reports each with a human detail
+`export_readiness` evaluates four gates and reports each with a human detail
 string:
 
 1. **Critical discrepancies resolved** — the latest check exists and nothing is
@@ -62,6 +62,9 @@ string:
    compliance status payload.
 3. **Valuation present and priced** — a saved `LandedCostValuation` whose KES
    column exists, i.e. an explicit exchange rate, source, and date.
+4. **KRA pre-flight clear** — the latest `PreflightRun` exists and is not `blocked`; otherwise
+   `preflight_not_run` or one `preflight:<check>` blocker per finding. A warning passes the gate.
+   See [[kra-preflight]].
 
 The three downloads are individually `enabled` only when every gate passes; the
 server refuses them with `409` and the same blocker list, so the dialog can never

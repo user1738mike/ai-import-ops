@@ -22,9 +22,16 @@
  *    header shows neither rather than a control that does nothing.
  *  - `signOutDisabled` short-circuits the hold gesture: a disabled item cannot
  *    hold, and the reason belongs in its title.
- *  - Palette: zinc → stone, and the `dark:` variants are dropped, because this
- *    app has no dark mode and Tailwind's default `media` strategy would flip
- *    half the panel on a machine set to dark.
+ *  - `collapsed` adds the rail-shaped trigger: a centred avatar alone, which
+ *    still opens the full 288px panel, for the 58px icon rail.
+ *  - `href` items navigate with React Router's `useNavigate` when the host has a
+ *    router, so a menu entry is a client-side route change rather than a full
+ *    reload. Outside a router (the component's own tests) the anchor stands.
+ *  - Palette: zinc → stone. The panel is light-on-stone by design; dark mode
+ *    arrives from the `dark` class on `<html>` (see lib/preferences.ts), and
+ *    this file's own surfaces follow it through the `.dark` rules in
+ *    styles.css rather than through `dark:` variants, which Tailwind would
+ *    otherwise resolve against the OS setting.
  */
 
 import {
@@ -62,6 +69,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useInRouterContext, useNavigate } from "react-router-dom";
 
 import { cn, initialsOf as initialsFrom } from "../../lib/utils";
 
@@ -115,16 +123,25 @@ interface ProfileDropdownProps extends Omit<HTMLAttributes<HTMLDivElement>, "onC
   holdDuration?: number;
   /** Renders Sign out disabled instead of hold-to-confirm. */
   signOutDisabled?: boolean;
+  /** Why Sign out is disabled, as the disabled row's hover text. */
+  signOutDisabledReason?: string;
   /**
    * Avatar-only trigger that opens its panel to the right. For narrow hosts
    * such as the collapsed rail, where the 240px identity card cannot fit.
    */
   compact?: boolean;
   /**
+   * The rail's icon state: just a centred avatar, `title`d with the account's
+   * name, that still opens the full 288px panel.
+   */
+  collapsed?: boolean;
+  /**
    * Extra content inside the compact trigger, beside the avatar. The host owns
    * its visibility, so the rail can hide a name when it collapses to icons.
    */
   triggerExtra?: ReactNode;
+  /** Hover text for the narrow trigger; defaults to the account's name. */
+  triggerTitle?: string;
 }
 
 const STATUSES: {
@@ -285,6 +302,7 @@ function Identity({
   transition,
   stacked,
   avatarOnly = false,
+  avatarClassName = "size-8",
 }: {
   uid: string;
   shared: boolean;
@@ -295,6 +313,8 @@ function Identity({
   stacked: boolean;
   /** Trigger variant for a narrow host: the avatar alone, still shared. */
   avatarOnly?: boolean;
+  /** Size of the avatar in the `avatarOnly` variant. */
+  avatarClassName?: string;
 }) {
   const hidden = shared ? undefined : "invisible";
   if (avatarOnly) {
@@ -305,7 +325,7 @@ function Identity({
         layoutId={shared ? `${uid}-avatar` : undefined}
         transition={transition}
       >
-        <Avatar account={account} className="size-8" status={status} tone={tone} />
+        <Avatar account={account} className={avatarClassName} status={status} tone={tone} />
       </motion.span>
     );
   }
@@ -616,10 +636,13 @@ function LinkItem({
   item,
   index,
   onSelect,
+  navigate,
 }: {
   item: ProfileMenuItem;
   index: number;
   onSelect: (event: MouseEvent, run?: () => void) => void;
+  /** Router push for internal `href`s. Absent outside a router. */
+  navigate?: (to: string) => void;
 }) {
   const inner = (
     <>
@@ -636,6 +659,24 @@ function LinkItem({
     role: "menuitem",
     tabIndex: -1,
   } as const;
+  if (item.href && navigate && !item.external) {
+    // An in-app route: push it, then run the morph-out from the trigger, so the
+    // menu never causes a full document load.
+    return (
+      <button
+        {...common}
+        onClick={(event) =>
+          onSelect(event, () => {
+            item.onSelect?.();
+            navigate(item.href ?? "/");
+          })
+        }
+        type="button"
+      >
+        {inner}
+      </button>
+    );
+  }
   if (item.href) {
     return (
       <a
@@ -654,6 +695,34 @@ function LinkItem({
   );
 }
 
+/**
+ * The item rows, with React Router wired in when the host has one. It is a
+ * separate component because `useNavigate` throws outside a router, and this
+ * menu is rendered both inside the shell and, in its own tests, on its own.
+ */
+function MenuItems({
+  items,
+  onSelect,
+}: {
+  items: ProfileMenuItem[];
+  onSelect: (event: MouseEvent, run?: () => void) => void;
+}) {
+  const navigate = useNavigate();
+  return (
+    <>
+      {items.map((item, index) => (
+        <LinkItem
+          index={index}
+          item={item}
+          key={item.label}
+          navigate={navigate}
+          onSelect={onSelect}
+        />
+      ))}
+    </>
+  );
+}
+
 export default function ProfileDropdown({
   accounts,
   defaultAccountId,
@@ -669,12 +738,16 @@ export default function ProfileDropdown({
   onSignOut,
   holdDuration = 1200,
   signOutDisabled = false,
+  signOutDisabledReason = "Sign-out not configured",
   compact = false,
+  collapsed = false,
+  triggerTitle,
   triggerExtra,
   className,
   ...props
 }: ProfileDropdownProps) {
   const uid = useId();
+  const inRouter = useInRouterContext();
   const reduced = useReducedMotion() === true;
   const [phase, setPhase] = useState<Phase>("closed");
   const [instant, setInstant] = useState(false);
@@ -706,15 +779,19 @@ export default function ProfileDropdown({
   const pageX = useMotionValue(0);
   const bodyOpacity = useMotionValue(1);
   // The clip starts as a trigger-sized rect in one corner of the panel and
-  // springs out to fill it. Upstream anchors that corner bottom-right, for a
-  // trigger in a top bar; the compact rail sits bottom-left, so its panel grows
-  // up and to the right from the same corner of the button.
+  // springs out to fill it. The rect and the panel's own anchor have to name the
+  // same corner or the menu appears to grow out of the wrong place: upstream
+  // anchors top-right, for a trigger at the end of a top bar; the rail's menu is
+  // in the top-left of the shell, so panel and clip both start there and grow
+  // down and to the right.
   const outerClipRight = useMotionTemplate`inset(0px 0px calc(100% - ${h}px) calc(100% - ${w}px) round ${RADIUS}px)`;
   const outerClipLeft = useMotionTemplate`inset(0px calc(100% - ${w}px) calc(100% - ${h}px) 0px round ${RADIUS}px)`;
   const innerClipRight = useMotionTemplate`inset(1px 1px calc(100% - ${h}px + 1px) calc(100% - ${w}px + 1px) round ${RADIUS - 1}px)`;
   const innerClipLeft = useMotionTemplate`inset(1px calc(100% - ${w}px + 1px) calc(100% - ${h}px + 1px) 1px round ${RADIUS - 1}px)`;
-  const outerClip = compact ? outerClipLeft : outerClipRight;
-  const innerClip = compact ? innerClipLeft : innerClipRight;
+  // Both narrow shapes are anchored to the trigger's top-left corner.
+  const narrow = compact || collapsed;
+  const outerClip = narrow ? outerClipLeft : outerClipRight;
+  const innerClip = narrow ? innerClipLeft : innerClipRight;
   const pageTransform = useMotionTemplate`translate3d(${pageX}px, 0, 0)`;
 
   const account = accounts.find((entry) => entry.id === accountId) ?? accounts[0] ?? {
@@ -936,9 +1013,11 @@ export default function ProfileDropdown({
         aria-expanded={sharedInPanel}
         aria-haspopup="menu"
         aria-label="Open profile menu"
+        title={narrow ? (triggerTitle ?? account.name) : undefined}
         className={cn(
           "flex w-auto items-center gap-2.5 rounded-full border border-stone-200 bg-white p-1 pr-1.5 text-left outline-none transition-colors duration-150 hover:border-stone-300 hover:bg-stone-50 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white",
-          !compact && "xl:w-60 xl:rounded-2xl xl:p-2 xl:pr-3",
+          !narrow && "xl:w-60 xl:rounded-2xl xl:p-2 xl:pr-3",
+          collapsed && "mx-auto size-10 justify-center rounded-full p-0",
         )}
         onClick={(event) => {
           const via = viaOf(event);
@@ -958,11 +1037,12 @@ export default function ProfileDropdown({
         ref={triggerRef}
         type="button"
       >
-        <span className="min-w-0 flex-1">
-          {compact ? (
+        <span className={cn("min-w-0", collapsed ? "flex-none" : "flex-1")}>
+          {compact || collapsed ? (
             <span className="flex items-center">
               <Identity
                 account={account}
+                avatarClassName={collapsed ? "size-10" : "size-8"}
                 avatarOnly
                 shared={!sharedInPanel}
                 stacked={false}
@@ -991,14 +1071,14 @@ export default function ProfileDropdown({
             </>
           )}
         </span>
-        {compact && triggerExtra ? (
+        {compact && !collapsed && triggerExtra ? (
           <span className="min-w-0 flex-1 text-left">{triggerExtra}</span>
         ) : null}
         <ChevronsUpDown
           aria-hidden="true"
           className={cn(
             "size-4 shrink-0 text-stone-400 transition-opacity duration-150",
-            compact ? "hidden" : "hidden xl:block",
+            narrow ? "hidden" : "hidden xl:block",
             phase !== "closed" && "opacity-0",
           )}
         />
@@ -1008,7 +1088,7 @@ export default function ProfileDropdown({
         <div
           className={cn(
             "pointer-events-none absolute z-10",
-            compact ? "bottom-0 left-0" : "top-0 right-0",
+            narrow ? "top-0 left-0" : "top-0 right-0",
           )}
           style={{ width: PANEL_W }}
         >
@@ -1070,9 +1150,13 @@ export default function ProfileDropdown({
                     <ThemeRow onChange={setTheme} reduced={reduced} theme={theme} uid={uid} />
                   ) : null}
                   {statusProp || themeProp ? <Separator /> : null}
-                  {items.map((item, index) => (
-                    <LinkItem index={index} item={item} key={item.label} onSelect={select} />
-                  ))}
+                  {inRouter ? (
+                    <MenuItems items={items} onSelect={select} />
+                  ) : (
+                    items.map((item, index) => (
+                      <LinkItem index={index} item={item} key={item.label} onSelect={select} />
+                    ))
+                  )}
                   {accounts.length > 1 ? (
                     <button
                       aria-expanded={page === "accounts"}
@@ -1116,7 +1200,7 @@ export default function ProfileDropdown({
                   ) : null}
                   <Separator />
                   {signOutDisabled ? (
-                    <DisabledSignOut reason="Sign-out not configured" />
+                    <DisabledSignOut reason={signOutDisabledReason} />
                   ) : (
                     <HoldSignOut
                       duration={holdDuration}

@@ -17,8 +17,9 @@ from typing import Any
 from apps.compliance.services.status import shipment_status_payload
 from apps.landed_cost.models import LandedCostValuation
 from apps.landed_cost.serializers import LandedCostValuationSerializer
-from apps.shipments.models import CheckRun, Shipment
+from apps.shipments.models import CheckRun, PreflightStatus, Shipment
 from apps.shipments.services.milestones import milestone_payload
+from apps.shipments.services.preflight import latest_preflight
 
 EXPORT_CSV = "customs_entry_csv"
 EXPORT_AUDIT = "audit_report"
@@ -149,6 +150,54 @@ def export_readiness(shipment: Shipment) -> dict[str, Any]:
             }
         )
 
+    # The KRA pre-flight is the last gate: a packet nobody pre-flighted, or one
+    # whose pre-flight found a blocker, cannot produce an entry pack. Warnings do
+    # not close the gate — they are judgements the clerk may accept — but they are
+    # printed beside it.
+    preflight = latest_preflight(shipment)
+    preflight_status = preflight.overall_status if preflight else None
+    if preflight is None:
+        gates.append(
+            {
+                "key": "preflight",
+                "label": "KRA pre-flight clear",
+                "passed": False,
+                "detail": "The KRA pre-flight has not run.",
+            }
+        )
+        blockers.append(
+            {
+                "code": "preflight_not_run",
+                "message": "Run the KRA pre-flight before exporting the entry pack.",
+            }
+        )
+    else:
+        preflight_blockers = list((preflight.result or {}).get("blockers", []))
+        warnings = len((preflight.result or {}).get("warnings", []))
+        for item in preflight_blockers:
+            blockers.append(
+                {
+                    "code": f"preflight:{item.get('check', 'blocker')}",
+                    "message": item.get("message", "A KRA pre-flight blocker is open."),
+                }
+            )
+        gates.append(
+            {
+                "key": "preflight",
+                "label": "KRA pre-flight clear",
+                "passed": preflight.overall_status != PreflightStatus.BLOCKED,
+                "detail": (
+                    "No pre-flight blocker."
+                    if preflight.overall_status == PreflightStatus.CLEAR
+                    else (
+                        f"{len(preflight_blockers)} pre-flight blocker(s)."
+                        if preflight.overall_status == PreflightStatus.BLOCKED
+                        else f"{warnings} pre-flight warning(s), no blocker."
+                    )
+                ),
+            }
+        )
+
     ready = all(gate["passed"] for gate in gates)
     return {
         "shipment_id": shipment.pk,
@@ -158,6 +207,8 @@ def export_readiness(shipment: Shipment) -> dict[str, Any]:
         "gates": gates,
         "check_rules_version": check_run.rules_version if check_run else None,
         "checked_at": check_run.checked_at if check_run else None,
+        "preflight_status": preflight_status,
+        "preflight_checked_at": preflight.created_at if preflight else None,
         "generated_at": _now_iso(),
         "downloads": [
             {
