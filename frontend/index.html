@@ -17,7 +17,115 @@
     <title>Import operations | METIS</title>
   </head>
   <body>
-    <div id="root"></div>
+    <!--
+      This panel is the app's last line of defence against a white page.
+
+      It is plain markup inside #root, so it is visible before a single module
+      executes; React replaces it on its first commit. If the bundle never runs,
+      or throws before it can mount, the panel stays and the inline guard below
+      turns it into an explanation instead of leaving the document white.
+    -->
+    <div id="root">
+      <div
+        id="boot-screen"
+        style="
+          align-items: center;
+          background: #fafaf9;
+          color: #1c1917;
+          display: flex;
+          font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+          justify-content: center;
+          min-height: 100vh;
+          padding: 24px;
+        "
+      >
+        <div
+          style="
+            background: #ffffff;
+            border: 1px solid #e7e5e4;
+            border-radius: 8px;
+            max-width: 34rem;
+            padding: 20px;
+            width: 100%;
+          "
+        >
+          <h1 style="font-size: 15px; font-weight: 600; margin: 0">
+            Starting the operations terminal…
+          </h1>
+          <p
+            id="boot-detail"
+            style="color: #57534e; font-size: 13px; line-height: 1.5; margin: 8px 0 0"
+          >
+            Loading the interface. This should take a second.
+          </p>
+          <button
+            id="boot-reload"
+            style="
+              background: #4338ca;
+              border: 1px solid #4338ca;
+              border-radius: 6px;
+              color: #ffffff;
+              cursor: pointer;
+              display: none;
+              font-size: 12px;
+              font-weight: 500;
+              margin-top: 12px;
+              padding: 6px 12px;
+            "
+            type="button"
+          >
+            Reload the terminal
+          </button>
+          <noscript>
+            <p style="color: #b91c1c; font-size: 13px; line-height: 1.5; margin: 8px 0 0">
+              The terminal needs JavaScript. Enable it for this address and reload.
+            </p>
+          </noscript>
+        </div>
+      </div>
+    </div>
+    <script>
+      // Runs before the app bundle. If the bundle never mounts, the reason it
+      // did not is written into the panel above instead of being lost in a
+      // console the user may never open.
+      (function () {
+        var detail = document.getElementById("boot-detail");
+        var reload = document.getElementById("boot-reload");
+        if (!detail || !reload) return;
+
+        var report = function (message) {
+          // React removes the panel on its first commit, so its presence means
+          // the app never drew anything: safe to explain what went wrong.
+          if (!document.getElementById("boot-screen")) return;
+          detail.textContent = message;
+          detail.style.color = "#b91c1c";
+          reload.style.display = "inline-block";
+        };
+
+        reload.addEventListener("click", function () {
+          window.location.reload();
+        });
+
+        window.addEventListener("error", function (event) {
+          var reason = (event && (event.message || (event.error && event.error.message))) || "unknown error";
+          report("The app hit an error while starting: " + reason);
+        });
+
+        window.addEventListener("unhandledrejection", function (event) {
+          var reason = event && event.reason;
+          report(
+            "The app hit an error while starting: " +
+              ((reason && reason.message) || String(reason || "unknown reason")),
+          );
+        });
+
+        window.setTimeout(function () {
+          report(
+            "The app has not finished starting. Its code may not have loaded — open the browser console (F12) for the reason, then reload.",
+          );
+        }, 12000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
