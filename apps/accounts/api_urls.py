@@ -13,7 +13,7 @@ from apps.accounts.api_views import (
     ImporterClientViewSet,
     WorkspaceViewSet,
 )
-from apps.inbox.views import InboxSettingsView
+from apps.inbox.views import InboxSettingsTestConnectionView, InboxSettingsView
 
 router = DefaultRouter()
 router.register("workspaces", WorkspaceViewSet, basename="workspace")
@@ -26,6 +26,11 @@ urlpatterns = [
     path("auth/login/", AuthLoginView.as_view(), name="auth-login"),
     path("auth/logout/", AuthLogoutView.as_view(), name="auth-logout"),
     path("auth/register/", AuthRegisterView.as_view(), name="auth-register"),
+    path(
+        "inbox-settings/test-connection/",
+        InboxSettingsTestConnectionView.as_view(),
+        name="inbox-settings-test-connection",
+    ),
     path(
         "inbox-settings/",
         InboxSettingsView.as_view(),

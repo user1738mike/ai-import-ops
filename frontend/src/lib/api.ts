@@ -36,6 +36,7 @@ import type {
   ShipmentListResponse,
   ShipmentSummaryResponse,
   SimulationResponse,
+  SupplierLayout,
   TariffSearchResponse,
   TriageStatus,
   UploadDocumentInput,
@@ -556,6 +557,28 @@ export function getBillingUsage(signal?: AbortSignal): Promise<BillingUsage> {
   return request<BillingUsage>("/api/billing/usage/", { signal });
 }
 
+export function getSupplierLayouts(signal?: AbortSignal): Promise<SupplierLayout[]> {
+  return request<SupplierLayout[]>("/api/settings/layouts/", { signal });
+}
+
+export function deleteSupplierLayout(layoutId: number): Promise<void> {
+  return request<void>(`/api/settings/layouts/${layoutId}/`, { method: "DELETE" });
+}
+
+export function relearnSupplierLayout(layoutId: number): Promise<SupplierLayout> {
+  return request<SupplierLayout>(`/api/settings/layouts/${layoutId}/relearn/`, {
+    method: "POST",
+  });
+}
+
+export function markDocumentLayout(documentId: number): Promise<SupplierLayout> {
+  return request<SupplierLayout>("/api/settings/layouts/from-document/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ document_id: documentId }),
+  });
+}
+
 export function resolveDiscrepancy(
   shipmentId: number,
   findingKey: string,
@@ -626,13 +649,46 @@ export function addManualField(
 
 /* ------------------------------------------------------------------ inbox -- */
 
-export function getInbox(signal?: AbortSignal): Promise<InboxListResponse> {
-  return request<InboxListResponse>("/api/inbox/", { signal });
+export interface InboxListParams {
+  q?: string;
+  status?: "waiting" | "unprocessed" | "needs_review" | "matched" | "dismissed" | "all";
+  page?: number;
+  page_size?: number;
+}
+
+export function getInbox(
+  params: InboxListParams | AbortSignal = {},
+  signal?: AbortSignal,
+): Promise<InboxListResponse> {
+  const actualSignal = params instanceof AbortSignal ? params : signal;
+  const values = params instanceof AbortSignal ? {} : params;
+  const query = toQuery(values);
+  const suffix = query.size ? `?${query.toString()}` : "";
+  return request<InboxListResponse>(`/api/inbox/${suffix}`, { signal: actualSignal });
+}
+
+export function getInboxMessage(
+  messageId: number,
+  signal?: AbortSignal,
+): Promise<InboxMessage> {
+  return request<InboxMessage>(`/api/inbox/${messageId}/`, { signal });
+}
+
+export function retryInboxMessage(messageId: number): Promise<InboxMessage> {
+  return request<InboxMessage>(`/api/inbox/${messageId}/retry/`, { method: "POST" });
 }
 
 export function createShipmentFromInbox(
   messageId: number,
-  input: { attachment_ids?: number[]; importer_name?: string; reference?: string } = {},
+  input: {
+    attachment_ids?: number[];
+    importer_name?: string;
+    reference?: string;
+    bill_or_awb_number?: string;
+    port_of_loading?: string;
+    port_of_discharge?: string;
+    ata_date?: string;
+  } = {},
 ): Promise<{ shipment: Shipment; message: InboxMessage }> {
   return request(`/api/inbox/${messageId}/create-shipment/`, {
     method: "POST",
@@ -673,10 +729,33 @@ export function getInboxSettings(signal?: AbortSignal): Promise<InboxSettings> {
 
 export function updateInboxSettings(input: {
   mode?: "forward" | "imap";
-  imap?: { host?: string; port?: number | null; username?: string; password?: string };
+  disconnect?: boolean;
+  imap?: {
+    host?: string;
+    port?: number | null;
+    security_mode?: "ssl" | "starttls" | "plain";
+    username?: string;
+    password?: string;
+  };
 }): Promise<InboxSettings> {
   return request<InboxSettings>("/api/accounts/inbox-settings/", {
     method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export function testInboxSettingsConnection(input: {
+  imap?: {
+    host?: string;
+    port?: number | null;
+    security_mode?: "ssl" | "starttls" | "plain";
+    username?: string;
+    password?: string;
+  };
+}): Promise<{ ok: boolean; message: string }> {
+  return request("/api/accounts/inbox-settings/test-connection/", {
+    method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
   });

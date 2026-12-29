@@ -71,8 +71,9 @@ class Shipment(models.Model):
         blank=True,
     )
     # True when the inbox matched a packet to nothing and opened the file itself.
-    # The register marks these "Review auto-created shipment" so a clerk never
-    # mistakes a machine's draft for a confirmed file.
+    # The register marks these "Auto-created: Needs Review" until the packet
+    # moves past the verified stage, so a clerk never mistakes a machine's
+    # draft for a confirmed file.
     created_from_inbox = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 

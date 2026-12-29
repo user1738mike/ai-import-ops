@@ -1,5 +1,7 @@
 """HTTP serializers for document uploads and extraction audit records."""
 
+from decimal import Decimal, InvalidOperation
+
 from rest_framework import serializers
 
 from apps.documents.models import (
@@ -8,17 +10,95 @@ from apps.documents.models import (
     DocumentDeletion,
     DocumentFieldVerification,
     ExtractionRun,
+    SupplierLayout,
 )
 from apps.shipments.models import Shipment
+
+
+class SupplierLayoutSerializer(serializers.ModelSerializer):
+    """One learned supplier layout, as the settings screen lists it."""
+
+    document_type_label = serializers.CharField(
+        source="get_document_type_display",
+        read_only=True,
+    )
+
+    class Meta:
+        model = SupplierLayout
+        fields = (
+            "id",
+            "supplier_name",
+            "document_type",
+            "document_type_label",
+            "sample_count",
+            "confidence",
+            "last_seen_at",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = fields
+
+
+class SupplierLayoutRefSerializer(serializers.ModelSerializer):
+    """The layout a run used, trimmed to what the Verify badge needs."""
+
+    class Meta:
+        model = SupplierLayout
+        fields = ("id", "supplier_name", "document_type", "sample_count")
+        read_only_fields = fields
+
+
+def _field_confidence(field: object) -> Decimal | None:
+    if not isinstance(field, dict):
+        return None
+    try:
+        return Decimal(str(field.get("confidence")))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
 
 
 class ExtractionRunSerializer(serializers.ModelSerializer):
     """Expose persisted extracted values together with their provenance."""
 
+    supplier_layout = serializers.SerializerMethodField()
+    needs_review = serializers.SerializerMethodField()
+
     class Meta:
         model = ExtractionRun
-        fields = ("id", "extractor_used", "fields", "errors", "created_at")
+        fields = (
+            "id",
+            "extractor_used",
+            "fields",
+            "errors",
+            "created_at",
+            "supplier_layout",
+            "layout_similarity",
+            "needs_review",
+        )
         read_only_fields = fields
+
+    def get_supplier_layout(self, obj: ExtractionRun) -> dict | None:
+        if obj.supplier_layout_id is None:
+            return None
+        return SupplierLayoutRefSerializer(obj.supplier_layout).data
+
+    def get_needs_review(self, obj: ExtractionRun) -> bool:
+        """True when any extracted value sits below the review confidence floor.
+
+        This is the "classifier is unsure" signal behind the Verify page's
+        "Mark as new supplier layout" action: the same 0.9 floor the
+        extraction contract flags for human review.
+        """
+        for field in (obj.fields or {}).values():
+            if not isinstance(field, dict):
+                continue
+            value = field.get("value")
+            if value is None or (isinstance(value, str) and not value.strip()):
+                continue
+            confidence = _field_confidence(field)
+            if confidence is not None and confidence < Decimal("0.9"):
+                return True
+        return False
 
 
 class DocumentFieldVerificationSerializer(serializers.ModelSerializer):

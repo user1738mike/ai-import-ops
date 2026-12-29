@@ -11,6 +11,16 @@ services:
       - db
       - redis
 
+  worker:
+    build: .
+    command: celery -A config worker --loglevel=INFO
+    env_file: .env
+    volumes:
+      - media_data:/app/media
+    depends_on:
+      - db
+      - redis
+
   db:
     image: postgres:16-alpine
     environment:

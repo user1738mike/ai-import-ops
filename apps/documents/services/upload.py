@@ -12,6 +12,7 @@ from django.db import transaction
 
 from apps.compliance.services.consistency import run_consistency_checks
 from apps.documents.models import Document, ExtractionRun
+from apps.documents.services.layouts import record_sample
 from apps.documents.services.pipeline import extract_document
 from apps.shipments.models import Shipment
 
@@ -38,6 +39,7 @@ def save_uploaded_document(
                 temporary_path,
                 document_type,
                 document_id=uploaded_file.name,
+                workspace=shipment.workspace,
             )
     finally:
         uploaded_file.seek(0)
@@ -71,6 +73,17 @@ def save_uploaded_document(
             extractor_used=extraction.extractor_used,
             fields=fields,
             errors=extraction.errors,
+            supplier_layout_id=extraction.supplier_layout_id,
+            layout_similarity=extraction.layout_similarity,
+        )
+        # Count this document toward its supplier's layout (incrementing the
+        # layout it used, or learning toward the next one).
+        record_sample(
+            workspace=shipment.workspace,
+            document_type=document_type,
+            values=extraction.to_field_values(),
+            fingerprint=extraction.layout_fingerprint or {},
+            run=run,
         )
         # Internal arithmetic and plausibility, so a later conflict can weigh
         # which of two documents is the weaker witness.

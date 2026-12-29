@@ -7,6 +7,7 @@ import { InboxSettingsCard } from "./inbox-settings-card";
 const apiMocks = vi.hoisted(() => ({
   getInboxSettings: vi.fn(),
   updateInboxSettings: vi.fn(),
+  testInboxSettingsConnection: vi.fn(),
 }));
 
 vi.mock("../../lib/api", () => ({
@@ -17,7 +18,7 @@ vi.mock("../../lib/api", () => ({
 const forwarding = {
   mode: "forward" as const,
   forward_address: "inbox+8f2c@inbox.ai-import-ops.co.ke",
-  imap: { host: "", port: null, username: "", password_set: false },
+  imap: { host: "", port: null, security_mode: "ssl" as const, username: "", password_set: false },
   imap_configured: false,
   last_ingested_at: "2026-12-26T08:00:00Z",
 };
@@ -34,9 +35,14 @@ describe("InboxSettingsCard", () => {
       await screen.findByText("inbox+8f2c@inbox.ai-import-ops.co.ke"),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Copy forwarding address")).toBeInTheDocument();
+    expect(screen.getByText("Forward Documents to Your Inbox")).toBeInTheDocument();
+    await userEvent.setup().click(
+      screen.getByRole("button", { name: "View Setup Instructions" }),
+    );
+    expect(screen.getByText(/always reviewed before it is filed/)).toBeInTheDocument();
     expect(screen.getByText("Forwarding address")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /Advanced: connect IMAP directly/i }),
+      screen.getByRole("button", { name: /Connect Email Account Directly/i }),
     ).toBeInTheDocument();
     // The mailbox form stays closed until the clerk asks for it.
     expect(screen.queryByLabelText("Host")).not.toBeInTheDocument();
@@ -59,19 +65,19 @@ describe("InboxSettingsCard", () => {
     apiMocks.updateInboxSettings.mockResolvedValue({
       ...forwarding,
       mode: "imap",
-      imap: { host: "imap.gmail.com", port: 993, username: "docs@agency.co.ke", password_set: true },
+      imap: { host: "imap.gmail.com", port: 993, security_mode: "ssl" as const, username: "docs@agency.co.ke", password_set: true },
       imap_configured: true,
     });
     render(<InboxSettingsCard />);
 
     await user.click(
-      await screen.findByRole("button", { name: /Advanced: connect IMAP directly/i }),
+      await screen.findByRole("button", { name: /Connect Email Account Directly/i }),
     );
     await user.type(await screen.findByLabelText("Host"), "imap.gmail.com");
     await user.type(screen.getByLabelText("Port"), "993");
     await user.type(screen.getByLabelText("Username"), "docs@agency.co.ke");
     await user.type(screen.getByLabelText("App password"), "app-password");
-    await user.click(screen.getByRole("button", { name: /Save mailbox/i }));
+    await user.click(screen.getByRole("button", { name: /Save Connection/i }));
 
     await waitFor(() =>
       expect(apiMocks.updateInboxSettings).toHaveBeenCalledWith({
@@ -79,15 +85,45 @@ describe("InboxSettingsCard", () => {
         imap: {
           host: "imap.gmail.com",
           port: 993,
+          security_mode: "ssl",
           username: "docs@agency.co.ke",
           password: "app-password",
         },
       }),
     );
     expect(
-      await screen.findByText("Mailbox saved. The next poll reads unread messages."),
+      await screen.findByText("Connection saved. The next poll reads unread messages."),
     ).toBeInTheDocument();
     expect(screen.getByText("IMAP mailbox")).toBeInTheDocument();
+  });
+
+  it("tests the connection from the form without saving the password", async () => {
+    const user = userEvent.setup();
+    apiMocks.testInboxSettingsConnection.mockResolvedValue({
+      ok: true,
+      message: "Connection succeeded.",
+    });
+    render(<InboxSettingsCard />);
+
+    await user.click(
+      await screen.findByRole("button", { name: /Connect Email Account Directly/i }),
+    );
+    await user.type(await screen.findByLabelText("Host"), "imap.gmail.com");
+    await user.type(screen.getByLabelText("Username"), "docs@agency.co.ke");
+    await user.type(screen.getByLabelText("App password"), "app-password");
+    await user.click(screen.getByRole("button", { name: "Test Connection" }));
+
+    await waitFor(() =>
+      expect(apiMocks.testInboxSettingsConnection).toHaveBeenCalledWith({
+        imap: expect.objectContaining({
+          host: "imap.gmail.com",
+          security_mode: "ssl",
+          password: "app-password",
+        }),
+      }),
+    );
+    expect(await screen.findByText("Connection succeeded.")).toBeInTheDocument();
+    expect(apiMocks.updateInboxSettings).not.toHaveBeenCalled();
   });
 
   it("keeps the server's refusal in front of the clerk", async () => {
@@ -98,9 +134,9 @@ describe("InboxSettingsCard", () => {
     render(<InboxSettingsCard />);
 
     await user.click(
-      await screen.findByRole("button", { name: /Advanced: connect IMAP directly/i }),
+      await screen.findByRole("button", { name: /Connect Email Account Directly/i }),
     );
-    await user.click(await screen.findByRole("button", { name: /Save mailbox/i }));
+    await user.click(await screen.findByRole("button", { name: /Save Connection/i }));
 
     expect(await screen.findByText(/needs a host, a username, and a password/)).toBeInTheDocument();
   });

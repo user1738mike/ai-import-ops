@@ -65,12 +65,32 @@ export interface ExtractedField {
   method: string;
 }
 
+export interface SupplierLayoutRef {
+  id: number;
+  supplier_name: string;
+  document_type: DocumentType;
+  sample_count: number;
+}
+
+export interface SupplierLayout extends SupplierLayoutRef {
+  document_type_label: string;
+  confidence: string;
+  last_seen_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ExtractionRun {
   id: number;
   extractor_used: "llm" | "fallback" | "manual" | "none";
   fields: Record<string, ExtractedField>;
   errors: string[];
   created_at: string;
+  supplier_layout: SupplierLayoutRef | null;
+  layout_similarity: string | null;
+  /** Any extracted value below the review confidence floor (the server's
+   * "classifier is unsure" signal behind Mark as new supplier layout). */
+  needs_review: boolean;
 }
 
 export interface ShipmentDocument {
@@ -720,6 +740,15 @@ export type InboxSource = "imap" | "forward";
 
 export type InboxStatus = "unprocessed" | "classified" | "matched" | "dismissed";
 
+export interface InboxExtractionEvidence {
+  field_name: string;
+  value: string | number | boolean;
+  confidence: number | null;
+  page_number: number | null;
+  source_snippet: string | null;
+  bounding_box?: unknown;
+}
+
 export interface InboxAttachment {
   id: number;
   filename: string;
@@ -731,6 +760,12 @@ export interface InboxAttachment {
   document_type_label: string;
   /** Null when no verdict was reached; the screen says so rather than 0. */
   classification_confidence: number | null;
+  processing_status?: string;
+  processing_error?: string;
+  reclassified_by?: string | null;
+  reclassified_at?: string | null;
+  extraction_run?: number | null;
+  extraction_evidence?: InboxExtractionEvidence[];
   preview_url: string;
   created_at: string;
 }
@@ -744,6 +779,21 @@ export interface InboxSuggestedMatch {
   reason: string;
   basis: "bill_of_lading" | "container" | "invoice" | "importer";
   label: string;
+  supporting_identifiers?: string[];
+  conflicting_identifiers?: string[];
+}
+
+export interface InboxExtractedMetadata {
+  importer_name: string;
+  supplier_name: string;
+  bill_or_awb_number: string;
+  container_numbers: string[];
+  invoice_numbers: string[];
+  port_of_loading: string;
+  port_of_discharge: string;
+  eta_date: string;
+  ata_date: string;
+  sources: Record<string, number | null>;
 }
 
 export interface InboxMessage {
@@ -754,8 +804,13 @@ export interface InboxMessage {
   received_at: string;
   attachment_count: number;
   status: InboxStatus;
+  processing_status?: string;
+  processing_error?: string;
+  processed_at?: string | null;
   matched_shipment: number | null;
   suggested_match: InboxSuggestedMatch | null;
+  candidate_matches?: InboxSuggestedMatch[];
+  extracted_metadata?: InboxExtractedMetadata;
   attachments: InboxAttachment[];
   created_at: string;
 }
@@ -763,12 +818,28 @@ export interface InboxMessage {
 export interface InboxCounts {
   unprocessed: number;
   waiting: number;
+  needs_review?: number;
+  matched?: number;
+  dismissed?: number;
   attachments: number;
+  can_view_dismissed?: boolean;
+}
+
+export interface InboxPagination {
+  page: number;
+  page_size: number;
+  total: number;
+  total_pages: number;
+  has_next: boolean;
+  has_previous: boolean;
+  next_page: number | null;
+  previous_page: number | null;
 }
 
 export interface InboxListResponse {
   results: InboxMessage[];
   counts: InboxCounts;
+  pagination?: InboxPagination;
 }
 
 export interface InboxSettings {
@@ -777,6 +848,7 @@ export interface InboxSettings {
   imap: {
     host: string;
     port: number | null;
+    security_mode?: "ssl" | "starttls" | "plain";
     username: string;
     password_set: boolean;
   };

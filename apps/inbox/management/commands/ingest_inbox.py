@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from apps.accounts.models import InboxSettings, Workspace
 from apps.inbox.models import InboxSource
-from apps.inbox.services.ingest import create_message, triage_message
+from apps.inbox.services.ingest import create_message, process_inbox_message
 from apps.inbox.services.mailbox import MailboxError, fetch_imap, read_eml
 
 
@@ -93,12 +93,13 @@ class Command(BaseCommand):
                 received_at=mail.received_at,
                 raw_headers=mail.raw_headers,
                 files=list(mail.files),
+                classify=False,
             )
             if message is None:
                 duplicates += 1
                 self.stdout.write(self.style.WARNING(f"Already ingested “{mail.subject}”."))
                 continue
-            triage = triage_message(message)
+            triage = process_inbox_message(message)
             created += 1
             self.stdout.write(
                 f"{message.pk}: “{message.subject}” — {message.attachment_count} attachment(s). "

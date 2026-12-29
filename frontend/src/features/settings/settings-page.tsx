@@ -201,6 +201,25 @@ export function SettingsPage() {
           </Card>
 
           <InboxSettingsCard />
+
+          <Card className="p-4 lg:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                  Supplier layouts
+                </p>
+                <p className="mt-1 text-[12px] text-stone-500">
+                  Structures learned from your suppliers' own documents, used to read the next ones.
+                </p>
+              </div>
+              <Link
+                className="text-[11px] font-semibold text-indigo-700 hover:underline"
+                to="/settings/layouts"
+              >
+                Open supplier layouts
+              </Link>
+            </div>
+          </Card>
         </div>
       ) : (
         <div className="mt-3 flex items-center gap-2 text-[13px] text-stone-500" role="status">

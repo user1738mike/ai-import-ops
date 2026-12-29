@@ -14,6 +14,7 @@ from apps.inbox.views import (
     InboxForwardView,
     InboxListView,
     InboxReclassifyView,
+    InboxRetryView,
 )
 
 urlpatterns = [
@@ -38,6 +39,11 @@ urlpatterns = [
         "<int:message_id>/attach/",
         InboxAttachView.as_view(),
         name="inbox-attach",
+    ),
+    path(
+        "<int:message_id>/retry/",
+        InboxRetryView.as_view(),
+        name="inbox-message-retry",
     ),
     path(
         "<int:message_id>/",

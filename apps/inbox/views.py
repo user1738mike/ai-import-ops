@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 from uuid import UUID
 
+from django.conf import settings as django_settings
+from django.core.paginator import Paginator
+from django.db.models import Count, Min, Q, Sum
 from django.http import FileResponse, Http404
+from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.models import InboxSettings
+from apps.accounts.models import InboxSettings, WorkspaceMembership
 from apps.accounts.services import active_workspace_for_request
 from apps.documents.taxonomy import CANONICAL_DOCUMENT_TYPES, canonical_document_type
 from apps.inbox.models import InboxAttachment, InboxMessage, InboxStatus
@@ -31,14 +37,18 @@ from apps.inbox.services.ingest import (
     attach_to_shipment,
     create_message,
     create_shipment_from_message,
+    extracted_metadata_for_message,
+    scan_attachment,
     triage_message,
 )
+from apps.inbox.services.mailbox import MailboxError, test_imap_connection
 from apps.shipments.access import shipments_for_request
 from apps.shipments.serializers import ShipmentSerializer
 
 logger = logging.getLogger(__name__)
 
-MAX_FORWARD_BYTES = 25 * 1024 * 1024
+MAX_FORWARD_BYTES = getattr(django_settings, "INBOX_MAX_ATTACHMENT_BYTES", 25 * 1024 * 1024)
+MAX_FORWARD_PAYLOAD_BYTES = getattr(django_settings, "INBOX_MAX_PAYLOAD_BYTES", 25 * 1024 * 1024)
 
 
 def messages_for_request(request):
@@ -70,31 +80,161 @@ def get_attachment(request, attachment_id: int) -> InboxAttachment:
     return attachment
 
 
+def viewer_role(request) -> str | None:
+    """The caller's role in the active workspace, for permission-gated views."""
+    workspace = active_workspace_for_request(request)
+    if workspace is None or not getattr(request, "user", None) or not request.user.is_authenticated:
+        return None
+    membership = (
+        WorkspaceMembership.objects.filter(workspace=workspace, user=request.user)
+        .only("role")
+        .first()
+    )
+    return membership.role if membership else None
+
+
+def can_view_dismissed(request) -> bool:
+    """Dismissed mail is an audit view, not a queue: owners and admins only."""
+    return viewer_role(request) in (
+        WorkspaceMembership.Role.OWNER,
+        WorkspaceMembership.Role.ADMIN,
+    )
+
+
+def enqueue_inbox_processing(message: InboxMessage) -> None:
+    """Hand classification/triage to the worker without blocking the webhook.
+
+    In eager mode (tests, single-process deploys) the work runs inline so the
+    response still describes the finished triage; otherwise it is queued on
+    commit, when the row is visible to the worker's connection.
+    """
+    from django.db import transaction
+
+    from apps.inbox.tasks import process_inbox_message as process_task
+
+    if getattr(django_settings, "CELERY_TASK_ALWAYS_EAGER", False):
+        process_task.run(message.pk)
+    else:
+        transaction.on_commit(lambda: process_task.delay(message.pk))
+
+
 class InboxListView(APIView):
     """Mail waiting for a clerk, with its attachments and the suggested owner.
 
-    ``counts`` separates the three numbers the UI shows: ``unprocessed`` (no
-    classification yet), ``waiting`` (unprocessed plus classified-but-unfiled —
-    the queue the rail badges) and ``attachments`` (documents sitting in those
-    messages, so an empty inbox cannot report a stray document count).
+    Search (``q``), status filters and pagination are server-side: the queue
+    can hold more mail than a browser should hold in memory. ``counts``
+    always describe the whole workspace queue — not the current filter — so
+    the rail badge stays honest while a clerk searches.
     """
 
     permission_classes = (IsAuthenticated,)
 
+    FILTERS = ("waiting", "unprocessed", "needs_review", "matched", "dismissed", "all")
+
     @extend_schema(responses=InboxMessageSerializer(many=True), tags=["Inbox"])
     def get(self, request):
-        queryset = messages_for_request(request).exclude(status=InboxStatus.DISMISSED)
-        waiting = queryset.filter(
-            status__in=(InboxStatus.UNPROCESSED, InboxStatus.CLASSIFIED)
-        ).order_by("-received_at", "-pk")
-        serializer = InboxMessageSerializer(waiting, many=True, context={"request": request})
+        params = request.query_params
+        status_filter = (params.get("status") or "waiting").lower()
+        if status_filter not in self.FILTERS:
+            raise ValidationError({"status": f"Choose one of: {', '.join(self.FILTERS)}."})
+        privileged = can_view_dismissed(request)
+        if status_filter == "dismissed" and not privileged:
+            raise PermissionDenied("Dismissed messages are visible to workspace owners and admins.")
+        try:
+            page_number = max(1, int(params.get("page") or 1))
+            page_size = min(max(int(params.get("page_size") or 25), 1), 100)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError({"page": "Page and page size must be numbers."}) from exc
+
+        base = messages_for_request(request)
+        waiting = base.filter(status__in=(InboxStatus.UNPROCESSED, InboxStatus.CLASSIFIED))
+        needs_review_qs = waiting.annotate(
+            min_confidence=Min("attachments__classification_confidence"),
+            blank_types=Count(
+                "attachments", filter=Q(attachments__document_type=""), distinct=True
+            ),
+        ).filter(Q(blank_types__gt=0) | Q(min_confidence__isnull=True) | Q(min_confidence__lt=0.8))
+        counts = {
+            "unprocessed": waiting.filter(status=InboxStatus.UNPROCESSED).count(),
+            "waiting": waiting.count(),
+            "needs_review": needs_review_qs.count(),
+            "matched": base.filter(status=InboxStatus.MATCHED).count(),
+            "dismissed": base.filter(status=InboxStatus.DISMISSED).count() if privileged else 0,
+            "attachments": waiting.aggregate(total=Sum("attachment_count"))["total"] or 0,
+            "can_view_dismissed": privileged,
+        }
+
+        if status_filter == "waiting":
+            queryset = waiting
+        elif status_filter == "unprocessed":
+            queryset = base.filter(status=InboxStatus.UNPROCESSED)
+        elif status_filter == "needs_review":
+            queryset = needs_review_qs
+        elif status_filter == "matched":
+            queryset = base.filter(status=InboxStatus.MATCHED)
+        elif status_filter == "dismissed":
+            queryset = base.filter(status=InboxStatus.DISMISSED)
+        else:
+            queryset = base if privileged else base.exclude(status=InboxStatus.DISMISSED)
+
+        search = (params.get("q") or params.get("search") or "").strip()
+        if search:
+            # B/L, invoice, container and importer are often only in the
+            # packet text until a clerk files it, so a database-only search
+            # would miss exactly the packets being searched for. Search runs
+            # over the status-filtered queue, then pagination applies to the
+            # surviving ids.
+            needle = "".join(ch for ch in search.lower() if ch.isalnum())
+            matched_ids: list[int] = []
+            for message in queryset.select_related("matched_shipment").prefetch_related(
+                "attachments"
+            ):
+                haystacks = [message.subject, message.from_email]
+                if message.matched_shipment_id:
+                    haystacks += [
+                        message.matched_shipment.reference,
+                        message.matched_shipment.importer_name,
+                        message.matched_shipment.bill_or_awb_number,
+                    ]
+                haystacks += [a.filename for a in message.attachments.all()]
+                haystacks += [a.file_hash for a in message.attachments.all()]
+                metadata = extracted_metadata_for_message(message)
+                for value in metadata.values():
+                    if isinstance(value, list):
+                        haystacks += [str(item) for item in value]
+                    elif isinstance(value, dict):
+                        haystacks += [str(item) for item in value.values()]
+                    else:
+                        haystacks.append(str(value))
+                if any(
+                    needle and needle in "".join(ch for ch in str(item).lower() if ch.isalnum())
+                    for item in haystacks
+                ):
+                    matched_ids.append(message.pk)
+            queryset = base.filter(pk__in=matched_ids)
+
+        queryset = queryset.order_by("-received_at", "-pk")
+        paginator = Paginator(queryset, page_size)
+        try:
+            page = paginator.page(page_number)
+        except Exception as exc:
+            raise ValidationError({"page": "That page does not exist."}) from exc
+        serializer = InboxMessageSerializer(
+            page.object_list, many=True, context={"request": request}
+        )
         return Response(
             {
                 "results": serializer.data,
-                "counts": {
-                    "unprocessed": waiting.filter(status=InboxStatus.UNPROCESSED).count(),
-                    "waiting": waiting.count(),
-                    "attachments": sum(message.attachment_count for message in waiting),
+                "counts": counts,
+                "pagination": {
+                    "page": page_number,
+                    "page_size": page_size,
+                    "total": paginator.count,
+                    "total_pages": paginator.num_pages,
+                    "has_next": page.has_next(),
+                    "has_previous": page.has_previous(),
+                    "next_page": page.next_page_number() if page.has_next() else None,
+                    "previous_page": page.previous_page_number() if page.has_previous() else None,
                 },
             }
         )
@@ -114,6 +254,7 @@ class InboxForwardView(APIView):
 
     @extend_schema(request=None, responses=InboxMessageSerializer, tags=["Inbox"])
     def post(self, request):
+        self._verify_signature(request)
         recipient = str(request.data.get("to") or request.data.get("recipient") or "")
         token = _token_from_address(recipient)
         if token is None:
@@ -125,47 +266,127 @@ class InboxForwardView(APIView):
             raise ValidationError({"to": "That inbox address is not active."})
 
         uploads = request.FILES.getlist("files") or request.FILES.getlist("attachments")
+        if sum(upload.size or 0 for upload in uploads) > MAX_FORWARD_PAYLOAD_BYTES:
+            raise ValidationError(
+                {
+                    "files": (
+                        f"Payload is larger than {MAX_FORWARD_PAYLOAD_BYTES // (1024 * 1024)} MB."
+                    )
+                }
+            )
         files: list[IncomingFile] = []
+        rejected: list[dict] = []
         for upload in uploads:
+            filename = upload.name or "attachment.pdf"
             if upload.size > MAX_FORWARD_BYTES:
-                raise ValidationError({"files": f"{upload.name} is larger than 25 MB."})
+                rejected.append(
+                    {
+                        "filename": filename,
+                        "error": (
+                            f"{filename} is larger than "
+                            f"{MAX_FORWARD_BYTES // (1024 * 1024)} MB."
+                        ),
+                    }
+                )
+                continue
+            content = upload.read()
+            try:
+                scan_attachment(content, filename)
+            except ValueError as exc:
+                rejected.append({"filename": filename, "error": str(exc)})
+                continue
             files.append(
                 IncomingFile(
-                    filename=upload.name or "attachment.pdf",
-                    content=upload.read(),
+                    filename=filename,
+                    content=content,
                     content_type=upload.content_type or "application/pdf",
                 )
             )
-        if not files:
+        if not uploads:
             raise ValidationError({"files": "Attach at least one PDF."})
+        if not files:
+            details = (
+                "; ".join(item["error"] for item in rejected) or "No supported PDF was attached."
+            )
+            raise ValidationError({"files": details})
 
+        provider_message_id = str(request.data.get("message_id") or "")
         message = create_message(
             workspace=settings_row.workspace,
             source="forward",
             from_email=str(request.data.get("from_email") or request.data.get("from") or ""),
             subject=str(request.data.get("subject") or "Forwarded documents"),
-            message_id=str(request.data.get("message_id") or ""),
+            message_id=provider_message_id,
             raw_headers={
                 "to": recipient,
                 "received_via": "forwarding-address",
             },
             files=files,
+            classify=False,
         )
         if message is None:
-            raise ValidationError({"message_id": "This message was already received."})
-        triage = triage_message(message)
+            # A provider retry gets the message it already delivered, not an
+            # error it would retry forever — and never a second copy.
+            existing = InboxMessage.objects.filter(
+                workspace=settings_row.workspace, message_id=provider_message_id
+            ).first()
+            if existing is None:
+                raise ValidationError({"message_id": "This message was already received."})
+            if existing.processing_status in ("pending", "failed"):
+                enqueue_inbox_processing(existing)
+                existing.refresh_from_db()
+            payload = InboxMessageSerializer(existing, context={"request": request}).data
+            payload["duplicate"] = True
+            payload["rejected_attachments"] = rejected
+            payload["triage"] = {
+                "status": existing.status,
+                "reason": "This message was already received.",
+                "created_shipment": None,
+            }
+            return Response(payload, status=status.HTTP_200_OK)
+
         settings_row.last_ingested_at = message.received_at
         settings_row.save(update_fields=["last_ingested_at"])
+        enqueue_inbox_processing(message)
+        message.refresh_from_db()
 
         payload = InboxMessageSerializer(message, context={"request": request}).data
+        payload["rejected_attachments"] = rejected
         payload["triage"] = {
-            "status": triage.status,
-            "reason": triage.reason,
+            "status": message.status,
+            "reason": (
+                "Processing queued."
+                if message.processing_status == "pending"
+                else "Message processed."
+            ),
             "created_shipment": (
-                triage.created_shipment.reference if triage.created_shipment else None
+                message.matched_shipment.reference
+                if message.matched_shipment and message.matched_shipment.created_from_inbox
+                else None
             ),
         }
         return Response(payload, status=status.HTTP_201_CREATED)
+
+    @staticmethod
+    def _verify_signature(request) -> None:
+        """Verify the provider HMAC when a webhook secret is configured.
+
+        Empty secret = tokenised-address-only onboarding (the default). With
+        a secret set, deliveries must carry ``X-Inbox-Signature: sha256=...``
+        over the raw body; anything else is refused before parsing spends
+        effort on it.
+        """
+        secret = (getattr(django_settings, "INBOX_WEBHOOK_SECRET", "") or "").strip()
+        if not secret:
+            return
+        provided = (
+            request.headers.get("X-Inbox-Signature") or request.headers.get("X-Signature") or ""
+        ).strip()
+        if provided.startswith("sha256="):
+            provided = provided[len("sha256=") :]
+        expected = hmac.new(secret.encode(), request.body, hashlib.sha256).hexdigest()
+        if not provided or not hmac.compare_digest(expected, provided.lower()):
+            raise PermissionDenied("Webhook signature is missing or invalid.")
 
 
 def _token_from_address(address: str) -> UUID | None:
@@ -204,6 +425,10 @@ class InboxCreateShipmentView(APIView):
                 created_by=request.user,
                 reference=str(data.get("reference") or ""),
                 importer_name=str(data.get("importer_name") or ""),
+                bill_or_awb_number=str(data.get("bill_or_awb_number") or ""),
+                port_of_loading=str(data.get("port_of_loading") or ""),
+                port_of_discharge=str(data.get("port_of_discharge") or ""),
+                ata_date=data.get("ata_date"),
             )
         except ValueError as exc:
             raise ValidationError({"attachments": str(exc)}) from exc
@@ -268,10 +493,47 @@ class InboxReclassifyView(APIView):
             raise ValidationError(
                 {"document_type": f"Choose one of: {', '.join(CANONICAL_DOCUMENT_TYPES)}."}
             ) from exc
+        if attachment.extraction_run_id and attachment.document_type != document_type:
+            raise ValidationError(
+                {
+                    "document_type": (
+                        "This attachment is already filed; correct the document "
+                        "inside its shipment instead."
+                    )
+                }
+            )
+        if (
+            attachment.reclassified_by_id
+            and attachment.document_type
+            and attachment.document_type != document_type
+        ):
+            raise ValidationError(
+                {
+                    "document_type": (
+                        "A clerk has already verified this classification; "
+                        "it is not overwritten silently."
+                    )
+                }
+            )
         attachment.document_type = document_type
-        # A clerk's decision is not a confidence: it is the answer.
+        # A clerk's decision is not a confidence: it is the answer. The
+        # decision-maker and the moment are recorded with it.
         attachment.classification_confidence = 1
-        attachment.save(update_fields=["document_type", "classification_confidence"])
+        attachment.reclassified_by = request.user
+        attachment.reclassified_at = timezone.now()
+        if not attachment.extraction_run_id:
+            attachment.processing_status = "classified"
+            attachment.processing_error = ""
+        attachment.save(
+            update_fields=[
+                "classification_confidence",
+                "document_type",
+                "processing_error",
+                "processing_status",
+                "reclassified_at",
+                "reclassified_by",
+            ]
+        )
         triage = triage_message(attachment.inbox_message)
         return Response(
             {
@@ -284,9 +546,18 @@ class InboxReclassifyView(APIView):
 
 
 class InboxDismissView(APIView):
-    """Dismiss a message: it leaves the queue and keeps its attachments for audit."""
+    """One message in full, and dismissing it.
+
+    Dismissal leaves the queue and keeps its attachments for audit; the
+    detail read is what the inbox screen refreshes after an action.
+    """
 
     permission_classes = (IsAuthenticated,)
+
+    @extend_schema(responses=InboxMessageSerializer, tags=["Inbox"])
+    def get(self, request, message_id: int):
+        message = get_message(request, message_id)
+        return Response(InboxMessageSerializer(message, context={"request": request}).data)
 
     @extend_schema(responses={204: None}, tags=["Inbox"])
     def delete(self, request, message_id: int):
@@ -294,6 +565,21 @@ class InboxDismissView(APIView):
         message.status = InboxStatus.DISMISSED
         message.save(update_fields=["status"])
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class InboxRetryView(APIView):
+    """Re-run classification and triage for a message that failed or stalled."""
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(responses=InboxMessageSerializer, tags=["Inbox"])
+    def post(self, request, message_id: int):
+        message = get_message(request, message_id)
+        if message.status == InboxStatus.DISMISSED:
+            raise ValidationError({"status": "A dismissed message cannot be retried."})
+        enqueue_inbox_processing(message)
+        message.refresh_from_db()
+        return Response(InboxMessageSerializer(message, context={"request": request}).data)
 
 
 class InboxAttachmentFileView(APIView):
@@ -336,6 +622,7 @@ class InboxSettingsView(APIView):
             "imap": {
                 "host": settings_row.imap_host,
                 "port": settings_row.imap_port,
+                "security_mode": settings_row.imap_security_mode,
                 "username": settings_row.imap_username,
                 "password_set": bool(settings_row.imap_password),
             },
@@ -350,6 +637,11 @@ class InboxSettingsView(APIView):
     @extend_schema(request=dict, responses=dict, tags=["Inbox"])
     def patch(self, request):
         settings_row = self._settings(request)
+        if request.data.get("disconnect"):
+            settings_row.mode = InboxSettings.Mode.FORWARD
+            settings_row.imap_password = ""
+            settings_row.save()
+            return Response(self._payload(settings_row))
         mode = request.data.get("mode")
         if mode is not None:
             if mode not in (InboxSettings.Mode.values):
@@ -370,6 +662,18 @@ class InboxSettingsView(APIView):
                         settings_row.imap_port = int(port)
                     except (TypeError, ValueError) as exc:
                         raise ValidationError({"imap.port": "Use a port number."}) from exc
+            if "security_mode" in imap:
+                security_mode = str(imap.get("security_mode") or "ssl").strip().lower()
+                if security_mode not in InboxSettings.ImapSecurityMode.values:
+                    raise ValidationError(
+                        {
+                            "imap.security_mode": (
+                                "Choose one of: "
+                                f"{', '.join(InboxSettings.ImapSecurityMode.values)}."
+                            )
+                        }
+                    )
+                settings_row.imap_security_mode = security_mode
             if "username" in imap:
                 settings_row.imap_username = str(imap.get("username") or "").strip()[:255]
             if imap.get("password"):
@@ -385,6 +689,51 @@ class InboxSettingsView(APIView):
         return Response(self._payload(settings_row))
 
 
+class InboxSettingsTestConnectionView(APIView):
+    """Probe the IMAP mailbox with form values, falling back to the saved ones.
+
+    The password may be submitted for the test but is never saved by this
+    endpoint and never returned. Blank form fields mean "use what is saved".
+    """
+
+    permission_classes = (IsAuthenticated,)
+    parser_classes = (JSONParser,)
+
+    @extend_schema(request=dict, responses=dict, tags=["Inbox"])
+    def post(self, request):
+        helper = InboxSettingsView()
+        settings_row = helper._settings(request)
+        imap = request.data.get("imap") or {}
+        if not isinstance(imap, dict):
+            imap = {}
+        host = str(imap.get("host") or settings_row.imap_host or "").strip()
+        username = str(imap.get("username") or settings_row.imap_username or "").strip()
+        password = str(imap.get("password") or settings_row.imap_password or "")
+        security_mode = (
+            str(imap.get("security_mode") or settings_row.imap_security_mode or "ssl")
+            .strip()
+            .lower()
+        )
+        if security_mode not in InboxSettings.ImapSecurityMode.values:
+            raise ValidationError(
+                {
+                    "imap.security_mode": (
+                        "Choose one of: " f"{', '.join(InboxSettings.ImapSecurityMode.values)}."
+                    )
+                }
+            )
+        raw_port = imap.get("port", settings_row.imap_port)
+        try:
+            port = int(raw_port) if raw_port not in (None, "") else None
+        except (TypeError, ValueError) as exc:
+            raise ValidationError({"imap.port": "Use a port number."}) from exc
+        try:
+            test_imap_connection(host, port, username, password, security_mode)
+        except MailboxError as exc:
+            raise ValidationError({"imap": str(exc)}) from exc
+        return Response({"ok": True, "message": "Connection succeeded."})
+
+
 __all__ = [
     "InboxAttachmentFileView",
     "InboxAttachView",
@@ -393,6 +742,8 @@ __all__ = [
     "InboxForwardView",
     "InboxListView",
     "InboxReclassifyView",
+    "InboxRetryView",
+    "InboxSettingsTestConnectionView",
     "InboxSettingsView",
     "get_attachment",
     "get_message",

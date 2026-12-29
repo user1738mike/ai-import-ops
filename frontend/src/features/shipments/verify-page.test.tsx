@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({
   reviewField: vi.fn(),
   addManualField: vi.fn(),
   deleteDocument: vi.fn(),
+  markDocumentLayout: vi.fn(),
   runComplianceCheck: vi.fn(),
 }));
 
@@ -538,5 +539,96 @@ describe("a pre-flight row that points at a field", () => {
     expect(await screen.findByText("Pinned: hs code · Page 3")).toBeInTheDocument();
     // …and the toolbar agrees the viewer moved.
     expect(screen.getByLabelText("Discrepancy and field inspector")).toBeInTheDocument();
+  });
+});
+
+describe("supplier layout badge and mark action", () => {
+  beforeEach(() => {
+    viewer.mounts = 0;
+    viewer.failOnMounts = 0;
+    viewer.throwOnMounts = 0;
+    api.markDocumentLayout.mockResolvedValue({
+      id: 3,
+      supplier_name: "Shenzhen Exports Ltd",
+      document_type: "commercial_invoice",
+      document_type_label: "Commercial invoice",
+      sample_count: 1,
+      confidence: "1.0000",
+      last_seen_at: "2026-12-29T08:00:00Z",
+      created_at: "2026-12-29T08:00:00Z",
+      updated_at: "2026-12-29T08:00:00Z",
+    });
+  });
+
+  function shipmentWithExtraction(extraction: Record<string, unknown>) {
+    return {
+      ...shipment,
+      documents: [
+        {
+          ...shipment.documents[0],
+          latest_extraction: {
+            id: 9,
+            extractor_used: "fallback",
+            errors: [],
+            created_at: "2026-12-27T08:00:00Z",
+            fields: {
+              hs_code: {
+                value: "8471500000",
+                confidence: 0.5,
+                source_snippet: "HS Code: 8471500000",
+                page_number: 1,
+              },
+            },
+            ...extraction,
+          },
+        },
+      ],
+    } as unknown as Shipment;
+  }
+
+  it("badges a document whose extraction used a learned layout", async () => {
+    await renderWorkbench({
+      shipment: shipmentWithExtraction({
+        supplier_layout: {
+          id: 3,
+          supplier_name: "Shenzhen Exports Ltd",
+          document_type: "commercial_invoice",
+          sample_count: 6,
+        },
+        layout_similarity: "1.0000",
+        needs_review: false,
+      }),
+    });
+
+    expect(
+      await screen.findByText(
+        /This layout matches 6 prior invoices from Shenzhen Exports Ltd/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Mark as new supplier layout" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers to mark an unsure extraction as a new supplier layout", async () => {
+    const user = userEvent.setup();
+    const refresh = vi.fn();
+    await renderWorkbench({
+      refresh,
+      shipment: shipmentWithExtraction({
+        supplier_layout: null,
+        layout_similarity: null,
+        needs_review: true,
+      }),
+    });
+
+    const markButton = await screen.findByRole("button", {
+      name: "Mark as new supplier layout",
+    });
+    await user.click(markButton);
+
+    await waitFor(() => expect(api.markDocumentLayout).toHaveBeenCalledWith(11));
+    expect(await screen.findByText("Supplier layout marked")).toBeInTheDocument();
+    expect(refresh).toHaveBeenCalled();
   });
 });

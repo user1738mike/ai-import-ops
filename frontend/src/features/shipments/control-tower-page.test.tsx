@@ -148,14 +148,28 @@ describe("ControlTowerPage", () => {
     apiMocks.getShipmentPage.mockResolvedValue(page({ results: [shipment({ created_from_inbox: true })] }));
     renderTower();
 
-    expect(await screen.findByText("Review auto-created shipment")).toBeInTheDocument();
+    expect(await screen.findByText("Auto-created: Needs Review")).toBeInTheDocument();
+  });
+
+  it("stops flagging an inbox shipment once it has moved past review", async () => {
+    apiMocks.getShipmentPage.mockResolvedValue(
+      page({
+        results: [
+          shipment({ created_from_inbox: true, clearance_stage: "entry_lodged" }),
+        ],
+      }),
+    );
+    renderTower();
+
+    await screen.findByText("SHP-2026-0007");
+    expect(screen.queryByText("Auto-created: Needs Review")).not.toBeInTheDocument();
   });
 
   it("does not flag a shipment a clerk created", async () => {
     renderTower();
 
     await screen.findByText("SHP-2026-0007");
-    expect(screen.queryByText("Review auto-created shipment")).not.toBeInTheDocument();
+    expect(screen.queryByText("Auto-created: Needs Review")).not.toBeInTheDocument();
   });
 
   it("refetches the register when a triage card is selected, and clears on a second click", async () => {

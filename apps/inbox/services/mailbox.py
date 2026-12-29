@@ -104,6 +104,54 @@ def read_eml(path: str | Path) -> ParsedMail:
     return parse_message(Path(path).read_bytes())
 
 
+def _connect_imap(host: str, port: int, username: str, password: str, security_mode: str):
+    """Open and sign in to IMAP the way the settings row asks for.
+
+    The error text never carries the password: imaplib's own failures name
+    the server and the command, and we add nothing credential-shaped.
+    """
+    mode = (security_mode or "ssl").lower()
+    try:
+        if mode == "ssl":
+            client = imaplib.IMAP4_SSL(host, port)
+        elif mode == "starttls":
+            client = imaplib.IMAP4(host, port)
+            client.starttls()
+        elif mode == "plain":
+            client = imaplib.IMAP4(host, port)
+        else:
+            raise MailboxError(f"Unsupported IMAP security mode: {security_mode}.")
+        client.login(username, password)
+    except MailboxError:
+        raise
+    except (imaplib.IMAP4.error, OSError) as exc:
+        raise MailboxError(f"Could not sign in to the mailbox: {exc}") from exc
+    return client
+
+
+def test_imap_connection(
+    host: str,
+    port: int | None,
+    username: str,
+    password: str,
+    security_mode: str = "ssl",
+) -> None:
+    """Connect, sign in, and select INBOX — nothing is read or marked."""
+    if not host or not username or not password:
+        raise MailboxError("Host, username, and a password are needed to test the connection.")
+    resolved_port = port or (993 if (security_mode or "ssl").lower() == "ssl" else 143)
+    client = _connect_imap(host, resolved_port, username, password, security_mode)
+    try:
+        status, _data = client.select("INBOX")
+        if status != "OK":
+            raise MailboxError("The mailbox refused the INBOX select.")
+    finally:
+        try:
+            client.logout()
+        except imaplib.IMAP4.error:
+            pass
+
+
 def fetch_imap(settings_row, *, limit: int = 20) -> list[ParsedMail]:
     r"""Pull unseen messages from the workspace's IMAP mailbox.
 
@@ -114,12 +162,15 @@ def fetch_imap(settings_row, *, limit: int = 20) -> list[ParsedMail]:
     """
     if not settings_row.imap_configured:
         raise MailboxError("This workspace has no IMAP host, username, or password configured.")
-    port = settings_row.imap_port or 993
-    try:
-        client = imaplib.IMAP4_SSL(settings_row.imap_host, port)
-        client.login(settings_row.imap_username, settings_row.imap_password)
-    except (imaplib.IMAP4.error, OSError) as exc:
-        raise MailboxError(f"Could not sign in to the mailbox: {exc}") from exc
+    security_mode = getattr(settings_row, "imap_security_mode", "ssl") or "ssl"
+    port = settings_row.imap_port or (993 if security_mode.lower() == "ssl" else 143)
+    client = _connect_imap(
+        settings_row.imap_host,
+        port,
+        settings_row.imap_username,
+        settings_row.imap_password,
+        security_mode,
+    )
 
     parsed: list[ParsedMail] = []
     try:

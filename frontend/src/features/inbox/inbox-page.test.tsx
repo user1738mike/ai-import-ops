@@ -10,10 +10,12 @@ import { InboxPage, confidenceBadge } from "./inbox-page";
 
 const apiMocks = vi.hoisted(() => ({
   getInbox: vi.fn(),
+  getShipmentPage: vi.fn(),
   createShipmentFromInbox: vi.fn(),
   attachInboxMessage: vi.fn(),
   reclassifyInboxAttachment: vi.fn(),
   dismissInboxMessage: vi.fn(),
+  retryInboxMessage: vi.fn(),
 }));
 
 vi.mock("../../lib/api", () => ({
@@ -23,7 +25,11 @@ vi.mock("../../lib/api", () => ({
 
 // pdf.js cannot render in jsdom; the pane's own boundary is tested elsewhere.
 vi.mock("../../components/pdf/source-pdf", () => ({
-  default: ({ url }: { url: string }) => <div data-testid="source-pdf">{url}</div>,
+  default: ({ url, page, scale }: { url: string; page: number; scale: number }) => (
+    <div data-page={page} data-scale={scale} data-testid="source-pdf">
+      {url}
+    </div>
+  ),
 }));
 
 function message(overrides: Partial<InboxMessage> = {}): InboxMessage {
@@ -35,6 +41,9 @@ function message(overrides: Partial<InboxMessage> = {}): InboxMessage {
     received_at: "2026-12-26T08:00:00Z",
     attachment_count: 2,
     status: "unprocessed",
+    processing_status: "ready",
+    processing_error: "",
+    processed_at: "2026-12-26T08:00:00Z",
     matched_shipment: null,
     suggested_match: {
       shipment_id: 7,
@@ -44,6 +53,50 @@ function message(overrides: Partial<InboxMessage> = {}): InboxMessage {
       reason: "B/L MSCU9048210 matches",
       basis: "bill_of_lading",
       label: "SHP-2026-0007 · Nairobi Retail Ltd",
+      supporting_identifiers: ["B/L MSCU9048210"],
+      conflicting_identifiers: [],
+    },
+    candidate_matches: [
+      {
+        shipment_id: 7,
+        reference: "SHP-2026-0007",
+        importer_name: "Nairobi Retail Ltd",
+        confidence: 0.95,
+        reason: "B/L MSCU9048210 matches",
+        basis: "bill_of_lading",
+        label: "SHP-2026-0007 · Nairobi Retail Ltd",
+        supporting_identifiers: ["B/L MSCU9048210"],
+        conflicting_identifiers: [],
+      },
+      {
+        shipment_id: 8,
+        reference: "SHP-2026-0008",
+        importer_name: "Mombasa Imports Ltd",
+        confidence: 0.6,
+        reason: "Importer matches",
+        basis: "importer",
+        label: "SHP-2026-0008 · Mombasa Imports Ltd",
+        supporting_identifiers: ["Importer Nairobi Retail Ltd"],
+        conflicting_identifiers: ["B/L on the packet (MSCU9048210) differs"],
+      },
+    ],
+    extracted_metadata: {
+      importer_name: "Nairobi Retail Ltd",
+      supplier_name: "Shenzhen Exports Ltd",
+      bill_or_awb_number: "MSCU9048210",
+      container_numbers: ["MSKU9048211"],
+      invoice_numbers: ["INV-0042"],
+      port_of_loading: "CNSHA",
+      port_of_discharge: "KEMBA",
+      eta_date: "2026-04-02",
+      ata_date: "2026-03-12",
+      sources: {
+        bill_or_awb_number: 21,
+        importer_name: 21,
+        supplier_name: 22,
+        "container:MSKU9048211": 22,
+        "invoice:INV-0042": 22,
+      },
     },
     attachments: [
       {
@@ -67,6 +120,15 @@ function message(overrides: Partial<InboxMessage> = {}): InboxMessage {
         document_type: "packing_list",
         document_type_label: "Packing list",
         classification_confidence: 0.42,
+        extraction_evidence: [
+          {
+            field_name: "hs_code",
+            value: "8471500000",
+            confidence: 0.71,
+            page_number: 2,
+            source_snippet: "HS Code: 8471500000",
+          },
+        ],
         preview_url: "/api/inbox/attachments/22/file/",
         created_at: "2026-12-26T08:00:00Z",
       },
@@ -114,8 +176,9 @@ describe("InboxPage", () => {
     });
     renderInbox();
 
+    expect(await screen.findByText("All caught up")).toBeInTheDocument();
     expect(
-      await screen.findByText("All caught up — 0 unassigned documents."),
+      screen.getByText("No unassigned documents need your attention."),
     ).toBeInTheDocument();
     expect(screen.queryByLabelText("Unassigned messages")).not.toBeInTheDocument();
   });
@@ -159,13 +222,20 @@ describe("InboxPage", () => {
     renderInbox();
 
     const rail = await screen.findByLabelText("Suggested shipment");
-    expect(within(rail).getByText("SHP-2026-0007 · Nairobi Retail Ltd")).toBeInTheDocument();
+    expect(within(rail).getByText("SHP-2026-0007")).toBeInTheDocument();
+    expect(within(rail).getAllByText("Nairobi Retail Ltd").length).toBeGreaterThan(0);
     expect(within(rail).getByText("95% confidence")).toBeInTheDocument();
+    expect(within(rail).getAllByText("B/L MSCU9048210").length).toBeGreaterThan(0);
 
-    await user.click(within(rail).getByRole("button", { name: "Attach to existing" }));
+    await user.click(
+      within(rail).getByRole("button", { name: "Attach to Existing Shipment" }),
+    );
 
     await waitFor(() =>
-      expect(apiMocks.attachInboxMessage).toHaveBeenCalledWith(11, { shipment_id: 7 }),
+      expect(apiMocks.attachInboxMessage).toHaveBeenCalledWith(11, {
+        shipment_id: 7,
+        attachment_ids: [21, 22],
+      }),
     );
     expect(await screen.findByText("Shipment workbench")).toBeInTheDocument();
   });
@@ -173,7 +243,7 @@ describe("InboxPage", () => {
   it("creates a shipment when no row carries the identifiers", async () => {
     const user = userEvent.setup();
     apiMocks.getInbox.mockResolvedValue({
-      results: [message({ suggested_match: null })],
+      results: [message({ suggested_match: null, candidate_matches: [] })],
       counts: { unprocessed: 1, waiting: 1, attachments: 2 },
     });
     apiMocks.createShipmentFromInbox.mockResolvedValue({
@@ -183,11 +253,16 @@ describe("InboxPage", () => {
     renderInbox();
 
     const button = await screen.findByRole("button", {
-      name: "Create shipment from these 2 documents",
+      name: "Create Shipment from 2 Documents",
     });
     await user.click(button);
 
-    await waitFor(() => expect(apiMocks.createShipmentFromInbox).toHaveBeenCalledWith(11));
+    await waitFor(() =>
+      expect(apiMocks.createShipmentFromInbox).toHaveBeenCalledWith(
+        11,
+        expect.objectContaining({ attachment_ids: [21, 22] }),
+      ),
+    );
     expect(await screen.findByText("Shipment workbench")).toBeInTheDocument();
   });
 
@@ -210,8 +285,9 @@ describe("InboxPage", () => {
     );
 
     await waitFor(() => expect(apiMocks.dismissInboxMessage).toHaveBeenCalledWith(11));
+    expect(await screen.findByText("All caught up")).toBeInTheDocument();
     expect(
-      await screen.findByText("All caught up — 0 unassigned documents."),
+      screen.getByText("No unassigned documents need your attention."),
     ).toBeInTheDocument();
   });
 });

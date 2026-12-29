@@ -297,9 +297,11 @@ export function ControlTowerPage() {
             >
               {row.original.reference}
             </Link>
-            {row.original.created_from_inbox ? (
+            {row.original.created_from_inbox &&
+            (row.original.clearance_stage === "packet_received" ||
+              row.original.clearance_stage === "verified") ? (
               <StatusPill className="px-1.5 text-[10px]" tone="amber">
-                Review auto-created shipment
+                Auto-created: Needs Review
               </StatusPill>
             ) : null}
           </span>

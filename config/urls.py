@@ -18,6 +18,7 @@ urlpatterns = [
     path("api/queue/", include("apps.shipments.queue_urls")),
     path("api/check-runs/", include("apps.shipments.check_runs_urls")),
     path("api/documents/", include("apps.documents.urls")),
+    path("api/settings/layouts/", include("apps.documents.layout_urls")),
     path("api/compliance/", include("apps.compliance.urls")),
     path("api/tariffs/", include("apps.landed_cost.urls")),
     path("api/simulator/", include("apps.landed_cost.simulator_urls")),
