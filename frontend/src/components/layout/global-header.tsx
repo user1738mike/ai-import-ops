@@ -18,7 +18,6 @@ import { exceptionCount, useTriageSummary } from "../../lib/summary-store";
 import type { Session, Shipment } from "../../lib/types";
 import { clearanceStageLabels, cn } from "../../lib/utils";
 import { useClientFilter } from "../../lib/workspace-store";
-import { AccountMenu } from "./account-menu";
 import { PortalNotifications } from "./portal-notifications";
 import { StatusPill } from "../data/status-pill";
 import { Input } from "../ui/input";
@@ -218,9 +217,6 @@ interface GlobalHeaderProps {
   breadcrumbs: { label: string; to?: string }[];
   onNewPacket: () => void;
   session: Session;
-  signingOut: boolean;
-  onSignOut: () => void;
-  onSwitchWorkspace: (id: number) => void;
 }
 
 // The header's own way in. Same destinations as the rail, so a clerk who
@@ -235,15 +231,8 @@ function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-/** 48px global header: breadcrumb + scope pill, primary nav, omni-search, account. */
-export function GlobalHeader({
-  breadcrumbs,
-  onNewPacket,
-  session,
-  signingOut,
-  onSignOut,
-  onSwitchWorkspace,
-}: GlobalHeaderProps) {
+/** 48px global header: breadcrumb + scope pill, primary nav, omni-search. The one profile menu lives in the rail (AccountMenu), never duplicated here. */
+export function GlobalHeader({ breadcrumbs, onNewPacket, session }: GlobalHeaderProps) {
   const { clientFilter, setClientFilter } = useClientFilter();
   const { counts } = useTriageSummary();
   const pathname = useLocation().pathname;
@@ -349,12 +338,6 @@ export function GlobalHeader({
           <Plus aria-hidden="true" />
           <span className="hidden sm:inline">New Shipment Packet</span>
         </ShimmerButton>
-        <AccountMenu
-          onSignOut={onSignOut}
-          onSwitchWorkspace={onSwitchWorkspace}
-          session={session}
-          signingOut={signingOut}
-        />
       </div>
     </header>
   );

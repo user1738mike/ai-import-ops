@@ -1,4 +1,4 @@
-import { Building2, LayoutGrid, Settings } from "lucide-react";
+import { Building2, CreditCard, LayoutGrid, Settings } from "lucide-react";
 import { useMemo } from "react";
 
 import { useStatusPreference, useThemePreference } from "../../lib/preferences";
@@ -87,6 +87,11 @@ export function AccountMenu({
         icon: <Settings aria-hidden="true" className="size-4" />,
         value: "⌘,",
         href: "/settings",
+      },
+      {
+        label: "Billing",
+        icon: <CreditCard aria-hidden="true" className="size-4" />,
+        href: "/billing",
       },
       ...(extraItems ?? []),
     ],

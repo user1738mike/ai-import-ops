@@ -129,10 +129,7 @@ function ShellFrame({
           <GlobalHeader
             breadcrumbs={breadcrumbsFor(location.pathname, meta)}
             onNewPacket={() => setIntakeOpen(true)}
-            onSignOut={() => void handleSignOut()}
-            onSwitchWorkspace={(id) => void handleWorkspaceSwitch(id)}
             session={session}
-            signingOut={signingOut}
           />
           {accountError ? (
             <div className="px-3 pt-2">
