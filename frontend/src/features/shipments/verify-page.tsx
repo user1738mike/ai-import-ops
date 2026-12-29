@@ -123,6 +123,18 @@ export function VerifyPage() {
   const [focusedDiscrepancy, setFocusedDiscrepancy] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * Failure reported by the source viewer, tagged with the document it belongs
+   * to. Tagging beats clearing on a document switch: a viewer that fails during
+   * the same commit it mounts would otherwise have its message wiped by the
+   * reset, and the pane would be blank again.
+   */
+  const [viewerFailure, setViewerFailure] = useState<{
+    documentId: number;
+    message: string;
+  } | null>(null);
+  /** Bumped by "try again" so a stuck viewer is actually re-created. */
+  const [viewerAttempt, setViewerAttempt] = useState(0);
   const [editing, setEditing] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
   const [editUnit, setEditUnit] = useState("");
@@ -141,6 +153,12 @@ export function VerifyPage() {
 
   const selectedDocument =
     shipment.documents.find((document) => document.id === selectedDocumentId) ?? null;
+
+  /** Only the failure of the document on screen deserves the pane. */
+  const viewerError =
+    selectedDocument && viewerFailure?.documentId === selectedDocument.id
+      ? viewerFailure.message
+      : null;
 
   const fields = useMemo(
     () => Object.entries(selectedDocument?.latest_extraction?.fields ?? {}),
@@ -507,33 +525,75 @@ export function VerifyPage() {
               className="pdf-canvas flex flex-1 justify-center overflow-auto bg-stone-200/70 p-4"
               ref={canvasRef}
             >
-              <RouteBoundary
-                childrenUrl={`/api/documents/${selectedDocument.id}/file/`}
-                screen="PDF viewer"
-                variant="pane"
-              >
-                <Suspense
-                  fallback={
-                    <p
-                      className="flex items-center gap-2 p-6 text-[12px] text-stone-600"
-                      role="status"
-                    >
-                      <Loader2 aria-hidden="true" className="size-4 animate-spin text-indigo-600" />
-                      Preparing the PDF viewer…
-                    </p>
-                  }
+              {viewerError ? (
+                <div
+                  className="m-auto flex max-w-sm flex-col items-center gap-2 text-center"
+                  role="alert"
                 >
-                  <SourcePdf
-                    onDocumentLoaded={handleDocumentLoaded}
-                    onError={(message) => setError(message)}
-                    page={page}
-                    rotate={rotation}
-                    scale={zoom}
-                    url={`/api/documents/${selectedDocument.id}/file/`}
-                    width={fitWidth ?? undefined}
-                  />
-                </Suspense>
-              </RouteBoundary>
+                  <FileText aria-hidden="true" className="size-5 text-stone-400" />
+                  <p className="text-[13px] font-semibold text-stone-800">
+                    The source PDF could not be displayed
+                  </p>
+                  <p className="text-[12px] leading-[1.5] text-stone-600">
+                    The audit column still works: confirm the fields on the right, or read the
+                    file in your own reader. Nothing inside the shipment was lost.
+                  </p>
+                  <p className="max-w-full overflow-x-auto font-mono text-[11px] text-stone-500">
+                    {viewerError}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <Button
+                      onClick={() => {
+                        setViewerFailure(null);
+                        setViewerAttempt((attempt) => attempt + 1);
+                      }}
+                      size="small"
+                      variant="outline"
+                    >
+                      Try the viewer again
+                    </Button>
+                    <a
+                      className="text-[11px] font-medium text-indigo-700 hover:underline"
+                      href={`/api/documents/${selectedDocument.id}/file/`}
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      Open the raw file
+                    </a>
+                  </div>
+                </div>
+              ) : (
+                <RouteBoundary
+                  childrenUrl={`/api/documents/${selectedDocument.id}/file/`}
+                  screen="PDF viewer"
+                  variant="pane"
+                >
+                  <Suspense
+                    fallback={
+                      <p
+                        className="flex items-center gap-2 p-6 text-[12px] text-stone-600"
+                        role="status"
+                      >
+                        <Loader2 aria-hidden="true" className="size-4 animate-spin text-indigo-600" />
+                        Preparing the PDF viewer…
+                      </p>
+                    }
+                  >
+                    <SourcePdf
+                      key={`${selectedDocument.id}:${viewerAttempt}`}
+                      onDocumentLoaded={handleDocumentLoaded}
+                      onError={(message) =>
+                        setViewerFailure({ documentId: selectedDocument.id, message })
+                      }
+                      page={page}
+                      rotate={rotation}
+                      scale={zoom}
+                      url={`/api/documents/${selectedDocument.id}/file/`}
+                      width={fitWidth ?? undefined}
+                    />
+                  </Suspense>
+                </RouteBoundary>
+              )}
             </div>
           </>
         ) : (

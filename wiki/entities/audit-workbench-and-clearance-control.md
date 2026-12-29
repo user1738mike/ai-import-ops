@@ -94,7 +94,11 @@ export pack) and three badge-count tabs:
 - **Document audit** (`/verify`) — the 50/50 split. Left: document switcher with
   per-document dots (red unresolved finding, amber unextractable, emerald clean),
   page navigation, zoom, fit-width, rotation, a pinned-page citation pill, and
-  the raw file link. Right: the discrepancy banner (one card per open finding
+  the raw file link. The pane is never blank: a viewer that throws is caught by
+  its own boundary, a viewer that reports a load error or never settles within
+  20 s swaps to a card naming the failure, offering "try again" and the raw file
+  link, and the audit column keeps working throughout. Right: the discrepancy
+  banner (one card per open finding
   with both source values, jump-to-page, accept source A, accept source B, or a
   reason-bearing override), the field inspector (filters, confidence and page
   citation, confirm/correct/override, manual entry for scanned documents,
