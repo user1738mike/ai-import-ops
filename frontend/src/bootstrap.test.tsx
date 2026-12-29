@@ -10,6 +10,7 @@ import {
   mountTerminal,
   renderBootFailure,
 } from "./bootstrap";
+import { BUILD_ID } from "./lib/build-id";
 
 /**
  * The blank page is the bug this file exists for. React 18 unmounts the root
@@ -61,6 +62,28 @@ describe("mountTerminal", () => {
     expect(host.textContent).toContain("Extraction pipeline exploded");
     expect(host.textContent).toContain("Reload the terminal");
     act(() => root.unmount());
+  });
+});
+
+describe("build identity", () => {
+  it("is a non-empty id, so a console paste names the running code", () => {
+    expect(BUILD_ID.length).toBeGreaterThan(0);
+  });
+
+  it("is stamped on the document when the terminal mounts", async () => {
+    const host = container();
+    await act(async () => {
+      mountTerminal(host, <p>Control Tower</p>);
+    });
+
+    expect(document.documentElement.dataset.build).toBe(BUILD_ID);
+  });
+
+  it("is printed in the failure panel, so a screenshot is enough", () => {
+    const host = container();
+    renderBootFailure(host, new Error("Failed to fetch dynamically imported module"));
+
+    expect(host.textContent).toContain(`build ${BUILD_ID}`);
   });
 });
 

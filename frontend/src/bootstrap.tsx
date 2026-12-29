@@ -4,6 +4,7 @@ import { BrowserRouter } from "react-router-dom";
 
 import { App } from "./app";
 import { TerminalBoundary } from "./components/layout/terminal-boundary";
+import { BUILD_ID } from "./lib/build-id";
 import { reloadOnceForStaleBundle } from "./lib/stale-bundle";
 
 /**
@@ -120,7 +121,16 @@ export function renderBootFailure(container: HTMLElement, error: unknown, copy?:
     padding: "6px 12px",
   });
 
-  card.append(headline, paragraph, detailBox, reload);
+  const buildLine = document.createElement("p");
+  buildLine.textContent = `build ${BUILD_ID}`;
+  applyStyle(buildLine, {
+    color: "#a8a29e",
+    fontFamily: "'JetBrains Mono', ui-monospace, monospace",
+    fontSize: "10px",
+    margin: "10px 0 0",
+  });
+
+  card.append(headline, paragraph, detailBox, reload, buildLine);
   main.append(card);
   container.append(main);
 }
@@ -139,6 +149,10 @@ export function mountTerminal(
     </BrowserRouter>
   ),
 ): Root {
+  // Make the running code identifiable from the page itself, without devtools.
+  document.documentElement.dataset.build = BUILD_ID;
+  console.info(`[metis] build ${BUILD_ID}`);
+
   const root = createRoot(container);
   try {
     root.render(
