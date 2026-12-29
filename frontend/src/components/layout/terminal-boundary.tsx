@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
+import { BUILD_ID } from "../../lib/build-id";
 import { reloadOnceForStaleBundle } from "../../lib/stale-bundle";
 
 /**
@@ -138,6 +139,16 @@ export function TerminalFailure({ error }: { error: Error | null }) {
             </pre>
           </details>
         ) : null}
+        <p
+          style={{
+            color: "#a8a29e",
+            fontFamily: "'JetBrains Mono', ui-monospace, monospace",
+            fontSize: "10px",
+            margin: "10px 0 0",
+          }}
+        >
+          {`build ${BUILD_ID}`}
+        </p>
       </div>
     </main>
   );
