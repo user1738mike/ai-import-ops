@@ -824,3 +824,33 @@ def test_imap_test_connection_uses_the_form_without_returning_the_password(api_c
         format="json",
     )
     assert bad_mode.status_code == 400
+
+
+@pytest.mark.django_db(transaction=True)
+def test_forward_still_ingests_when_the_broker_is_down(api_client, workspace_owner, monkeypatch):
+    """A dead broker must not fail ingestion: the mail is stored pending.
+
+    Regression: the webhook used to 500 when ``delay()`` could not reach
+    redis, even though the message row had already been written.
+    """
+    from django.test import override_settings
+
+    from apps.inbox import tasks
+
+    def broker_down(*args, **kwargs):
+        raise ConnectionError("Error 111 connecting to localhost:6379. Connection refused.")
+
+    monkeypatch.setattr(tasks.process_inbox_message, "delay", broker_down)
+    workspace, _user = workspace_owner
+    # transaction=True: on_commit hooks really fire at request commit, the
+    # way they do outside a test-wrapped atomic block.
+    with override_settings(CELERY_TASK_ALWAYS_EAGER=False):
+        response = post_pdf(
+            address=forward_address(workspace),
+            message_id="<broker-down@example.co.ke>",
+        )
+
+    assert response.status_code == 201, response.data
+    message = InboxMessage.objects.get(message_id="<broker-down@example.co.ke>")
+    assert message.processing_status == "pending"
+    assert message.attachments.count() == 1
