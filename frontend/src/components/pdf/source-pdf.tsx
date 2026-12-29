@@ -1,5 +1,5 @@
 import { Loader2 } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Document as PdfDocument, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
@@ -19,6 +19,15 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   "pdfjs-dist/build/pdf.worker.min.mjs",
   import.meta.url,
 ).toString();
+
+/**
+ * How long the pane waits for pdf.js before it stops pretending to load.
+ *
+ * A failed worker handshake in pdf.js can leave the loading task pending
+ * forever; the reviewer then stares at a spinner with no way out. Timing out
+ * turns that silence into the same honest message a hard failure produces.
+ */
+const LOAD_TIMEOUT_MS = 20_000;
 
 export interface SourcePdfProps {
   /** Session-authenticated URL of the filed PDF. */
@@ -46,9 +55,36 @@ export default function SourcePdf({
   // inspector re-fetches the PDF.
   const file = useMemo(() => ({ url, withCredentials: true }), [url]);
 
+  // Callbacks are re-created on every workbench render; holding them in a ref
+  // keeps the watchdog from restarting on each of those renders.
+  const onErrorRef = useRef(onError);
+  const onLoadedRef = useRef(onDocumentLoaded);
+  onErrorRef.current = onError;
+  onLoadedRef.current = onDocumentLoaded;
+
+  // Which document the viewer has finished with. Comparing URLs rather than
+  // clearing a boolean matters: a page that loads synchronously settles before
+  // this component's own effect runs, and a reset would erase that.
+  const settledUrl = useRef<string | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (settledUrl.current === url) return;
+      onErrorRef.current(
+        "The source PDF did not finish rendering. The file may be large, or this browser could not start the viewer.",
+      );
+    }, LOAD_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [url]);
+
   return (
     <PdfViewerBoundary onViewerError={onError}>
       <PdfDocument
+        error={
+          <p className="p-6 text-[12px] text-stone-600" role="alert">
+            The source document could not be read.
+          </p>
+        }
         file={file}
         loading={
           <p className="flex items-center gap-2 p-6 text-[12px] text-stone-600" role="status">
@@ -56,8 +92,14 @@ export default function SourcePdf({
             Rendering source PDF…
           </p>
         }
-        onLoadError={(pdfError) => onError(pdfError.message)}
-        onLoadSuccess={({ numPages }) => onDocumentLoaded(numPages)}
+        onLoadError={(pdfError) => {
+          settledUrl.current = url;
+          onErrorRef.current(pdfError.message);
+        }}
+        onLoadSuccess={({ numPages }) => {
+          settledUrl.current = url;
+          onLoadedRef.current(numPages);
+        }}
         options={{ withCredentials: true }}
       >
         <Page

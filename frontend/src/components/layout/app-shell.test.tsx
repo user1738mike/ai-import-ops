@@ -14,6 +14,7 @@ const apiMocks = vi.hoisted(() => ({
   activateWorkspace: vi.fn(),
   getShipmentPage: vi.fn(),
   getInbox: vi.fn(),
+  getQueue: vi.fn(),
 }));
 
 vi.mock("../../lib/api", () => ({
@@ -94,6 +95,16 @@ describe("AppShell", () => {
       results: [],
       counts: { unprocessed: 0, waiting: 0, attachments: 0 },
     });
+    apiMocks.getQueue.mockResolvedValue({
+      rows: [],
+      summary: {
+        total: 0,
+        by_urgency: { overdue: 0, demurrage: 0, blocked: 0, ready: 0, in_flight: 0 },
+        exposure: [],
+        unpriced_overdue: 0,
+      },
+      generated_at: "2026-12-27T09:00:00Z",
+    });
     apiMocks.getMe.mockResolvedValue(me);
   });
 
@@ -133,6 +144,26 @@ describe("AppShell", () => {
     const rail = screen.getByLabelText("Workspace navigation");
     expect(rail).toHaveTextContent("Inbox");
     expect(screen.queryByLabelText(/messages waiting in the inbox/)).not.toBeInTheDocument();
+  });
+
+  it("badges the queue with the files already past their free time", async () => {
+    apiMocks.getQueue.mockResolvedValue({
+      rows: [],
+      summary: {
+        total: 4,
+        by_urgency: { overdue: 2, demurrage: 1, blocked: 1, ready: 0, in_flight: 0 },
+        exposure: [],
+        unpriced_overdue: 2,
+      },
+      generated_at: "2026-12-27T09:00:00Z",
+    });
+    renderShell();
+
+    const rail = screen.getByLabelText("Workspace navigation");
+    expect(rail).toHaveTextContent("Queue");
+    expect(
+      await screen.findByLabelText("2 shipments past free time"),
+    ).toHaveTextContent("2");
   });
 
   it("shows the workspace and plan inside the switcher", async () => {

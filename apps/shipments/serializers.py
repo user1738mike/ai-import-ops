@@ -283,3 +283,35 @@ class DemurrageSettingsInputSerializer(serializers.Serializer):
         allow_null=True,
         min_value=Decimal("0"),
     )
+
+
+class QueueRowSerializer(serializers.Serializer):
+    """One row of the worklist, exactly as the queue service scored it."""
+
+    shipment_id = serializers.IntegerField()
+    reference = serializers.CharField()
+    importer_name = serializers.CharField()
+    bill_or_awb_number = serializers.CharField(allow_blank=True)
+    transport_mode = serializers.CharField(allow_blank=True)
+    port_of_discharge = serializers.CharField(allow_blank=True)
+    clearance_stage = serializers.CharField()
+    clearance_stage_label = serializers.CharField()
+    ata_date = serializers.DateField(allow_null=True)
+    free_days_allowed = serializers.IntegerField(allow_null=True)
+    free_days_remaining = serializers.IntegerField(allow_null=True)
+    days_overdue = serializers.IntegerField()
+    # Demo money is string-serialized by DRF, so no float ever touches it.
+    daily_demurrage_rate = serializers.DecimalField(
+        max_digits=18, decimal_places=2, allow_null=True
+    )
+    demurrage_amount = serializers.DecimalField(max_digits=18, decimal_places=2, allow_null=True)
+    demurrage_currency = serializers.CharField(allow_null=True, allow_blank=True)
+    missing_document_types = serializers.ListField(child=serializers.CharField())
+    unresolved_findings = serializers.IntegerField()
+    unresolved_mismatches = serializers.IntegerField()
+    has_check = serializers.BooleanField()
+    ready_to_lodge = serializers.BooleanField()
+    urgency = serializers.CharField()
+    urgency_label = serializers.CharField()
+    score = serializers.IntegerField()
+    reasons = serializers.ListField(child=serializers.CharField())
