@@ -247,7 +247,7 @@ export function App() {
 
   // The exception queue is where a clerk's day starts: it is the list of things
   // that are already costing money or blocking a lodgement.
-  const landing = activeSession.authenticated ? "/queue" : "/login";
+  const landing = activeSession.authenticated ? "/inbox" : "/login";
 
   return (
     <RouteBoundary screen="terminal">

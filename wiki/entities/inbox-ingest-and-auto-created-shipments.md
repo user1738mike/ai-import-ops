@@ -121,3 +121,41 @@ screen's header says "N documents" beside "N messages").
 - Polling marks nothing read, so a failed ingest can be retried by the next poll.
 - Draft shipments are never auto-advanced to `verified`; the flag exists to make a
   human look.
+
+## Phase 1 enhancements — the triage workspace
+
+The inbox page is now a three-column triage workspace and the post-login landing
+(`/` → `/inbox`): server-searched, server-filtered and server-paginated message list
+on the left (sender, subject, B/L, invoice, container, importer and shipment reference
+are all searchable; filters are Unprocessed, Needs review, Matched and, for owners and
+admins only, Dismissed), extracted values in the middle with the source document named
+beside each value and a jump to its recorded page, and the react-pdf preview on the
+right with page navigation, zoom, an authorised download and a copyable SHA-256.
+Coordinates are never invented: where extraction recorded none, the evidence list
+navigates to the recorded page and snippet instead.
+
+- **Deferred processing.** Ingestion stores the message and bytes and returns; a Celery
+  task (`apps/inbox/tasks.py`, eager-inline when Celery is disabled in tests) classifies,
+  extracts, matches and triages. Per-attachment and per-message processing status is
+  persisted, failures keep the message visible with a Retry action, and one bad attachment
+  never discards the rest of the packet.
+- **Webhook hardening.** Optional HMAC verification (`X-Inbox-Signature: sha256=<hex>`
+  over the raw body when `INBOX_WEBHOOK_SECRET` is set), total-payload and per-file size
+  limits, per-file scanning behind `scan_attachment` (`INBOX_ATTACHMENT_SCANNER`,
+  fail-closed), unsupported or corrupt PDFs rejected per file with the valid files still
+  ingested, and a duplicate forward answers `200` with the existing message instead of a
+  retry storm.
+- **Matching with receipts.** Candidates carry supporting and conflicting identifiers
+  (a differing B/L or importer is shown, not hidden); the clerk attaches to the suggestion,
+  chooses a different shipment, rejects the suggestion, or creates a draft — with the
+  extracted metadata correctable before creation. Attach and create are both idempotent.
+- **Reclassification with an audit trail.** “Reclassify as…” records the reviewer and the
+  timestamp; a filed document's type is locked, and a second clerk override of the same
+  attachment is refused rather than silently overwriting the first verdict.
+- **Settings.** “Forward Documents to Your Inbox” shows the agency forwarding address,
+  Copy Address and View Setup Instructions; “Connect Email Account Directly” (IMAP host,
+  port, username, password, security mode SSL/STARTTLS/plain) offers Test Connection,
+  Save Connection and Disconnect. The stored password is never serialised and never
+  appears in an error message.
+- **Auto-created badge.** Inbox-created shipments show “Auto-created: Needs Review” in the
+  Control Tower until the shipment passes the verified stage.

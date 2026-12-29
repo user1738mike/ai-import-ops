@@ -62,6 +62,21 @@ MIDDLEWARE = [
 # The domain the inbox forwarding addresses are issued on: inbox+<token>@<domain>.
 INBOX_FORWARD_DOMAIN = env("INBOX_FORWARD_DOMAIN", default="inbox.ai-import-ops.co.ke").strip()
 
+# Optional shared secret a forwarding provider must present as an HMAC
+# signature over the raw webhook body. Empty keeps the tokenised recipient
+# address as the only credential (the default onboarding path needs no provider
+# configuration); set it and unsigned deliveries are refused.
+INBOX_WEBHOOK_SECRET = env("INBOX_WEBHOOK_SECRET", default="").strip()
+
+# Upload bounds for the forwarding webhook, enforced before anything is stored.
+INBOX_MAX_ATTACHMENT_BYTES = env("INBOX_MAX_ATTACHMENT_BYTES", default=25 * 1024 * 1024)
+INBOX_MAX_PAYLOAD_BYTES = env("INBOX_MAX_PAYLOAD_BYTES", default=25 * 1024 * 1024)
+
+# Optional dotted path to an attachment scanner callable
+# ``scanner(content: bytes, filename: str) -> None`` that raises to reject.
+# Empty keeps the built-in PDF-shape check as the only scan.
+INBOX_ATTACHMENT_SCANNER = env("INBOX_ATTACHMENT_SCANNER", default="").strip()
+
 FRONTEND_ORIGIN = env("FRONTEND_ORIGIN", default="").strip()
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOWED_ORIGINS = [FRONTEND_ORIGIN] if FRONTEND_ORIGIN else []
@@ -153,9 +168,15 @@ CLOUDFLARE_API_TOKEN = env("CLOUDFLARE_API_TOKEN", default="")
 CLOUDFLARE_AI_MODEL = env("CLOUDFLARE_AI_MODEL", default="@cf/openai/gpt-oss-120b")
 
 # --- Background tasks / cache --------------------------------------------
-# TODO: wire a Celery app (apps.core) to CELERY_BROKER_URL.
+# The Celery app lives in config/celery.py and is imported by config/__init__.
+# Settings arrive through the CELERY namespace; tests override
+# CELERY_TASK_ALWAYS_EAGER so queued work runs inline.
 CELERY_BROKER_URL = env("CELERY_BROKER_URL", default="redis://localhost:6379/1")
 REDIS_URL = env("REDIS_URL", default="redis://localhost:6379/0")
+CELERY_RESULT_BACKEND = REDIS_URL
+CELERY_ACCEPT_CONTENT = ["json"]
+CELERY_TASK_SERIALIZER = "json"
+CELERY_RESULT_SERIALIZER = "json"
 
 LOGGING = {
     "version": 1,

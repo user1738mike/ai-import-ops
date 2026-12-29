@@ -20,6 +20,10 @@ def record_packet_received(sender, instance: Shipment, created: bool, **kwargs) 
         defaults={
             "actor": getattr(instance, "created_by", None),
             "occurred_at": instance.created_at or timezone.now(),
-            "note": "Packet filed.",
+            "note": (
+                "Created from the inbox and awaiting review."
+                if getattr(instance, "created_from_inbox", False)
+                else "Packet filed."
+            ),
         },
     )

@@ -143,6 +143,11 @@ class InboxSettings(models.Model):
         FORWARD = "forward", "Forwarding address"
         IMAP = "imap", "IMAP mailbox"
 
+    class ImapSecurityMode(models.TextChoices):
+        SSL = "ssl", "SSL/TLS"
+        STARTTLS = "starttls", "STARTTLS"
+        PLAIN = "plain", "Plain (no encryption)"
+
     workspace = models.OneToOneField(
         Workspace,
         on_delete=models.CASCADE,
@@ -154,6 +159,11 @@ class InboxSettings(models.Model):
     forward_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     imap_host = models.CharField(max_length=255, blank=True, default="")
     imap_port = models.PositiveIntegerField(null=True, blank=True)
+    imap_security_mode = models.CharField(
+        max_length=16,
+        choices=ImapSecurityMode.choices,
+        default=ImapSecurityMode.SSL,
+    )
     imap_username = models.CharField(max_length=255, blank=True, default="")
     imap_password = models.CharField(max_length=255, blank=True, default="")
     last_ingested_at = models.DateTimeField(null=True, blank=True)

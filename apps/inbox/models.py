@@ -7,6 +7,7 @@ directly: the matching service owns that decision, and it flags every shipment
 it creates with ``created_from_inbox`` so the register can ask for a review.
 """
 
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
@@ -23,6 +24,30 @@ class InboxStatus(models.TextChoices):
     CLASSIFIED = "classified", "Classified"
     MATCHED = "matched", "Matched"
     DISMISSED = "dismissed", "Dismissed"
+
+
+class InboxProcessingStatus(models.TextChoices):
+    """Where background handling has got to, separately from the clerk's queue.
+
+    ``status`` says whether a human still owes the message a decision;
+    ``processing_status`` says whether the machine has finished reading it.
+    Keeping the two apart means a message can be fully classified and still
+    be waiting for a clerk (`ready` + `classified`), or unread and unfiled
+    (`pending` + `unprocessed`) without either fact hiding the other.
+    """
+
+    PENDING = "pending", "Pending"
+    PROCESSING = "processing", "Processing"
+    READY = "ready", "Ready"
+    FAILED = "failed", "Failed"
+
+
+class InboxAttachmentProcessingStatus(models.TextChoices):
+    PENDING = "pending", "Pending"
+    CLASSIFYING = "classifying", "Classifying"
+    CLASSIFIED = "classified", "Classified"
+    ATTACHED = "attached", "Attached"
+    FAILED = "failed", "Failed"
 
 
 class InboxMessage(models.Model):
@@ -57,6 +82,16 @@ class InboxMessage(models.Model):
         on_delete=models.SET_NULL,
         related_name="inbox_messages",
     )
+    # Background handling is reported separately from the clerk-facing
+    # ``status`` above, and failures keep their reason instead of vanishing
+    # into a log line nobody on the queue screen can see.
+    processing_status = models.CharField(
+        max_length=16,
+        choices=InboxProcessingStatus.choices,
+        default=InboxProcessingStatus.PENDING,
+    )
+    processing_error = models.TextField(blank=True, default="")
+    processed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -115,6 +150,23 @@ class InboxAttachment(models.Model):
         on_delete=models.SET_NULL,
         related_name="inbox_attachments",
     )
+    processing_status = models.CharField(
+        max_length=16,
+        choices=InboxAttachmentProcessingStatus.choices,
+        default=InboxAttachmentProcessingStatus.PENDING,
+    )
+    processing_error = models.TextField(blank=True, default="")
+    # A manual reclassification is a verified decision, not another guess:
+    # who made it and when are part of the record, and a later classifier
+    # pass must not silently overwrite it.
+    reclassified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="inbox_reclassifications",
+    )
+    reclassified_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

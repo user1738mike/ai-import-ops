@@ -143,7 +143,8 @@ def test_the_same_message_id_is_not_stored_twice(workspace_owner):
     assert post_pdf(address=address).status_code == 201
     again = post_pdf(address=address)
 
-    assert again.status_code == 400
+    assert again.status_code == 200
+    assert again.data["duplicate"] is True
     assert InboxMessage.objects.count() == 1
 
 
@@ -181,7 +182,16 @@ def test_the_queue_is_empty_before_anything_arrives(api_client):
 
     assert response.status_code == 200
     assert response.data["results"] == []
-    assert response.data["counts"] == {"unprocessed": 0, "waiting": 0, "attachments": 0}
+    assert response.data["counts"] == {
+        "unprocessed": 0,
+        "waiting": 0,
+        "needs_review": 0,
+        "matched": 0,
+        "dismissed": 0,
+        "attachments": 0,
+        "can_view_dismissed": True,
+    }
+    assert response.data["pagination"]["total"] == 0
 
 
 # --- turning mail into shipments ------------------------------------------
@@ -529,4 +539,288 @@ def test_a_caller_with_no_workspace_sees_an_empty_inbox():
 
     assert response.status_code == 200
     assert response.data["results"] == []
-    assert response.data["counts"] == {"unprocessed": 0, "waiting": 0, "attachments": 0}
+    assert response.data["counts"]["waiting"] == 0
+    assert response.data["counts"]["can_view_dismissed"] is False
+
+
+@pytest.mark.django_db
+def test_list_search_filter_pagination_detail_candidates_and_metadata(api_client, workspace_owner):
+    workspace, user = workspace_owner
+    existing = Shipment.objects.create(
+        reference="SHP-TEST-0142",
+        importer_name="Nairobi Retail Ltd",
+        bill_or_awb_number="MSCU9048210",
+        workspace=workspace,
+        created_by=user,
+    )
+    first = post_pdf(address=forward_address(workspace), message_id="<search-1@example.co.ke>")
+    post_pdf(
+        address=forward_address(workspace),
+        lines=WEAK_LINES,
+        filename="scan.pdf",
+        subject="Other packet",
+        message_id="<search-2@example.co.ke>",
+    )
+
+    searched = api_client.get(reverse("inbox-list"), {"q": "MSCU9048210"})
+    assert [item["id"] for item in searched.data["results"]] == [first.data["id"]]
+
+    needs_review = api_client.get(reverse("inbox-list"), {"status": "needs_review"})
+    assert [item["subject"] for item in needs_review.data["results"]] == ["Other packet"]
+    assert needs_review.data["counts"]["needs_review"] == 1
+
+    page_two = api_client.get(reverse("inbox-list"), {"page": 2, "page_size": 1})
+    assert page_two.data["pagination"]["total"] == 2
+    assert page_two.data["pagination"]["total_pages"] == 2
+    assert page_two.data["pagination"]["previous_page"] == 1
+    assert len(page_two.data["results"]) == 1
+
+    detail = api_client.get(reverse("inbox-message-dismiss", args=[first.data["id"]]))
+    assert detail.status_code == 200
+    assert detail.data["candidate_matches"][0]["shipment_id"] == existing.pk
+    assert any(
+        "MSCU9048210" in item
+        for item in detail.data["candidate_matches"][0]["supporting_identifiers"]
+    )
+    assert detail.data["extracted_metadata"]["importer_name"] == "NAIROBI RETAIL LTD"
+    assert detail.data["extracted_metadata"]["container_numbers"] == ["MSKU9048211"]
+
+
+@pytest.mark.django_db
+def test_dismissed_filter_is_permission_gated(api_client, workspace_owner):
+    workspace, _user = workspace_owner
+    created = post_pdf(address=forward_address(workspace), message_id="<dismiss-1@example.co.ke>")
+    api_client.delete(reverse("inbox-message-dismiss", args=[created.data["id"]]))
+
+    member = get_user_model().objects.create_user(username="inbox-member", password="x")
+    WorkspaceMembership.objects.create(
+        workspace=workspace, user=member, role=WorkspaceMembership.Role.MEMBER
+    )
+    UserProfile.objects.create(
+        user=member, company_name=workspace.name, default_workspace=workspace
+    )
+    member_client = APIClient()
+    member_client.force_authenticate(user=member)
+    assert member_client.get(reverse("inbox-list"), {"status": "dismissed"}).status_code == 403
+
+    owner_view = api_client.get(reverse("inbox-list"), {"status": "dismissed"})
+    assert [item["id"] for item in owner_view.data["results"]] == [created.data["id"]]
+    assert owner_view.data["counts"]["dismissed"] == 1
+    assert owner_view.data["counts"]["can_view_dismissed"] is True
+
+
+@pytest.mark.django_db
+def test_create_shipment_is_idempotent_and_applies_clerk_corrections(api_client, workspace_owner):
+    workspace, _user = workspace_owner
+    created = post_pdf(
+        address=forward_address(workspace),
+        lines=WEAK_LINES,
+        filename="scan.pdf",
+        message_id="<create-1@example.co.ke>",
+    )
+    payload = {
+        "reference": "SHP-TEST-7777",
+        "importer_name": "Corrected Importer Ltd",
+        "bill_or_awb_number": "MSCU1234567",
+        "port_of_loading": "CNSHA",
+        "port_of_discharge": "KEMBA",
+        "ata_date": "2026-03-12",
+    }
+    first = api_client.post(
+        reverse("inbox-create-shipment", args=[created.data["id"]]), payload, format="json"
+    )
+    second = api_client.post(
+        reverse("inbox-create-shipment", args=[created.data["id"]]), payload, format="json"
+    )
+
+    assert first.status_code == 201, first.data
+    assert second.data["shipment"]["id"] == first.data["shipment"]["id"]
+    shipment = Shipment.objects.get(reference="SHP-TEST-7777")
+    assert shipment.importer_name == "Corrected Importer Ltd"
+    assert shipment.bill_or_awb_number == "MSCU1234567"
+    assert shipment.port_of_loading == "CNSHA"
+    assert str(shipment.ata_date) == "2026-03-12"
+    assert shipment.documents.count() == 1
+    assert shipment.clearance_events.get().note.startswith("Created from the inbox")
+
+
+@pytest.mark.django_db
+def test_attach_is_idempotent_per_attachment(api_client, workspace_owner):
+    from apps.documents.models import Document
+
+    workspace, user = workspace_owner
+    shipment = Shipment.objects.create(
+        reference="SHP-TEST-0301",
+        importer_name="Nairobi Retail Ltd",
+        workspace=workspace,
+        created_by=user,
+    )
+    created = post_pdf(address=forward_address(workspace), message_id="<attach-1@example.co.ke>")
+
+    first = api_client.post(
+        reverse("inbox-attach", args=[created.data["id"]]),
+        {"shipment_id": shipment.pk},
+        format="json",
+    )
+    second = api_client.post(
+        reverse("inbox-attach", args=[created.data["id"]]),
+        {"shipment_id": shipment.pk},
+        format="json",
+    )
+
+    assert first.data["documents_attached"] == 1
+    assert second.data["documents_attached"] == 1
+    assert Document.objects.filter(shipment=shipment).count() == 1
+
+
+@pytest.mark.django_db
+def test_reclassify_records_the_clerk_and_refuses_a_second_override(api_client, workspace_owner):
+    workspace, _user = workspace_owner
+    created = post_pdf(
+        address=forward_address(workspace),
+        lines=WEAK_LINES,
+        filename="scan.pdf",
+        message_id="<reclassify-1@example.co.ke>",
+    )
+    attachment_id = created.data["attachments"][0]["id"]
+
+    response = api_client.post(
+        reverse("inbox-attachment-reclassify", args=[attachment_id]),
+        {"document_type": "packing_list"},
+        format="json",
+    )
+    assert response.status_code == 200, response.data
+    assert response.data["attachment"]["reclassified_by"] == "inbox-owner"
+    assert response.data["attachment"]["reclassified_at"] is not None
+
+    again = api_client.post(
+        reverse("inbox-attachment-reclassify", args=[attachment_id]),
+        {"document_type": "commercial_invoice"},
+        format="json",
+    )
+    assert again.status_code == 400
+    assert InboxAttachment.objects.get(pk=attachment_id).document_type == "packing_list"
+
+
+@pytest.mark.django_db
+def test_retry_processes_a_deferred_message(api_client, workspace_owner):
+    from apps.inbox.services.ingest import IncomingFile, create_message
+
+    workspace, _user = workspace_owner
+    message = create_message(
+        workspace=workspace,
+        source="forward",
+        from_email="ops@forwarder.co.ke",
+        subject="Deferred packet",
+        message_id="<deferred-1@example.co.ke>",
+        files=[IncomingFile("bill-of-lading.pdf", build_pdf(BILL_LINES))],
+        classify=False,
+    )
+    assert message.processing_status == "pending"
+
+    response = api_client.post(reverse("inbox-message-retry", args=[message.pk]))
+
+    assert response.status_code == 200, response.data
+    assert response.data["processing_status"] == "ready"
+    assert response.data["attachments"][0]["processing_status"] in {"classified", "attached"}
+
+
+@pytest.mark.django_db
+def test_webhook_preserves_valid_pdfs_when_a_file_is_not_a_pdf(workspace_owner):
+    workspace, _user = workspace_owner
+    response = APIClient().post(
+        reverse("inbox-forward"),
+        {
+            "to": forward_address(workspace),
+            "from_email": "ops@forwarder.co.ke",
+            "subject": "Mixed packet",
+            "message_id": "<mixed-1@example.co.ke>",
+            "files": [
+                SimpleUploadedFile("notes.txt", b"not a pdf", content_type="text/plain"),
+                SimpleUploadedFile(
+                    "bill-of-lading.pdf", build_pdf(BILL_LINES), content_type="application/pdf"
+                ),
+            ],
+        },
+        format="multipart",
+    )
+
+    assert response.status_code == 201, response.data
+    assert len(response.data["attachments"]) == 1
+    assert response.data["rejected_attachments"][0]["filename"] == "notes.txt"
+
+
+@pytest.mark.django_db
+def test_webhook_signature_is_required_when_a_secret_is_configured(workspace_owner, settings):
+    import hashlib
+    import hmac
+
+    from django.test.client import encode_multipart
+
+    settings.INBOX_WEBHOOK_SECRET = "test-webhook-secret"
+    workspace, _user = workspace_owner
+    boundary = "----InboxTestBoundary"
+    body = encode_multipart(
+        boundary,
+        {
+            "to": forward_address(workspace),
+            "from_email": "ops@forwarder.co.ke",
+            "subject": "Signed packet",
+            "message_id": "<signed-1@example.co.ke>",
+            "files": SimpleUploadedFile(
+                "bill-of-lading.pdf", build_pdf(BILL_LINES), content_type="application/pdf"
+            ),
+        },
+    )
+    signature = hmac.new(b"test-webhook-secret", body, hashlib.sha256).hexdigest()
+    client = APIClient()
+    unsigned = client.post(
+        reverse("inbox-forward"),
+        data=body,
+        content_type=f"multipart/form-data; boundary={boundary}",
+    )
+    assert unsigned.status_code == 403
+    assert InboxMessage.objects.count() == 0
+
+    signed = client.post(
+        reverse("inbox-forward"),
+        data=body,
+        content_type=f"multipart/form-data; boundary={boundary}",
+        HTTP_X_INBOX_SIGNATURE=f"sha256={signature}",
+    )
+    assert signed.status_code == 201, signed.data
+    assert InboxMessage.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_imap_test_connection_uses_the_form_without_returning_the_password(api_client, monkeypatch):
+    calls = {}
+
+    def fake_test(host, port, username, password, security_mode):
+        calls.update(host=host, port=port, username=username, password=password, mode=security_mode)
+
+    monkeypatch.setattr("apps.inbox.views.test_imap_connection", fake_test)
+    response = api_client.post(
+        reverse("inbox-settings-test-connection"),
+        {
+            "imap": {
+                "host": "imap.example.co.ke",
+                "port": 993,
+                "security_mode": "ssl",
+                "username": "docs@example.co.ke",
+                "password": "form-password",
+            }
+        },
+        format="json",
+    )
+
+    assert response.status_code == 200, response.data
+    assert calls["password"] == "form-password"
+    assert "form-password" not in str(response.data)
+
+    bad_mode = api_client.patch(
+        reverse("inbox-settings"),
+        {"imap": {"security_mode": "carrier-pigeon"}},
+        format="json",
+    )
+    assert bad_mode.status_code == 400

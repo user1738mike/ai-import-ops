@@ -10,11 +10,21 @@ import { Card } from "../../components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../../components/ui/collapsible";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
-import { getInboxSettings, updateInboxSettings } from "../../lib/api";
+import {
+  getInboxSettings,
+  testInboxSettingsConnection,
+  updateInboxSettings,
+} from "../../lib/api";
 import type { InboxSettings } from "../../lib/types";
 import { formatTimestamp } from "../../lib/utils";
 
-const EMPTY_IMAP = { host: "", port: "", username: "", password: "" };
+const EMPTY_IMAP: {
+  host: string;
+  port: string;
+  security_mode: "ssl" | "starttls" | "plain";
+  username: string;
+  password: string;
+} = { host: "", port: "", security_mode: "ssl", username: "", password: "" };
 
 /**
  * How this workspace receives email.
@@ -32,6 +42,10 @@ export function InboxSettingsCard() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [showInstructions, setShowInstructions] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<string | null>(null);
+  const [testError, setTestError] = useState<string | null>(null);
 
   const load = useCallback(() => {
     const controller = new AbortController();
@@ -42,6 +56,7 @@ export function InboxSettingsCard() {
         setForm({
           host: response.imap.host,
           port: response.imap.port ? String(response.imap.port) : "",
+          security_mode: response.imap.security_mode ?? "ssl",
           username: response.imap.username,
           password: "",
         });
@@ -73,6 +88,7 @@ export function InboxSettingsCard() {
         imap: {
           host: form.host.trim(),
           port: form.port.trim() ? Number(form.port) : null,
+          security_mode: form.security_mode,
           username: form.username.trim(),
           ...(form.password ? { password: form.password } : {}),
         },
@@ -89,15 +105,40 @@ export function InboxSettingsCard() {
     }
   }
 
-  async function switchToForwarding() {
+  async function testConnection() {
+    setTesting(true);
+    setTestError(null);
+    setTestResult(null);
+    try {
+      const response = await testInboxSettingsConnection({
+        imap: {
+          host: form.host.trim(),
+          port: form.port.trim() ? Number(form.port) : null,
+          security_mode: form.security_mode,
+          username: form.username.trim(),
+          ...(form.password ? { password: form.password } : {}),
+        },
+      });
+      setTestResult(response.message);
+    } catch (requestError) {
+      setTestError(
+        requestError instanceof Error ? requestError.message : "Could not test the connection.",
+      );
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function disconnect() {
     setSaving(true);
     setSaveError(null);
     setSaved(false);
     try {
-      setSettings(await updateInboxSettings({ mode: "forward" }));
+      setSettings(await updateInboxSettings({ disconnect: true }));
+      setForm((current) => ({ ...current, password: "" }));
     } catch (requestError) {
       setSaveError(
-        requestError instanceof Error ? requestError.message : "Could not switch to forwarding.",
+        requestError instanceof Error ? requestError.message : "Could not disconnect the mailbox.",
       );
     } finally {
       setSaving(false);
@@ -137,7 +178,10 @@ export function InboxSettingsCard() {
       ) : settings ? (
         <div className="mt-2 space-y-3">
           <div>
-            <p className="text-[12px] text-stone-600">
+            <h3 className="text-[12px] font-semibold text-stone-900">
+              Forward Documents to Your Inbox
+            </h3>
+            <p className="mt-1 text-[12px] text-stone-600">
               Forward a packet — invoices, packing lists, the bill of lading — to this address and
               it lands in the Inbox, classified and matched.
             </p>
@@ -147,6 +191,32 @@ export function InboxSettingsCard() {
               </Mono>
               {settings.forward_address ? (
                 <CopyButton label="forwarding address" value={settings.forward_address} />
+              ) : null}
+            </div>
+            <div className="mt-2">
+              <Button
+                onClick={() => setShowInstructions((value) => !value)}
+                size="xs"
+                variant="outline"
+              >
+                View Setup Instructions
+              </Button>
+              {showInstructions ? (
+                <ol className="mt-2 list-decimal space-y-1 pl-5 text-[11px] leading-[1.5] text-stone-600">
+                  <li>Copy this workspace&apos;s forwarding address above.</li>
+                  <li>
+                    In your mail client, create a rule or forwarding filter that forwards
+                    messages with packet PDFs to this address.
+                  </li>
+                  <li>
+                    Send one packet with the PDFs attached. It appears in the Inbox for
+                    classification and shipment matching.
+                  </li>
+                  <li>
+                    The sender address alone does not authorise anything — forwarded mail is
+                    always reviewed before it is filed.
+                  </li>
+                </ol>
               ) : null}
             </div>
             <p className="mt-1 text-[11px] text-stone-400">
@@ -164,7 +234,7 @@ export function InboxSettingsCard() {
                   aria-hidden="true"
                   className={open ? "rotate-180 transition-transform" : "transition-transform"}
                 />
-                Advanced: connect IMAP directly
+                Connect Email Account Directly
               </Button>
             </CollapsibleTrigger>
             <CollapsibleContent>
@@ -183,7 +253,17 @@ export function InboxSettingsCard() {
                 ) : null}
                 {saved ? (
                   <p className="text-[11px] font-medium text-emerald-700" role="status">
-                    Mailbox saved. The next poll reads unread messages.
+                    Connection saved. The next poll reads unread messages.
+                  </p>
+                ) : null}
+                {testError ? (
+                  <Alert title="Connection test failed" tone="error">
+                    {testError}
+                  </Alert>
+                ) : null}
+                {testResult ? (
+                  <p className="text-[11px] font-medium text-emerald-700" role="status">
+                    {testResult}
                   </p>
                 ) : null}
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -207,6 +287,24 @@ export function InboxSettingsCard() {
                       placeholder="993"
                       value={form.port}
                     />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="imap-security-mode">Security mode</Label>
+                    <select
+                      className="block h-8 w-full rounded-md border border-stone-300 bg-white px-2 text-[12px] text-stone-900"
+                      id="imap-security-mode"
+                      onChange={(event) =>
+                        setForm({
+                          ...form,
+                          security_mode: event.currentTarget.value as "ssl" | "starttls" | "plain",
+                        })
+                      }
+                      value={form.security_mode}
+                    >
+                      <option value="ssl">SSL/TLS</option>
+                      <option value="starttls">STARTTLS</option>
+                      <option value="plain">Plain (no encryption)</option>
+                    </select>
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor="imap-username">Username</Label>
@@ -234,7 +332,22 @@ export function InboxSettingsCard() {
                     />
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    disabled={testing}
+                    onClick={() => void testConnection()}
+                    size="small"
+                    variant="outline"
+                  >
+                    {testing ? (
+                      <>
+                        <Loader2 aria-hidden="true" className="animate-spin" />
+                        Testing…
+                      </>
+                    ) : (
+                      "Test Connection"
+                    )}
+                  </Button>
                   <Button disabled={saving} onClick={() => void save()} size="small">
                     {saving ? (
                       <>
@@ -244,18 +357,18 @@ export function InboxSettingsCard() {
                     ) : (
                       <>
                         <Save aria-hidden="true" />
-                        Save mailbox
+                        Save Connection
                       </>
                     )}
                   </Button>
-                  {settings.mode === "imap" ? (
+                  {settings.mode === "imap" || settings.imap_configured ? (
                     <Button
                       disabled={saving}
-                      onClick={() => void switchToForwarding()}
+                      onClick={() => void disconnect()}
                       size="small"
                       variant="outline"
                     >
-                      Use forwarding only
+                      Disconnect
                     </Button>
                   ) : null}
                   <Mono className="text-[10px] text-stone-500">

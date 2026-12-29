@@ -44,6 +44,10 @@ IMPORTER_PATTERN = re.compile(
     r"(?:CONSIGNEE|IMPORTER|BUYER)\s*(?:NAME)?\s*:\s*([A-Za-z][A-Za-z0-9 &.,'()/-]{2,60})",
     re.IGNORECASE,
 )
+SUPPLIER_PATTERN = re.compile(
+    r"(?:SUPPLIER|SHIPPER|EXPORTER)\s*(?:NAME)?\s*:\s*([A-Za-z][A-Za-z0-9 &.,'()/-]{2,60})",
+    re.IGNORECASE,
+)
 POL_PATTERN = re.compile(
     r"PORT\s+OF\s+LOADING\s*:\s*([A-Za-z]{3,20})",
     re.IGNORECASE,
@@ -57,6 +61,11 @@ ATA_PATTERN = re.compile(
     r"(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})",
     re.IGNORECASE,
 )
+ETA_PATTERN = re.compile(
+    r"\b(?:ETA|ESTIMATED\s+ARRIVAL(?:\s+DATE)?)\b\s*[: ]?\s*"
+    r"(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -67,9 +76,11 @@ class Signals:
     containers: tuple[str, ...] = ()
     invoice_numbers: tuple[str, ...] = ()
     importer_name: str = ""
+    supplier_name: str = ""
     port_of_loading: str = ""
     port_of_discharge: str = ""
     ata_date: str = ""
+    eta_date: str = ""
 
     @property
     def is_empty(self) -> bool:
@@ -85,12 +96,20 @@ class Signals:
 
 @dataclass(frozen=True)
 class MatchCandidate:
-    """One shipment that might own the attachment, and why."""
+    """One shipment that might own the attachment, and why.
+
+    ``supporting_identifiers`` are the packet identifiers that point at this
+    shipment; ``conflicting_identifiers`` are the ones that point away. Both
+    travel with the candidate because a suggestion a clerk cannot inspect is
+    only a guess with a reference number.
+    """
 
     shipment: Shipment
     confidence: float
     reason: str
     basis: str
+    supporting_identifiers: tuple[str, ...] = ()
+    conflicting_identifiers: tuple[str, ...] = ()
 
     @property
     def label(self) -> str:
@@ -139,17 +158,26 @@ def extract_signals(text: str) -> Signals:
         if len(name) > 2:
             importer = name
             break
+    supplier = ""
+    for match in SUPPLIER_PATTERN.finditer(text):
+        name = match.group(1).strip(" .,;:")
+        if len(name) > 2:
+            supplier = name
+            break
     pol = POL_PATTERN.search(text)
     pod = POD_PATTERN.search(text)
     ata = ATA_PATTERN.search(text)
+    eta = ETA_PATTERN.search(text)
     return Signals(
         bill_or_awb=bill,
         containers=containers,
         invoice_numbers=invoices,
         importer_name=importer,
+        supplier_name=supplier,
         port_of_loading=pol.group(1).strip() if pol else "",
         port_of_discharge=pod.group(1).strip() if pod else "",
         ata_date=ata.group(1).strip() if ata else "",
+        eta_date=eta.group(1).strip() if eta else "",
     )
 
 
@@ -178,14 +206,53 @@ def _extracted_values(run: ExtractionRun) -> set[str]:
     return values
 
 
+def _normalise_name(value: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^A-Z0-9 ]", " ", str(value).upper())).strip()
+
+
 def suggest_shipments(signals: Signals, queryset) -> list[MatchCandidate]:
-    """Rank the shipments that could own these documents."""
+    """Rank the shipments that could own these documents.
+
+    Every identifier that points at a shipment is kept on the candidate, and
+    the identifiers that point away from it are named as conflicts. The
+    strongest single identifier still sets the confidence and the headline
+    reason — a B/L match is not diluted by also matching the importer — but
+    the clerk sees the whole evidence, including the awkward parts.
+    """
     candidates: dict[int, MatchCandidate] = {}
 
-    def offer(shipment: Shipment, confidence: float, reason: str, basis: str) -> None:
+    def offer(
+        shipment: Shipment,
+        confidence: float,
+        reason: str,
+        basis: str,
+        supporting: str = "",
+    ) -> None:
         existing = candidates.get(shipment.pk)
+        supporting_now = existing.supporting_identifiers if existing else ()
+        if supporting and supporting not in supporting_now:
+            supporting_now = (*supporting_now, supporting)
         if existing is None or confidence > existing.confidence:
-            candidates[shipment.pk] = MatchCandidate(shipment, confidence, reason, basis)
+            candidates[shipment.pk] = MatchCandidate(
+                shipment,
+                confidence,
+                reason,
+                basis,
+                supporting_identifiers=supporting_now,
+                conflicting_identifiers=existing.conflicting_identifiers if existing else (),
+            )
+        elif supporting_now != supporting_identifiers(existing):
+            candidates[shipment.pk] = MatchCandidate(
+                shipment,
+                existing.confidence,
+                existing.reason,
+                existing.basis,
+                supporting_identifiers=supporting_now,
+                conflicting_identifiers=existing.conflicting_identifiers,
+            )
+
+    def supporting_identifiers(candidate: MatchCandidate | None) -> tuple[str, ...]:
+        return candidate.supporting_identifiers if candidate else ()
 
     bill = normalise(signals.bill_or_awb)
     if bill:
@@ -196,6 +263,7 @@ def suggest_shipments(signals: Signals, queryset) -> list[MatchCandidate]:
                     0.95,
                     f"B/L {signals.bill_or_awb} matches",
                     "bill_of_lading",
+                    supporting=f"B/L {signals.bill_or_awb}",
                 )
 
     identifiers = {value for value in (normalise(v) for v in signals.containers) if value}
@@ -208,31 +276,63 @@ def suggest_shipments(signals: Signals, queryset) -> list[MatchCandidate]:
         )
         seen: set[tuple[int, str]] = set()
         for run in runs:
-            hit = identifiers & _extracted_values(run)
-            if not hit:
+            hits = identifiers & _extracted_values(run)
+            if not hits:
                 continue
             shipment = run.document.shipment
-            key = (shipment.pk, sorted(hit)[0])
-            if key in seen:
-                continue
-            seen.add(key)
-            value = sorted(hit)[0]
-            is_container = any(normalise(c) == value for c in signals.containers)
-            offer(
-                shipment,
-                0.9 if is_container else 0.85,
-                f"{'Container' if is_container else 'Invoice'} {value} matches",
-                "container" if is_container else "invoice",
-            )
+            for value in sorted(hits):
+                key = (shipment.pk, value)
+                if key in seen:
+                    continue
+                seen.add(key)
+                is_container = any(normalise(c) == value for c in signals.containers)
+                offer(
+                    shipment,
+                    0.9 if is_container else 0.85,
+                    f"{'Container' if is_container else 'Invoice'} {value} matches",
+                    "container" if is_container else "invoice",
+                    supporting=f"{'Container' if is_container else 'Invoice'} {value}",
+                )
 
     importer = signals.importer_name.strip()
     if len(importer) > 3:
         for shipment in queryset.filter(importer_name__icontains=importer):
-            offer(shipment, 0.6, f"Importer {importer} matches", "importer")
+            offer(
+                shipment,
+                0.6,
+                f"Importer {importer} matches",
+                "importer",
+                supporting=f"Importer {importer}",
+            )
 
-    return sorted(
-        candidates.values(), key=lambda candidate: (-candidate.confidence, candidate.shipment.pk)
-    )
+    ranked: list[MatchCandidate] = []
+    for candidate in candidates.values():
+        shipment = candidate.shipment
+        conflicts: list[str] = []
+        if bill and shipment.bill_or_awb_number and normalise(shipment.bill_or_awb_number) != bill:
+            conflicts.append(
+                f"B/L on the packet ({signals.bill_or_awb}) differs from "
+                f"{shipment.reference} ({shipment.bill_or_awb_number})"
+            )
+        if importer and shipment.importer_name:
+            packet_name = _normalise_name(importer)
+            shipment_name = _normalise_name(shipment.importer_name)
+            if packet_name not in shipment_name and shipment_name not in packet_name:
+                conflicts.append(
+                    f"Importer on the packet ({importer}) differs from "
+                    f"{shipment.reference} ({shipment.importer_name})"
+                )
+        ranked.append(
+            MatchCandidate(
+                shipment,
+                candidate.confidence,
+                candidate.reason,
+                candidate.basis,
+                supporting_identifiers=candidate.supporting_identifiers,
+                conflicting_identifiers=tuple(conflicts),
+            )
+        )
+    return sorted(ranked, key=lambda candidate: (-candidate.confidence, candidate.shipment.pk))
 
 
 def best_match(signals: Signals, queryset) -> MatchCandidate | None:

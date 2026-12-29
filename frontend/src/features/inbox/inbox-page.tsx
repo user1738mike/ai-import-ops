@@ -1,6 +1,21 @@
-import { Check, ChevronDown, FileText, Inbox, Loader2, Mail, RefreshCw, ShieldAlert, Trash2 } from "lucide-react";
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import {
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  FileText,
+  Inbox,
+  Loader2,
+  Mail,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  Trash2,
+  X,
+} from "lucide-react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { CopyButton } from "../../components/data/copy-button";
 import { Mono } from "../../components/data/mono";
@@ -18,15 +33,24 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu";
+import { Input } from "../../components/ui/input";
+import { Label } from "../../components/ui/label";
 import { useRegisterPageMeta } from "../../components/layout/page-meta";
 import {
   attachInboxMessage,
   createShipmentFromInbox,
   dismissInboxMessage,
+  getShipmentPage,
   reclassifyInboxAttachment,
+  retryInboxMessage,
 } from "../../lib/api";
-import { useInbox } from "../../lib/inbox-store";
-import type { DocumentType, InboxAttachment, InboxMessage } from "../../lib/types";
+import { useInbox, type InboxStatusFilter } from "../../lib/inbox-store";
+import type {
+  DocumentType,
+  InboxAttachment,
+  InboxMessage,
+  InboxSuggestedMatch,
+} from "../../lib/types";
 import { documentTypeLabel, formatTimestamp } from "../../lib/utils";
 
 const SourcePdf = lazy(() =>
@@ -45,6 +69,14 @@ const DOCUMENT_TYPES: DocumentType[] = [
   "freight_invoice",
 ];
 
+const FILTERS: { value: InboxStatusFilter; label: string }[] = [
+  { value: "waiting", label: "Waiting" },
+  { value: "unprocessed", label: "Unprocessed" },
+  { value: "needs_review", label: "Needs review" },
+  { value: "matched", label: "Matched" },
+  { value: "dismissed", label: "Dismissed" },
+];
+
 /** Green above 0.8, amber to 0.5, red below — null is "not classified", not 0. */
 export function confidenceBadge(confidence: number | null): { tone: PillTone; label: string } {
   if (confidence === null) return { tone: "neutral", label: "Not classified" };
@@ -60,18 +92,56 @@ function formatBytes(size: number): string {
   return `${size} B`;
 }
 
+interface ShipmentOption {
+  id: number;
+  reference: string;
+  importer_name: string;
+  bill_or_awb_number: string;
+}
+
 /**
  * The inbox: mail on the left, what it looks like it belongs to in the middle,
- * and the document itself on the right. Nothing here writes a shipment without
- * a clerk pressing something, and nothing renders a control the API cannot serve.
+ * and the document itself on the right. Search, filters and paging are the
+ * server's job — this screen holds one page at a time. Nothing here writes a
+ * shipment without a clerk pressing something, and nothing renders a control
+ * the API cannot serve.
  */
 export function InboxPage() {
   const navigate = useNavigate();
-  const { messages, counts, loading, error, refresh } = useInbox();
-  const [selectedMessageId, setSelectedMessageId] = useState<number | null>(null);
-  const [selectedAttachmentId, setSelectedAttachmentId] = useState<number | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { messages, counts, pagination, query, setQuery, loading, error, refresh } = useInbox();
+  const [selectedMessageId, setSelectedMessageId] = useState<number | null>(() => {
+    const value = Number(searchParams.get("message"));
+    return Number.isInteger(value) && value > 0 ? value : null;
+  });
+  const [selectedAttachmentId, setSelectedAttachmentId] = useState<number | null>(() => {
+    const value = Number(searchParams.get("attachment"));
+    return Number.isInteger(value) && value > 0 ? value : null;
+  });
+  const [includedIds, setIncludedIds] = useState<number[]>([]);
   const [pending, setPending] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [searchText, setSearchText] = useState(query.q);
+  const sentSearch = useRef(query.q);
+  const [rejectedShipmentId, setRejectedShipmentId] = useState<number | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [shipmentSearch, setShipmentSearch] = useState("");
+  const [shipmentOptions, setShipmentOptions] = useState<ShipmentOption[]>([]);
+  const [metadataForm, setMetadataForm] = useState({
+    reference: "",
+    importer_name: "",
+    bill_or_awb_number: "",
+    port_of_loading: "",
+    port_of_discharge: "",
+    ata_date: "",
+  });
+  const [previewPage, setPreviewPage] = useState(1);
+  const [previewScale, setPreviewScale] = useState(1);
+  const [previewPages, setPreviewPages] = useState<number | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [viewerKey, setViewerKey] = useState(0);
+  const [selectedEvidence, setSelectedEvidence] = useState<string | null>(null);
 
   useRegisterPageMeta({ reference: "Inbox" });
 
@@ -88,15 +158,84 @@ export function InboxPage() {
     return chosen ?? selectedMessage.attachments[0] ?? null;
   }, [selectedAttachmentId, selectedMessage]);
 
+  function selectMessage(message: InboxMessage, attachmentId?: number | null) {
+    setSelectedMessageId(message.id);
+    setSelectedAttachmentId(attachmentId ?? message.attachments[0]?.id ?? null);
+    const next = new URLSearchParams(searchParams);
+    next.set("message", String(message.id));
+    const attachment = attachmentId ?? message.attachments[0]?.id;
+    if (attachment) next.set("attachment", String(attachment));
+    else next.delete("attachment");
+    setSearchParams(next, { replace: true });
+  }
+
+  // A new packet starts with every attachment included and the inferred
+  // metadata the pages stated; edits survive refreshes of the same packet.
   useEffect(() => {
     setActionError(null);
+    setActionNotice(null);
+    setRejectedShipmentId(null);
+    setPickerOpen(false);
+    setIncludedIds(selectedMessage?.attachments.map((attachment) => attachment.id) ?? []);
+    const metadata = selectedMessage?.extracted_metadata;
+    setMetadataForm({
+      reference: "",
+      importer_name: metadata?.importer_name ?? "",
+      bill_or_awb_number: metadata?.bill_or_awb_number ?? "",
+      port_of_loading: metadata?.port_of_loading ?? "",
+      port_of_discharge: metadata?.port_of_discharge ?? "",
+      ata_date: metadata?.ata_date ?? "",
+    });
+    // Keyed by message id on purpose: refreshing the same packet must not
+    // clobber corrections already typed into the form.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedMessage?.id]);
 
-  async function run(action: () => Promise<void>) {
+  useEffect(() => {
+    setPreviewPage(1);
+    setPreviewScale(1);
+    setPreviewPages(null);
+    setPreviewError(null);
+    setSelectedEvidence(null);
+  }, [selectedAttachment?.id]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const value = searchText.trim();
+      if (value !== sentSearch.current) {
+        sentSearch.current = value;
+        setQuery({ q: value });
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchText, setQuery]);
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const timer = window.setTimeout(() => {
+      getShipmentPage({ search: shipmentSearch, page: 1, page_size: 10 })
+        .then((response) =>
+          setShipmentOptions(
+            response.results.map((shipment) => ({
+              id: shipment.id,
+              reference: shipment.reference,
+              importer_name: shipment.importer_name,
+              bill_or_awb_number: shipment.bill_or_awb_number,
+            })),
+          ),
+        )
+        .catch(() => setShipmentOptions([]));
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [pickerOpen, shipmentSearch]);
+
+  async function run(action: () => Promise<void>, notice?: string) {
     setPending(true);
     setActionError(null);
+    setActionNotice(null);
     try {
       await action();
+      if (notice) setActionNotice(notice);
     } catch (requestError) {
       setActionError(
         requestError instanceof Error ? requestError.message : "The inbox action failed.",
@@ -108,7 +247,15 @@ export function InboxPage() {
 
   async function createShipment(message: InboxMessage) {
     await run(async () => {
-      const response = await createShipmentFromInbox(message.id);
+      const response = await createShipmentFromInbox(message.id, {
+        attachment_ids: includedIds,
+        reference: metadataForm.reference.trim() || undefined,
+        importer_name: metadataForm.importer_name.trim(),
+        bill_or_awb_number: metadataForm.bill_or_awb_number.trim(),
+        port_of_loading: metadataForm.port_of_loading.trim().toUpperCase(),
+        port_of_discharge: metadataForm.port_of_discharge.trim().toUpperCase(),
+        ata_date: metadataForm.ata_date || undefined,
+      });
       refresh();
       navigate(`/shipments/${response.shipment.id}/verify`);
     });
@@ -116,7 +263,10 @@ export function InboxPage() {
 
   async function attach(message: InboxMessage, shipmentId: number) {
     await run(async () => {
-      await attachInboxMessage(message.id, { shipment_id: shipmentId });
+      await attachInboxMessage(message.id, {
+        shipment_id: shipmentId,
+        attachment_ids: includedIds,
+      });
       refresh();
       navigate(`/shipments/${shipmentId}/verify`);
     });
@@ -127,20 +277,79 @@ export function InboxPage() {
       await dismissInboxMessage(message.id);
       setSelectedMessageId(null);
       setSelectedAttachmentId(null);
+      const next = new URLSearchParams(searchParams);
+      next.delete("message");
+      next.delete("attachment");
+      setSearchParams(next, { replace: true });
       refresh();
     });
   }
 
   async function reclassify(attachment: InboxAttachment, documentType: DocumentType) {
-    await run(async () => {
-      await reclassifyInboxAttachment(attachment.id, documentType);
-      refresh();
-    });
+    await run(
+      async () => {
+        await reclassifyInboxAttachment(attachment.id, documentType);
+        refresh();
+      },
+      `${attachment.filename} reclassified as ${documentTypeLabel(documentType)}.`,
+    );
   }
 
-  // Documents sitting in messages that are still waiting, not a guess at how
-  // many are unclassified — the server counts attachments, so the label says so.
+  async function retry(message: InboxMessage) {
+    await run(
+      async () => {
+        await retryInboxMessage(message.id);
+        refresh();
+      },
+      "Processing restarted for this message.",
+    );
+  }
+
+  function toggleIncluded(attachmentId: number, included: boolean) {
+    setIncludedIds((current) =>
+      included
+        ? [...new Set([...current, attachmentId])]
+        : current.filter((id) => id !== attachmentId),
+    );
+  }
+
   const waitingDocuments = counts.attachments;
+  const candidates = useMemo<InboxSuggestedMatch[]>(() => {
+    if (!selectedMessage) return [];
+    const list =
+      selectedMessage.candidate_matches ??
+      (selectedMessage.suggested_match ? [selectedMessage.suggested_match] : []);
+    return list.filter((candidate) => candidate.shipment_id !== rejectedShipmentId);
+  }, [selectedMessage, rejectedShipmentId]);
+  const suggested = candidates[0] ?? null;
+  const metadata = selectedMessage?.extracted_metadata;
+
+  function metadataRows(): { label: string; value: string; sourceId: number | null }[] {
+    if (!metadata) return [];
+    const rows: { label: string; value: string; sourceId: number | null }[] = [];
+    const add = (label: string, value: string, sourceKey: string) => {
+      if (value) rows.push({ label, value, sourceId: metadata.sources[sourceKey] ?? null });
+    };
+    add("Importer", metadata.importer_name, "importer_name");
+    add("Supplier", metadata.supplier_name, "supplier_name");
+    add("B/L number", metadata.bill_or_awb_number, "bill_or_awb_number");
+    for (const container of metadata.container_numbers) {
+      add("Container", container, `container:${container}`);
+    }
+    for (const invoice of metadata.invoice_numbers) {
+      add("Invoice", invoice, `invoice:${invoice}`);
+    }
+    add("POL", metadata.port_of_loading, "port_of_loading");
+    add("POD", metadata.port_of_discharge, "port_of_discharge");
+    add("ETA", metadata.eta_date, "eta_date");
+    add("ATA", metadata.ata_date, "ata_date");
+    return rows;
+  }
+
+  const filtersToShow = FILTERS.filter(
+    (filter) => filter.value !== "dismissed" || counts.can_view_dismissed,
+  );
+  const isFiltered = query.q.trim() !== "" || query.status !== "waiting";
 
   return (
     <div className="flex min-h-0 w-full flex-1 flex-col">
@@ -157,8 +366,9 @@ export function InboxPage() {
         </div>
         <div className="flex items-center gap-2">
           <Mono className="text-[11px] tabular-nums text-stone-500">
-            {counts.waiting} message{counts.waiting === 1 ? "" : "s"} · {waitingDocuments}{" "}
-            document{waitingDocuments === 1 ? "" : "s"}
+            {loading && !messages.length ? "…" : counts.waiting} message
+            {counts.waiting === 1 ? "" : "s"} · {waitingDocuments} document
+            {waitingDocuments === 1 ? "" : "s"}
           </Mono>
           <Button disabled={loading} onClick={refresh} size="small" variant="outline">
             <RefreshCw aria-hidden="true" className={loading ? "animate-spin" : undefined} />
@@ -174,6 +384,13 @@ export function InboxPage() {
           </Alert>
         </div>
       ) : null}
+      {actionNotice ? (
+        <div className="px-4 pb-2">
+          <Alert title="Done" tone="success">
+            {actionNotice}
+          </Alert>
+        </div>
+      ) : null}
 
       {loading && !messages.length ? (
         <Card className="m-3">
@@ -181,21 +398,53 @@ export function InboxPage() {
         </Card>
       ) : error && !messages.length ? (
         <div className="px-3">
-          <ErrorState
-            message={error}
-            onRetry={refresh}
-            title="Inbox unavailable"
-          />
+          <ErrorState message={error} onRetry={refresh} title="Inbox unavailable" />
         </div>
       ) : !messages.length ? (
-        <EmptyState
-          description="Forward a packet to this workspace's inbox address, or connect a mailbox in Settings. New documents land here with a suggested shipment."
-          title="All caught up — 0 unassigned documents."
-        />
+        isFiltered ? (
+          <EmptyState
+            description="Nothing matches this search and filter. Clear the search or choose a different filter."
+            title="No messages match"
+          />
+        ) : (
+          <EmptyState
+            description="No unassigned documents need your attention."
+            title="All caught up"
+          />
+        )
       ) : (
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 px-3 pb-3 xl:grid-cols-[minmax(300px,360px)_minmax(260px,320px)_minmax(320px,1fr)]">
-          <section aria-label="Unassigned messages" className="min-h-0 overflow-y-auto">
-            <ul className="space-y-2">
+          <section aria-label="Unassigned messages" className="flex min-h-0 flex-col gap-2">
+            <div className="space-y-2">
+              <div className="relative">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-stone-400"
+                />
+                <Input
+                  aria-label="Search inbox"
+                  className="pl-8"
+                  onChange={(event) => setSearchText(event.currentTarget.value)}
+                  placeholder="Sender, subject, B/L, reference, importer…"
+                  value={searchText}
+                />
+              </div>
+              <div aria-label="Inbox filters" className="flex flex-wrap gap-1" role="group">
+                {filtersToShow.map((filter) => (
+                  <Button
+                    aria-pressed={query.status === filter.value}
+                    key={filter.value}
+                    onClick={() => setQuery({ status: filter.value })}
+                    size="xs"
+                    variant={query.status === filter.value ? "primary" : "outline"}
+                  >
+                    {filter.label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto">
               {messages.map((message) => {
                 const active = selectedMessage?.id === message.id;
                 return (
@@ -209,10 +458,7 @@ export function InboxPage() {
                       <div className="flex items-start justify-between gap-2">
                         <button
                           className="min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2"
-                          onClick={() => {
-                            setSelectedMessageId(message.id);
-                            setSelectedAttachmentId(message.attachments[0]?.id ?? null);
-                          }}
+                          onClick={() => selectMessage(message)}
                           type="button"
                         >
                           <span className="block truncate text-[13px] font-semibold text-stone-900">
@@ -220,7 +466,9 @@ export function InboxPage() {
                           </span>
                           <span className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-stone-500">
                             <Mail aria-hidden="true" className="size-3 shrink-0" />
-                            <span className="truncate font-mono">{message.from_email || "unknown sender"}</span>
+                            <span className="truncate font-mono">
+                              {message.from_email || "unknown sender"}
+                            </span>
                             <span aria-hidden="true">·</span>
                             <span className="shrink-0 tabular-nums">
                               {formatTimestamp(message.received_at)}
@@ -238,10 +486,33 @@ export function InboxPage() {
                         </Button>
                       </div>
 
+                      {message.processing_status === "failed" ? (
+                        <div className="mt-2 flex items-center justify-between gap-2">
+                          <span className="min-w-0 truncate text-[11px] text-red-700">
+                            Processing failed
+                            {message.processing_error ? ` — ${message.processing_error}` : ""}
+                          </span>
+                          <Button
+                            disabled={pending}
+                            onClick={() => void retry(message)}
+                            size="xs"
+                            variant="outline"
+                          >
+                            Retry
+                          </Button>
+                        </div>
+                      ) : message.processing_status === "pending" ? (
+                        <p className="mt-2 text-[11px] text-stone-500">Processing queued…</p>
+                      ) : null}
+
                       <ul className="mt-2 space-y-1">
                         {message.attachments.map((attachment) => {
                           const badge = confidenceBadge(attachment.classification_confidence);
                           const chosen = selectedAttachment?.id === attachment.id;
+                          const canReclassify =
+                            !attachment.reclassified_by &&
+                            (attachment.classification_confidence === null ||
+                              attachment.classification_confidence < 0.8);
                           return (
                             <li
                               className={[
@@ -252,27 +523,36 @@ export function InboxPage() {
                               ].join(" ")}
                               key={attachment.id}
                             >
+                              <input
+                                aria-label={`Include ${attachment.filename}`}
+                                checked={includedIds.includes(attachment.id)}
+                                className="size-3.5 shrink-0 accent-indigo-600"
+                                onChange={(event) =>
+                                  toggleIncluded(attachment.id, event.currentTarget.checked)
+                                }
+                                type="checkbox"
+                              />
                               <button
                                 className="flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-                                onClick={() => {
-                                  setSelectedMessageId(message.id);
-                                  setSelectedAttachmentId(attachment.id);
-                                }}
+                                onClick={() => selectMessage(message, attachment.id)}
                                 type="button"
                               >
-                                <FileText aria-hidden="true" className="size-3.5 shrink-0 text-stone-400" />
+                                <FileText
+                                  aria-hidden="true"
+                                  className="size-3.5 shrink-0 text-stone-400"
+                                />
                                 <span className="min-w-0 flex-1">
                                   <span className="block truncate text-[11px] font-medium text-stone-800">
                                     {attachment.filename}
                                   </span>
                                   <span className="block truncate font-mono text-[10px] tabular-nums text-stone-500">
-                                    {attachment.document_type_label} · {formatBytes(attachment.file_size)}
+                                    {attachment.document_type_label} ·{" "}
+                                    {formatBytes(attachment.file_size)}
                                   </span>
                                 </span>
                               </button>
                               <StatusPill tone={badge.tone}>{badge.label}</StatusPill>
-                              {attachment.classification_confidence === null ||
-                              attachment.classification_confidence < 0.8 ? (
+                              {canReclassify ? (
                                 <DropdownMenu>
                                   <DropdownMenuTrigger asChild>
                                     <Button
@@ -303,6 +583,8 @@ export function InboxPage() {
                                     ))}
                                   </DropdownMenuContent>
                                 </DropdownMenu>
+                              ) : attachment.reclassified_by ? (
+                                <StatusPill tone="indigo">Verified type</StatusPill>
                               ) : null}
                             </li>
                           );
@@ -313,93 +595,374 @@ export function InboxPage() {
                 );
               })}
             </ul>
+
+            <div className="flex items-center justify-between gap-2">
+              <Button
+                disabled={!pagination.has_previous || loading}
+                onClick={() =>
+                  pagination.previous_page && setQuery({ page: pagination.previous_page })
+                }
+                size="small"
+                variant="outline"
+              >
+                <ChevronLeft aria-hidden="true" />
+                Previous
+              </Button>
+              <span className="text-[11px] tabular-nums text-stone-500">
+                Page {pagination.page} of {pagination.total_pages}
+              </span>
+              <Button
+                disabled={!pagination.has_next || loading}
+                onClick={() => pagination.next_page && setQuery({ page: pagination.next_page })}
+                size="small"
+                variant="outline"
+              >
+                Next
+                <ChevronRight aria-hidden="true" />
+              </Button>
+            </div>
           </section>
 
-          <section aria-label="Suggested shipment" className="min-h-0 overflow-y-auto">
+          <section aria-label="Suggested shipment" className="min-h-0 space-y-2 overflow-y-auto">
             {selectedMessage ? (
-              <Card className="p-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-                  Suggested shipment
-                </p>
-                {selectedMessage.suggested_match ? (
-                  <>
-                    <p className="mt-1.5 text-[13px] font-semibold text-stone-900">
-                      {selectedMessage.suggested_match.label}
+              <>
+                <Card className="p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                      Extracted from documents
                     </p>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                      <StatusPill tone={confidenceBadge(selectedMessage.suggested_match.confidence).tone}>
-                        {confidenceBadge(selectedMessage.suggested_match.confidence).label} confidence
-                      </StatusPill>
-                      <span className="font-mono text-[10px] uppercase tracking-wide text-stone-500">
-                        {selectedMessage.suggested_match.basis.replaceAll("_", " ")}
-                      </span>
-                    </div>
+                    <StatusPill tone="neutral">Not yet verified</StatusPill>
+                  </div>
+                  {metadataRows().length ? (
+                    <dl className="mt-2 space-y-1 text-[12px]">
+                      {metadataRows().map((row) => (
+                        <div className="flex items-baseline justify-between gap-2" key={row.label + row.value}>
+                          <dt className="shrink-0 text-stone-500">{row.label}</dt>
+                          <dd className="min-w-0 text-right">
+                            {row.sourceId && selectedMessage ? (
+                              <button
+                                className="font-mono font-medium text-indigo-700 hover:underline"
+                                onClick={() => {
+                                  selectMessage(selectedMessage, row.sourceId);
+                                  setPreviewPage(1);
+                                }}
+                                type="button"
+                              >
+                                {row.value}
+                              </button>
+                            ) : (
+                              <span className="font-mono font-medium text-stone-800">
+                                {row.value}
+                              </span>
+                            )}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  ) : (
                     <p className="mt-1.5 text-[12px] text-stone-600">
-                      {selectedMessage.suggested_match.importer_name}
+                      No shipment identifiers were read from these pages yet.
                     </p>
-                    <div className="mt-2 flex flex-col gap-1.5">
+                  )}
+                </Card>
+
+                <Card className="p-3">
+                  {suggested ? (
+                    <>
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                        Suggested shipment match
+                      </p>
+                      <p className="mt-1.5 text-[13px] font-semibold text-stone-900">
+                        {suggested.reference}
+                      </p>
+                      <p className="text-[12px] text-stone-600">{suggested.importer_name}</p>
+                      <p className="mt-1 text-[12px] text-stone-600">{suggested.reason}</p>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <StatusPill
+                          tone={confidenceBadge(suggested.confidence).tone}
+                        >
+                          {confidenceBadge(suggested.confidence).label} confidence
+                        </StatusPill>
+                        <span className="font-mono text-[10px] uppercase tracking-wide text-stone-500">
+                          {suggested.basis.replaceAll("_", " ")}
+                        </span>
+                      </div>
+                      {suggested.supporting_identifiers?.length ? (
+                        <div className="mt-2">
+                          <p className="text-[11px] font-medium text-stone-500">
+                            Supporting identifiers
+                          </p>
+                          <ul className="mt-0.5 list-disc pl-4 text-[12px] text-stone-700">
+                            {suggested.supporting_identifiers.map((item) => (
+                              <li key={item}>{item}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : null}
+                      {suggested.conflicting_identifiers?.length ? (
+                        <div className="mt-2">
+                          <p className="text-[11px] font-medium text-red-700">
+                            Conflicting identifiers
+                          </p>
+                          <ul className="mt-0.5 list-disc pl-4 text-[12px] text-red-700">
+                            {suggested.conflicting_identifiers.map((item) => (
+                              <li key={item}>{item}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : null}
+                      <div className="mt-3 flex flex-col gap-1.5">
+                        <Button
+                          disabled={pending || includedIds.length === 0}
+                          onClick={() => void attach(selectedMessage, suggested.shipment_id)}
+                        >
+                          {pending ? (
+                            <>
+                              <Loader2 aria-hidden="true" className="animate-spin" />
+                              Filing…
+                            </>
+                          ) : (
+                            "Attach to Existing Shipment"
+                          )}
+                        </Button>
+                        <Button
+                          disabled={pending}
+                          onClick={() => setPickerOpen((value) => !value)}
+                          variant="outline"
+                        >
+                          Choose Different Shipment
+                        </Button>
+                        <Button
+                          disabled={pending}
+                          onClick={() => {
+                            setRejectedShipmentId(suggested.shipment_id);
+                            setActionNotice(
+                              `Suggestion ${suggested.reference} rejected. Choose another shipment or create a new one.`,
+                            );
+                          }}
+                          size="small"
+                          variant="ghost"
+                        >
+                          <X aria-hidden="true" />
+                          Reject suggestion
+                        </Button>
+                        <Link
+                          className="text-center text-[11px] font-semibold text-indigo-700 hover:underline"
+                          to={`/shipments/${suggested.shipment_id}/verify`}
+                        >
+                          Open {suggested.reference}
+                        </Link>
+                      </div>
+
+                      {pickerOpen ? (
+                        <div className="mt-3 space-y-2 border-t border-stone-100 pt-3">
+                          <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                            Choose a shipment
+                          </p>
+                          {candidates.length ? (
+                            <ul className="space-y-1">
+                              {candidates.map((candidate) => (
+                                <li
+                                  className="flex items-center justify-between gap-2 rounded border border-stone-200 px-2 py-1.5"
+                                  key={candidate.shipment_id}
+                                >
+                                  <span className="min-w-0">
+                                    <span className="block truncate text-[12px] font-medium text-stone-800">
+                                      {candidate.reference}
+                                    </span>
+                                    <span className="block truncate text-[11px] text-stone-500">
+                                      {candidate.importer_name} ·{" "}
+                                      {confidenceBadge(candidate.confidence).label}
+                                    </span>
+                                  </span>
+                                  <Button
+                                    disabled={pending || includedIds.length === 0}
+                                    onClick={() =>
+                                      void attach(selectedMessage, candidate.shipment_id)
+                                    }
+                                    size="xs"
+                                  >
+                                    Attach
+                                  </Button>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                          <div className="space-y-1">
+                            <Label htmlFor="inbox-shipment-search">Search the register</Label>
+                            <Input
+                              id="inbox-shipment-search"
+                              onChange={(event) => setShipmentSearch(event.currentTarget.value)}
+                              placeholder="Reference, importer or B/L…"
+                              value={shipmentSearch}
+                            />
+                          </div>
+                          {shipmentOptions.length ? (
+                            <ul className="space-y-1">
+                              {shipmentOptions.map((option) => (
+                                <li
+                                  className="flex items-center justify-between gap-2 rounded border border-stone-200 px-2 py-1.5"
+                                  key={option.id}
+                                >
+                                  <span className="min-w-0">
+                                    <span className="block truncate text-[12px] font-medium text-stone-800">
+                                      {option.reference}
+                                    </span>
+                                    <span className="block truncate text-[11px] text-stone-500">
+                                      {option.importer_name}
+                                      {option.bill_or_awb_number
+                                        ? ` · ${option.bill_or_awb_number}`
+                                        : ""}
+                                    </span>
+                                  </span>
+                                  <Button
+                                    disabled={pending || includedIds.length === 0}
+                                    onClick={() => void attach(selectedMessage, option.id)}
+                                    size="xs"
+                                  >
+                                    Attach
+                                  </Button>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="text-[11px] text-stone-500">
+                              No register shipments match that search.
+                            </p>
+                          )}
+                        </div>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>
+                      <p className="flex items-start gap-1.5 text-[12px] leading-[1.5] text-stone-700">
+                        <ShieldAlert
+                          aria-hidden="true"
+                          className="mt-0.5 size-3.5 shrink-0 text-amber-600"
+                        />
+                        No existing shipment found. Check the inferred metadata, then create
+                        the draft.
+                      </p>
+                      <div className="mt-3 grid grid-cols-1 gap-2">
+                        <div className="space-y-1">
+                          <Label htmlFor="inbox-importer">Importer</Label>
+                          <Input
+                            id="inbox-importer"
+                            onChange={(event) =>
+                              setMetadataForm({ ...metadataForm, importer_name: event.currentTarget.value })
+                            }
+                            value={metadataForm.importer_name}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label htmlFor="inbox-reference">Shipment reference (optional)</Label>
+                          <Input
+                            id="inbox-reference"
+                            onChange={(event) =>
+                              setMetadataForm({ ...metadataForm, reference: event.currentTarget.value })
+                            }
+                            placeholder="Auto-generated if blank"
+                            value={metadataForm.reference}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label htmlFor="inbox-bill">B/L or AWB number</Label>
+                          <Input
+                            id="inbox-bill"
+                            onChange={(event) =>
+                              setMetadataForm({
+                                ...metadataForm,
+                                bill_or_awb_number: event.currentTarget.value,
+                              })
+                            }
+                            value={metadataForm.bill_or_awb_number}
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="space-y-1">
+                            <Label htmlFor="inbox-pol">Port of loading</Label>
+                            <Input
+                              id="inbox-pol"
+                              maxLength={5}
+                              onChange={(event) =>
+                                setMetadataForm({
+                                  ...metadataForm,
+                                  port_of_loading: event.currentTarget.value,
+                                })
+                              }
+                              value={metadataForm.port_of_loading}
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label htmlFor="inbox-pod">Port of discharge</Label>
+                            <Input
+                              id="inbox-pod"
+                              maxLength={5}
+                              onChange={(event) =>
+                                setMetadataForm({
+                                  ...metadataForm,
+                                  port_of_discharge: event.currentTarget.value,
+                                })
+                              }
+                              value={metadataForm.port_of_discharge}
+                            />
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          <Label htmlFor="inbox-ata">ATA date</Label>
+                          <Input
+                            id="inbox-ata"
+                            onChange={(event) =>
+                              setMetadataForm({ ...metadataForm, ata_date: event.currentTarget.value })
+                            }
+                            type="date"
+                            value={metadataForm.ata_date}
+                          />
+                        </div>
+                      </div>
                       <Button
-                        disabled={pending}
-                        onClick={() => void attach(selectedMessage, selectedMessage.suggested_match!.shipment_id)}
+                        className="mt-3 w-full"
+                        disabled={pending || includedIds.length === 0}
+                        onClick={() => void createShipment(selectedMessage)}
                       >
                         {pending ? (
                           <>
                             <Loader2 aria-hidden="true" className="animate-spin" />
-                            Filing…
+                            Creating…
                           </>
                         ) : (
-                          "Attach to existing"
+                          `Create Shipment from ${includedIds.length} Documents`
                         )}
                       </Button>
-                      <Link
-                        className="text-center text-[11px] font-semibold text-indigo-700 hover:underline"
-                        to={`/shipments/${selectedMessage.suggested_match.shipment_id}/verify`}
-                      >
-                        Open {selectedMessage.suggested_match.reference}
-                      </Link>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <p className="mt-1.5 flex items-start gap-1.5 text-[12px] leading-[1.5] text-stone-600">
-                      <ShieldAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
-                      No shipment carries the identifiers on these pages. Opening one files the
-                      documents and flags it for review.
-                    </p>
-                    <Button
-                      className="mt-2 w-full"
-                      disabled={pending}
-                      onClick={() => void createShipment(selectedMessage)}
-                    >
-                      {pending ? (
-                        <>
-                          <Loader2 aria-hidden="true" className="animate-spin" />
-                          Creating…
-                        </>
-                      ) : (
-                        `Create shipment from these ${selectedMessage.attachments.length} documents`
-                      )}
-                    </Button>
-                  </>
-                )}
+                    </>
+                  )}
 
-                <dl className="mt-3 space-y-1 border-t border-stone-100 pt-2 text-[11px]">
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-stone-500">Arrived by</dt>
-                    <dd className="font-mono text-stone-800">{selectedMessage.source}</dd>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-stone-500">Documents</dt>
-                    <dd className="font-mono tabular-nums text-stone-800">
-                      {selectedMessage.attachment_count}
-                    </dd>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-stone-500">Status</dt>
-                    <dd className="font-mono text-stone-800">{selectedMessage.status}</dd>
-                  </div>
-                </dl>
-              </Card>
+                  <dl className="mt-3 space-y-1 border-t border-stone-100 pt-2 text-[11px]">
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-stone-500">Arrived by</dt>
+                      <dd className="font-mono text-stone-800">{selectedMessage.source}</dd>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-stone-500">Documents</dt>
+                      <dd className="font-mono tabular-nums text-stone-800">
+                        {selectedMessage.attachment_count}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-stone-500">Status</dt>
+                      <dd className="font-mono text-stone-800">{selectedMessage.status}</dd>
+                    </div>
+                    {selectedMessage.processing_status ? (
+                      <div className="flex justify-between gap-2">
+                        <dt className="text-stone-500">Processing</dt>
+                        <dd className="font-mono text-stone-800">
+                          {selectedMessage.processing_status}
+                        </dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                </Card>
+              </>
             ) : null}
           </section>
 
@@ -407,45 +970,177 @@ export function InboxPage() {
             <Card className="flex min-h-[420px] flex-1 flex-col overflow-hidden">
               {selectedAttachment ? (
                 <>
-                  <div className="flex items-center justify-between gap-2 border-b border-stone-200 px-2.5 py-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 px-2.5 py-1.5">
                     <span className="flex min-w-0 items-center gap-1.5">
                       <Mono className="truncate text-[11px] font-semibold text-stone-800">
                         {selectedAttachment.filename}
                       </Mono>
-                      <StatusPill tone={confidenceBadge(selectedAttachment.classification_confidence).tone}>
+                      <StatusPill
+                        tone={confidenceBadge(selectedAttachment.classification_confidence).tone}
+                      >
                         {selectedAttachment.document_type_label}
                       </StatusPill>
                     </span>
                     <span className="flex shrink-0 items-center gap-0.5">
                       <CopyButton label="document hash" value={selectedAttachment.file_hash} />
                       <a
-                        className="text-[11px] font-semibold text-indigo-700 hover:underline"
+                        aria-label={`Download ${selectedAttachment.filename}`}
+                        className="inline-flex size-6 items-center justify-center rounded-md text-stone-600 hover:bg-stone-100"
+                        download={selectedAttachment.filename}
                         href={selectedAttachment.preview_url}
-                        rel="noreferrer"
-                        target="_blank"
                       >
-                        Open Raw File
+                        <Download aria-hidden="true" className="size-3.5" />
                       </a>
                     </span>
                   </div>
-                  <div className="min-h-0 flex-1 overflow-auto bg-stone-100/60 p-2">
-                    <RouteBoundary
-                      childrenUrl={selectedAttachment.preview_url}
-                      screen="PDF viewer"
-                      variant="pane"
+
+                  <div className="flex flex-wrap items-center gap-1 border-b border-stone-200 px-2.5 py-1.5">
+                    <Button
+                      aria-label="Previous page"
+                      disabled={previewPage <= 1}
+                      onClick={() => setPreviewPage((page) => Math.max(1, page - 1))}
+                      size="icon-sm"
+                      variant="outline"
                     >
-                      <Suspense fallback={<LoadingState label="Rendering source PDF…" />}>
-                        <SourcePdf
-                          onDocumentLoaded={() => undefined}
-                          onError={() => undefined}
-                          page={1}
-                          rotate={0}
-                          scale={1}
-                          url={selectedAttachment.preview_url}
-                        />
-                      </Suspense>
-                    </RouteBoundary>
+                      <ChevronLeft aria-hidden="true" />
+                    </Button>
+                    <span className="px-1 text-[11px] tabular-nums text-stone-600">
+                      Page {previewPage} of {previewPages ?? "…"}
+                    </span>
+                    <Button
+                      aria-label="Next page"
+                      disabled={previewPages !== null && previewPage >= previewPages}
+                      onClick={() =>
+                        setPreviewPage((page) =>
+                          previewPages ? Math.min(previewPages, page + 1) : page + 1,
+                        )
+                      }
+                      size="icon-sm"
+                      variant="outline"
+                    >
+                      <ChevronRight aria-hidden="true" />
+                    </Button>
+                    <span className="mx-1 h-4 w-px bg-stone-200" aria-hidden="true" />
+                    <Button
+                      aria-label="Zoom out"
+                      disabled={previewScale <= 0.5}
+                      onClick={() => setPreviewScale((scale) => Math.max(0.5, scale - 0.25))}
+                      size="xs"
+                      variant="outline"
+                    >
+                      −
+                    </Button>
+                    <button
+                      aria-label="Reset zoom"
+                      className="min-w-12 text-center text-[11px] tabular-nums text-stone-600 hover:underline"
+                      onClick={() => setPreviewScale(1)}
+                      type="button"
+                    >
+                      {Math.round(previewScale * 100)}%
+                    </button>
+                    <Button
+                      aria-label="Zoom in"
+                      disabled={previewScale >= 3}
+                      onClick={() => setPreviewScale((scale) => Math.min(3, scale + 0.25))}
+                      size="xs"
+                      variant="outline"
+                    >
+                      +
+                    </Button>
                   </div>
+
+                  <div className="border-b border-stone-200 bg-stone-50 px-2.5 py-1.5 text-[11px] text-stone-600">
+                    {selectedAttachment.document_type_label} ·{" "}
+                    {formatBytes(selectedAttachment.file_size)} ·{" "}
+                    <span className="font-mono">{selectedAttachment.file_hash.slice(0, 12)}…</span>
+                    {selectedAttachment.processing_status
+                      ? ` · ${selectedAttachment.processing_status}`
+                      : ""}
+                  </div>
+
+                  <div className="min-h-0 flex-1 overflow-auto bg-stone-100/60 p-2">
+                    {previewError ? (
+                      <div className="space-y-2 p-2">
+                        <Alert title="Preview unavailable" tone="error">
+                          {previewError}
+                        </Alert>
+                        <Button
+                          onClick={() => {
+                            setPreviewError(null);
+                            setViewerKey((key) => key + 1);
+                          }}
+                          size="small"
+                          variant="outline"
+                        >
+                          Retry preview
+                        </Button>
+                      </div>
+                    ) : (
+                      <RouteBoundary
+                        childrenUrl={selectedAttachment.preview_url}
+                        screen="PDF viewer"
+                        variant="pane"
+                      >
+                        <Suspense fallback={<LoadingState label="Rendering source PDF…" />}>
+                          <SourcePdf
+                            key={`${selectedAttachment.id}-${viewerKey}`}
+                            onDocumentLoaded={(numPages) => setPreviewPages(numPages)}
+                            onError={(message) => setPreviewError(message)}
+                            page={previewPage}
+                            rotate={0}
+                            scale={previewScale}
+                            url={selectedAttachment.preview_url}
+                          />
+                        </Suspense>
+                      </RouteBoundary>
+                    )}
+                  </div>
+
+                  {selectedAttachment.extraction_evidence?.length ? (
+                    <div className="max-h-44 overflow-y-auto border-t border-stone-200 px-2.5 py-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                        Extraction evidence
+                      </p>
+                      <ul className="mt-1 space-y-1">
+                        {selectedAttachment.extraction_evidence.map((evidence) => (
+                          <li key={evidence.field_name}>
+                            <button
+                              className={[
+                                "flex w-full items-baseline justify-between gap-2 rounded px-1.5 py-1 text-left text-[11px]",
+                                selectedEvidence === evidence.field_name
+                                  ? "bg-indigo-50 text-indigo-900"
+                                  : "text-stone-700 hover:bg-stone-50",
+                              ].join(" ")}
+                              onClick={() => {
+                                setSelectedEvidence(evidence.field_name);
+                                if (evidence.page_number) setPreviewPage(evidence.page_number);
+                              }}
+                              type="button"
+                            >
+                              <span className="min-w-0">
+                                <span className="font-medium">
+                                  {evidence.field_name.replaceAll("_", " ")}
+                                </span>{" "}
+                                <span className="font-mono">{String(evidence.value)}</span>
+                                {evidence.source_snippet ? (
+                                  <span className="block truncate text-stone-500">
+                                    {evidence.source_snippet}
+                                  </span>
+                                ) : null}
+                              </span>
+                              <span className="shrink-0 tabular-nums text-stone-500">
+                                {evidence.page_number ? `Page ${evidence.page_number}` : "No page"}
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="mt-1 text-[10px] text-stone-400">
+                        Page-level source shown; coordinate highlighting is only available
+                        when the extraction recorded it.
+                      </p>
+                    </div>
+                  ) : null}
                 </>
               ) : (
                 <div className="grid flex-1 place-items-center p-8 text-center">
