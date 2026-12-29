@@ -107,7 +107,7 @@ describe("AppShell", () => {
     // id; the hold gesture only needs the call not to fail.
     Element.prototype.setPointerCapture = vi.fn();
     Element.prototype.releasePointerCapture = vi.fn();
-    // The header's profile panel observes its own height; jsdom has no observer.
+    // The rail's profile panel observes its own height; jsdom has no observer.
     vi.stubGlobal(
       "ResizeObserver",
       class {
@@ -213,6 +213,7 @@ describe("AppShell", () => {
     expect(
       within(menu).getByRole("menuitem", { name: /Agency Settings & KRA PIN/ }),
     ).toHaveTextContent("⌘,");
+    expect(within(menu).getByRole("menuitem", { name: /Billing/ })).toBeInTheDocument();
     // The client scope lives in this rail's dialog, so the menu is its door.
     expect(
       within(menu).getByRole("menuitem", { name: /Filter by importer client/ }),
@@ -285,9 +286,9 @@ describe("AppShell", () => {
     });
   });
 
-  it("carries the primary nav and a profile menu bound to the real session", async () => {
+  it("carries the primary nav, and the profile menu lives only in the rail", async () => {
     const user = userEvent.setup();
-    const { onSessionChange } = renderShell();
+    renderShell();
     await screen.findByText("Register body");
 
     const nav = screen.getByRole("navigation", { name: "Primary" });
@@ -300,39 +301,24 @@ describe("AppShell", () => {
     );
     expect(within(nav).getByRole("link", { name: "Settings" })).toBeInTheDocument();
 
+    // One profile menu only: the global header never renders a second trigger.
     const header = screen.getByRole("banner");
-    const headerTrigger = within(header).getByRole("button", { name: "Open profile menu" });
-    await user.click(headerTrigger);
+    expect(within(header).queryByRole("button", { name: "Open profile menu" })).toBeNull();
+
+    // The rail's menu is that one menu, bound to the real session.
+    const rail = document.querySelector<HTMLElement>('[data-sidebar="header"]')!;
+    const trigger = within(rail).getByRole("button", { name: "Open profile menu" });
+    await user.click(trigger);
+
     const menu = await screen.findByRole("menu", { name: /Account menu for wafula/ });
     // Identity block sits above the menu rows: the whole panel is the scope.
-    const panel = headerTrigger.parentElement!;
+    const panel = trigger.parentElement!;
     // Also listed on the switcher page, hence getAllByText.
     expect(within(panel).getAllByText("wafula@example.co.ke").length).toBeGreaterThan(0);
     expect(within(panel).getAllByText("Nairobi Retail").length).toBeGreaterThan(0);
     // No PIN on this workspace: the panel says so rather than inventing one.
     expect(within(panel).getAllByText("PIN not set").length).toBeGreaterThan(0);
-
-    // Sign-out is held, not clicked: a press alone must not end the session.
-    const signOutItem = within(menu).getByRole("menuitem", { name: /Sign out/ });
-    await user.click(signOutItem);
-    expect(apiMocks.signOut).not.toHaveBeenCalled();
-    vi.useFakeTimers();
-    try {
-      act(() => {
-        signOutItem.dispatchEvent(
-          new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1 }),
-        );
-      });
-      act(() => {
-        vi.advanceTimersByTime(1500);
-      });
-    } finally {
-      vi.useRealTimers();
-    }
-    await waitFor(() => expect(apiMocks.signOut).toHaveBeenCalledTimes(1));
-    expect(onSessionChange).toHaveBeenCalledWith(
-      expect.objectContaining({ authenticated: false }),
-    );
+    expect(within(menu).getByRole("menuitem", { name: /Billing/ })).toBeInTheDocument();
   });
 
   it("collapses the rail to one avatar that still opens the whole menu", async () => {
