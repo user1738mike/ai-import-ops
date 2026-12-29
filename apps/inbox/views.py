@@ -101,21 +101,37 @@ def can_view_dismissed(request) -> bool:
     )
 
 
-def enqueue_inbox_processing(message: InboxMessage) -> None:
+def enqueue_inbox_processing(message: InboxMessage) -> bool:
     """Hand classification/triage to the worker without blocking the webhook.
 
     In eager mode (tests, single-process deploys) the work runs inline so the
     response still describes the finished triage; otherwise it is queued on
     commit, when the row is visible to the worker's connection.
+
+    A broker outage must never fail ingestion: the message is already stored
+    pending, so an enqueue failure is logged and swallowed — the clerk's
+    Retry action (or the next worker sweep) re-queues it once the broker is
+    back. Returns True when the work was queued or ran.
     """
     from django.db import transaction
 
     from apps.inbox.tasks import process_inbox_message as process_task
 
-    if getattr(django_settings, "CELERY_TASK_ALWAYS_EAGER", False):
-        process_task.run(message.pk)
-    else:
-        transaction.on_commit(lambda: process_task.delay(message.pk))
+    def queue() -> None:
+        process_task.delay(message.pk)
+
+    try:
+        if getattr(django_settings, "CELERY_TASK_ALWAYS_EAGER", False):
+            process_task.run(message.pk)
+        else:
+            transaction.on_commit(queue)
+    except Exception:
+        logger.exception(
+            "Could not queue inbox processing for message %s; left pending for retry.",
+            message.pk,
+        )
+        return False
+    return True
 
 
 class InboxListView(APIView):
