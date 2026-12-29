@@ -91,6 +91,15 @@ Every recommendation records the document it came from, so the audit trail reads
 "the machine accepted commercial_invoice because only it carried a ten-digit code", next
 to the clerk-read rows.
 
+Phase 3 adds the second opinion a clerk actually uses in the workbench: the copilot
+([[reconciliation-copilot]]) recommends a source from the workspace's own pattern library
+and from each document's internal arithmetic, and only once five decisions back the
+pattern. Accepting it is still a resolution — recorded with the distinct
+`accept_recommended` action and the copilot's reasoning as its reason — so the question
+"how often was the machine's suggestion kept?" is a query, not an inference. Disagreeing
+is also recorded: `flag-pattern` writes an append-only `PatternFlag` and teaches the
+library, which is how a wrong pattern loses its confidence instead of being overwritten.
+
 ## Audit trail
 
 `DiscrepancyResolution` is append-only: `shipment`, `finding_key`,

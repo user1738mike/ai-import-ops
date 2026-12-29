@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { IntakeSheet } from "../../features/shipments/intake-sheet";
 import { activateWorkspace, signOut } from "../../lib/api";
 import { ShortcutsProvider } from "../../lib/shortcuts-store";
+import { ToastProvider } from "../ui/toast";
 import { SummaryProvider, useTriageSummary } from "../../lib/summary-store";
 import { InboxProvider } from "../../lib/inbox-store";
 import { QueueProvider } from "../../lib/queue-store";
@@ -38,9 +39,11 @@ export function AppShell({ session, onSessionChange, children }: AppShellProps) 
           <QueueProvider>
             <PageMetaProvider>
               <ShortcutsProvider>
-                <ShellFrame onSessionChange={onSessionChange} session={session}>
-                  {children}
-                </ShellFrame>
+                <ToastProvider>
+                  <ShellFrame onSessionChange={onSessionChange} session={session}>
+                    {children}
+                  </ShellFrame>
+                </ToastProvider>
               </ShortcutsProvider>
             </PageMetaProvider>
           </QueueProvider>

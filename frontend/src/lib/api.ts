@@ -15,6 +15,8 @@ import type {
   LandedCostResponse,
   BulkAcceptResponse,
   CustomerTier,
+  DiscrepancyRecommendation,
+  PatternFlagResponse,
   QueueResponse,
   QueueSort,
   MeResponse,
@@ -499,13 +501,45 @@ export function getBillingUsage(signal?: AbortSignal): Promise<BillingUsage> {
 export function resolveDiscrepancy(
   shipmentId: number,
   findingKey: string,
-  input: {
-    resolution_action: "accept_source_a" | "accept_source_b" | "override";
-    reason?: string;
-  },
+  input:
+    | {
+        resolution_action: "accept_source_a" | "accept_source_b" | "override";
+        reason?: string;
+      }
+    | {
+        /** The clerk-facing way to say it; the server maps it to an action. */
+        accept: "doc_a" | "doc_b" | "recommended";
+        reason?: string;
+      },
 ): Promise<{ resolution: unknown }> {
   return request(
     `/api/shipments/${shipmentId}/discrepancies/${encodeURIComponent(findingKey)}/resolve/`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export function getDiscrepancyRecommendation(
+  shipmentId: number,
+  findingKey: string,
+  signal?: AbortSignal,
+): Promise<DiscrepancyRecommendation> {
+  return request<DiscrepancyRecommendation>(
+    `/api/shipments/${shipmentId}/discrepancies/${encodeURIComponent(findingKey)}/recommendation/`,
+    { signal },
+  );
+}
+
+export function flagDiscrepancyPattern(
+  shipmentId: number,
+  findingKey: string,
+  input: { correct_document_type: string; note?: string },
+): Promise<PatternFlagResponse> {
+  return request<PatternFlagResponse>(
+    `/api/shipments/${shipmentId}/discrepancies/${encodeURIComponent(findingKey)}/flag-pattern/`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },

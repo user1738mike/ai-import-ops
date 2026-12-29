@@ -4,7 +4,9 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from apps.compliance.views import (
+    ShipmentDiscrepancyFlagPatternView,
     ShipmentDiscrepancyListView,
+    ShipmentDiscrepancyRecommendationView,
     ShipmentDiscrepancyResolveView,
 )
 from apps.documents.views import DocumentUploadView
@@ -86,6 +88,16 @@ urlpatterns = [
         "<int:shipment_id>/discrepancies/<str:finding_key>/resolve/",
         ShipmentDiscrepancyResolveView.as_view(),
         name="shipment-discrepancy-resolve",
+    ),
+    path(
+        "<int:shipment_id>/discrepancies/<str:finding_key>/recommendation/",
+        ShipmentDiscrepancyRecommendationView.as_view(),
+        name="shipment-discrepancy-recommendation",
+    ),
+    path(
+        "<int:shipment_id>/discrepancies/<str:finding_key>/flag-pattern/",
+        ShipmentDiscrepancyFlagPatternView.as_view(),
+        name="shipment-discrepancy-flag-pattern",
     ),
     *shipment_router.urls,
 ]

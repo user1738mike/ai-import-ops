@@ -10,6 +10,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 
+from apps.compliance.services.consistency import run_consistency_checks
 from apps.documents.models import Document, ExtractionRun
 from apps.documents.services.pipeline import extract_document
 from apps.shipments.models import Shipment
@@ -65,10 +66,13 @@ def save_uploaded_document(
             file_hash=digest.hexdigest(),
             uploaded_by=uploaded_by,
         )
-        ExtractionRun.objects.create(
+        run = ExtractionRun.objects.create(
             document=document,
             extractor_used=extraction.extractor_used,
             fields=fields,
             errors=extraction.errors,
         )
+        # Internal arithmetic and plausibility, so a later conflict can weigh
+        # which of two documents is the weaker witness.
+        run_consistency_checks(run)
     return document
