@@ -237,7 +237,6 @@ export function AppSidebar({
             // The phone sheet is always full width, whatever the desktop rail is
             // doing, so it never gets the avatar-only trigger.
             collapsed={!open && !isMobile}
-            compact
             extraItems={extraItems}
             onAddAccount={() => setNewClientOpen(true)}
             onSignOut={onSignOut}

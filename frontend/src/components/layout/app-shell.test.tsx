@@ -200,14 +200,18 @@ describe("AppShell", () => {
 
     const rail = document.querySelector<HTMLElement>('[data-sidebar="header"]');
     expect(rail).not.toBeNull();
-    const trigger = within(rail!).getByRole("button", { name: "Open profile menu" });
-    // The expanded rail trigger is the identity card: agency over its real plan.
+    const trigger = within(rail!).getByRole("button", { name: /wafula@example\.co\.ke/ });
+    // The expanded rail trigger is the identity card: agency and the person.
     expect(trigger).toHaveTextContent("Nairobi Retail");
-    expect(trigger).toHaveTextContent("Plan: Agency");
+    expect(trigger).toHaveTextContent("wafula@example.co.ke");
 
     await user.click(trigger);
 
-    const menu = await screen.findByRole("menu", { name: /Account menu for wafula/ });
+    const menu = await screen.findByRole("menu", { name: "Nairobi Retail" });
+    // The identity header sits above the menu element, in the same page; its
+    // pill is the workspace's real plan.
+    const page = menu.parentElement!;
+    expect(within(page).getByText("Agency")).toBeInTheDocument();
     expect(within(menu).getByRole("menuitem", { name: /Control Tower/ })).toBeInTheDocument();
     expect(within(menu).getByRole("menuitem", { name: /Importer Clients/ })).toBeInTheDocument();
     expect(
@@ -255,8 +259,8 @@ describe("AppShell", () => {
     await screen.findByText("Register body");
 
     const rail = document.querySelector<HTMLElement>('[data-sidebar="header"]')!;
-    await user.click(within(rail).getByRole("button", { name: "Open profile menu" }));
-    const menu = await screen.findByRole("menu", { name: /Account menu for wafula/ });
+    await user.click(within(rail).getByRole("button", { name: /wafula@example\.co\.ke/ }));
+    const menu = await screen.findByRole("menu", { name: "Nairobi Retail" });
 
     // A click is not a sign-out: the row has to be held for its full second.
     const signOutItem = within(menu).getByRole("menuitem", { name: /Sign out/ });
@@ -296,26 +300,25 @@ describe("AppShell", () => {
 
     // One profile menu only: the global header never renders a second trigger.
     const header = screen.getByRole("banner");
-    expect(within(header).queryByRole("button", { name: "Open profile menu" })).toBeNull();
+    expect(
+      within(header).queryByRole("button", { name: /wafula@example\.co\.ke/ }),
+    ).toBeNull();
 
     // The rail's menu is that one menu, bound to the real session.
     const rail = document.querySelector<HTMLElement>('[data-sidebar="header"]')!;
-    const trigger = within(rail).getByRole("button", { name: "Open profile menu" });
-    await user.click(trigger);
+    await user.click(within(rail).getByRole("button", { name: /wafula@example\.co\.ke/ }));
 
-    const menu = await screen.findByRole("menu", { name: /Account menu for wafula/ });
-    // Identity block sits above the menu rows: the whole panel is the scope.
-    // The panel is portalled to <body>, so scope from the menu element.
-    const panel = menu.closest<HTMLElement>("div.fixed")!;
-    // Also listed on the switcher page, hence getAllByText.
-    expect(within(panel).getAllByText("wafula@example.co.ke").length).toBeGreaterThan(0);
-    expect(within(panel).getAllByText("Nairobi Retail").length).toBeGreaterThan(0);
-    // No PIN on this workspace: the panel says so rather than inventing one.
-    expect(within(panel).getAllByText("PIN not set").length).toBeGreaterThan(0);
+    const menu = await screen.findByRole("menu", { name: "Nairobi Retail" });
+    // The identity block above the menu rows: the agency and the person,
+    // with the workspace's real plan as the header pill.
+    const page = menu.parentElement!;
+    expect(within(page).getByText("wafula@example.co.ke")).toBeInTheDocument();
+    expect(within(page).getByText("Nairobi Retail")).toBeInTheDocument();
+    expect(within(page).getByText("Agency")).toBeInTheDocument();
     expect(within(menu).getByRole("menuitem", { name: /Billing/ })).toBeInTheDocument();
   });
 
-  it("collapses the rail to one avatar that still opens the whole menu", async () => {
+  it("collapses the rail to one avatar that expands to the whole menu", async () => {
     const user = userEvent.setup();
     renderShell();
     await screen.findByText("Register body");
@@ -323,14 +326,25 @@ describe("AppShell", () => {
     await user.click(screen.getByRole("button", { name: /Collapse/ }));
 
     const rail = document.querySelector<HTMLElement>('[data-sidebar="header"]')!;
-    const trigger = within(rail).getByRole("button", { name: "Open profile menu" });
-    // An avatar alone at 58px, tooltipped with who it belongs to.
-    expect(trigger).toHaveClass("size-10");
-    expect(trigger).toHaveAttribute("title", "wafula · Nairobi Retail");
-    expect(within(trigger).getAllByText("W").length).toBeGreaterThan(0);
+    const avatar = within(rail).getByRole("button", { name: /Account menu for wafula/ });
+    // An avatar alone at 58px, tooltipped with who it belongs to. The
+    // upstream trigger is a full identity card with no collapsed variant,
+    // so the avatar expands the rail to that card first.
+    expect(avatar).toHaveClass("size-10");
+    expect(avatar).toHaveAttribute("title", "wafula · Nairobi Retail");
+    expect(avatar).toHaveTextContent("WA");
+
+    await user.click(avatar);
+    const trigger = await within(rail).findByRole("button", {
+      name: /wafula@example\.co\.ke/,
+    });
+    expect(screen.getByRole("button", { name: /Collapse/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
 
     await user.click(trigger);
-    const menu = await screen.findByRole("menu", { name: /Account menu for wafula/ });
+    const menu = await screen.findByRole("menu", { name: "Nairobi Retail" });
     // The full 288px panel, identical to the open rail's.
     expect(within(menu).getByRole("menuitem", { name: /Agency Settings & KRA PIN/ })).toBeInTheDocument();
     expect(within(menu).getByRole("menuitem", { name: /Sign out/ })).toBeInTheDocument();
@@ -342,8 +356,8 @@ describe("AppShell", () => {
     await screen.findByText("Register body");
 
     const rail = document.querySelector<HTMLElement>('[data-sidebar="header"]')!;
-    await user.click(within(rail).getByRole("button", { name: "Open profile menu" }));
-    const menu = await screen.findByRole("menu", { name: /Account menu for wafula/ });
+    await user.click(within(rail).getByRole("button", { name: /wafula@example\.co\.ke/ }));
+    const menu = await screen.findByRole("menu", { name: "Nairobi Retail" });
     await user.click(within(menu).getByRole("menuitem", { name: /Agency Settings & KRA PIN/ }));
 
     expect(await screen.findByText("Settings screen")).toBeInTheDocument();
@@ -368,8 +382,8 @@ describe("AppShell", () => {
     expect(document.documentElement).not.toHaveClass("dark");
 
     const rail = document.querySelector<HTMLElement>('[data-sidebar="header"]')!;
-    await user.click(within(rail).getByRole("button", { name: "Open profile menu" }));
-    const menu = await screen.findByRole("menu", { name: /Account menu for wafula/ });
+    await user.click(within(rail).getByRole("button", { name: /wafula@example\.co\.ke/ }));
+    const menu = await screen.findByRole("menu", { name: "Nairobi Retail" });
 
     await user.click(within(menu).getByRole("menuitemradio", { name: "Dark" }));
     expect(document.documentElement).toHaveClass("dark");

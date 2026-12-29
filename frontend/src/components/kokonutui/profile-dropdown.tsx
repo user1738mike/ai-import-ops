@@ -1,39 +1,13 @@
 "use client";
 
 /**
- * Kokonut UI "profile-dropdown" v2.0.0 — @dorianbaffier, MIT,
- * https://kokonutui.com · https://github.com/kokonut-labs/kokonutui
- *
- * Installed from the official shadcn registry payload (`profile-dropdown.json`,
- * content byte-identical to upstream `components/kokonutui/profile-dropdown.tsx`).
- * This sandbox blocks outbound TLS to kokonutui.com and ui.shadcn.com, so the
- * CLI could not fetch either registry directly; the payload was taken from the
- * official GitHub repo (codeload) and written to the registry's target path —
- * exactly what `npx shadcn@latest add <registry-url>` writes when it can run.
- *
- * Adaptations for ACD Clearance OS (everything else — the trigger-to-panel
- * clip-path morph, shared-layout identity, springs, two pages, keyboard model —
- * is upstream verbatim):
- *
- *  - `Account` gains optional agency fields (`agencyName`, `kraPin`, `role`),
- *    rendered by `AgencyBlock` under the identity. A malformed PIN reads
- *    "PIN not set" instead of printing an untrusted string.
- *  - `collapsed` (centred avatar only, for the 58px icon rail) and `compact`
- *    (with a host-supplied `triggerExtra`) trigger shapes, plus `triggerTitle`.
- *    The morph clips anchor to the trigger's top-left for these narrow hosts,
- *    top-right otherwise (upstream's top-bar assumption).
- *  - `signOutDisabled` (+ reason) renders a disabled Sign out row instead of
- *    the hold-to-confirm gesture.
- *  - Internal `href` items push through React Router when a router is present
- *    (client-side navigation, no document reload); outside one, anchors stand.
- *  - The panel stays upstream's in-flow absolute anchor (top-left for narrow
- *    hosts, top-right otherwise): every sidebar ancestor — provider, header,
- *    column, even the mobile sheet — is overflow-visible, and the panel sits
- *    in the header above the scrollable content, so the 288px panel paints
- *    over the page unclipped (verified against ui/sidebar.tsx). No portal:
- *    upstream's morph is panel-local either way, and portals only add
- *    event-delegation risk.
- *  - The account menu's `aria-label` names the account ("Account menu for …").
+ * @author: @dorianbaffier
+ * @description: Account Menu
+ * @version: 2.0.0
+ * @date: 2026-10-14
+ * @license: MIT
+ * @website: https://kokonutui.com
+ * @github: https://github.com/kokonut-labs/kokonutui
  */
 
 import {
@@ -53,7 +27,7 @@ import {
 import {
   animate,
   motion,
-  type ValueAnimationTransition,
+  type Transition,
   useMotionTemplate,
   useMotionValue,
   useReducedMotion,
@@ -70,8 +44,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useInRouterContext, useNavigate } from "react-router-dom";
-
 import { cn } from "@/lib/utils";
 
 /**
@@ -91,12 +63,6 @@ export interface Account {
   face?: boolean;
   /** Plain label shown in the menu header, such as "Pro". */
   plan?: string;
-  /** The agency this account acts for. */
-  agencyName?: string;
-  /** The agency's KRA PIN; blank or malformed renders "PIN not set". */
-  kraPin?: string;
-  /** The caller's role in that agency. */
-  role?: string;
 }
 
 export type AccountStatus = "online" | "away" | "busy";
@@ -120,7 +86,7 @@ interface ProfileDropdownProps
   defaultAccountId?: string;
   onAccountChange?: (account: Account) => void;
   onAddAccount?: () => void;
-  /** Menu entries between the settings rows and Switch agency. */
+  /** Menu entries between the settings rows and Switch account. */
   items?: ProfileMenuItem[];
   /** Controlled theme. Leave it out to keep the choice in local state. */
   theme?: AccountTheme;
@@ -132,27 +98,6 @@ interface ProfileDropdownProps
   /** Called once Sign out has been held for `holdDuration` ms. */
   onSignOut?: () => void;
   holdDuration?: number;
-  /** Renders Sign out disabled instead of hold-to-confirm. */
-  signOutDisabled?: boolean;
-  /** Why Sign out is disabled, as the disabled row's hover text. */
-  signOutDisabledReason?: string;
-  /**
-   * Avatar-only trigger that opens its panel to the right. For narrow hosts
-   * such as the collapsed rail, where the 240px identity card cannot fit.
-   */
-  compact?: boolean;
-  /**
-   * The rail's icon state: just a centred avatar, `title`d with the account's
-   * name, that still opens the full 288px panel.
-   */
-  collapsed?: boolean;
-  /**
-   * Extra content inside the compact trigger, beside the avatar. The host owns
-   * its visibility, so the rail can hide a name when it collapses to icons.
-   */
-  triggerExtra?: ReactNode;
-  /** Hover text for the narrow trigger; defaults to the account's name. */
-  triggerTitle?: string;
 }
 
 const SAMPLE_ACCOUNTS: Account[] = [
@@ -207,17 +152,16 @@ const AVATAR_TONES = [
 ];
 
 const WHITESPACE = /\s+/;
-const KRA_PIN_PATTERN = /^[A-Z][0-9]{9}[A-Z]$/;
 const PANEL_W = 288;
 const RADIUS = 16;
-const SPRING: ValueAnimationTransition<number> = { type: "spring", duration: 0.3, bounce: 0 };
-const INDICATOR_SPRING: ValueAnimationTransition<number> = {
+const SPRING: Transition = { type: "spring", duration: 0.3, bounce: 0 };
+const INDICATOR_SPRING: Transition = {
   type: "spring",
   duration: 0.25,
   bounce: 0,
 };
-const INSTANT: ValueAnimationTransition<number> = { duration: 0 };
-const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
+const INSTANT: Transition = { duration: 0 };
+const EASE_OUT = [0.23, 1, 0.32, 1] as const;
 const NAV_KEYS = new Set([
   "ArrowDown",
   "ArrowUp",
@@ -366,39 +310,21 @@ function Identity({
   status,
   transition,
   stacked,
-  avatarOnly = false,
-  avatarClassName = "size-8",
 }: {
   uid: string;
   shared: boolean;
   account: Account;
   tone: number;
-  status?: AccountStatus;
-  transition: ValueAnimationTransition<number>;
+  status: AccountStatus;
+  transition: Transition;
   stacked: boolean;
-  /** Trigger variant for a narrow host: the avatar alone, still shared. */
-  avatarOnly?: boolean;
-  /** Size of the avatar in the `avatarOnly` variant. */
-  avatarClassName?: string;
 }) {
   const hidden = shared ? undefined : "invisible";
-  if (avatarOnly) {
-    return (
-      <motion.span
-        className={cn("relative z-20 block", hidden)}
-        key={shared ? "avatar-shared" : "avatar-static"}
-        layoutId={shared ? `${uid}-avatar` : undefined}
-        transition={transition}
-      >
-        <Avatar account={account} className={avatarClassName} status={status} tone={tone} />
-      </motion.span>
-    );
-  }
   return (
     <span
       className={cn(
         "flex min-w-0",
-        stacked ? "flex-col items-start gap-3" : "items-center gap-2.5",
+        stacked ? "flex-col items-start gap-3" : "items-center gap-2.5"
       )}
     >
       <motion.span
@@ -417,8 +343,8 @@ function Identity({
       <span className="flex min-w-0 flex-col text-left">
         <motion.span
           className={cn(
-            "relative z-20 block truncate text-sm leading-5 font-medium text-zinc-900",
-            hidden,
+            "relative z-20 block truncate font-medium text-sm text-zinc-900 leading-5 dark:text-zinc-100",
+            hidden
           )}
           key={shared ? "name-shared" : "name-static"}
           layoutId={shared ? `${uid}-name` : undefined}
@@ -428,13 +354,16 @@ function Identity({
           {account.name}
         </motion.span>
         <motion.span
-          className={cn("relative z-20 block truncate text-xs leading-4 text-zinc-500", hidden)}
+          className={cn(
+            "relative z-20 block truncate text-xs text-zinc-500 leading-4 dark:text-zinc-400",
+            hidden
+          )}
           key={shared ? "email-shared" : "email-static"}
           layoutId={shared ? `${uid}-email` : undefined}
           title={account.email}
           transition={transition}
         >
-          {account.email || "No email on file"}
+          {account.email}
         </motion.span>
       </span>
     </span>
@@ -444,55 +373,6 @@ function Identity({
 function Separator() {
   return (
     <hr className="mx-2.5 my-1.5 h-px border-0 bg-zinc-100 dark:bg-zinc-800" />
-  );
-}
-
-/** The agency block this product prints under the identity: agency, PIN, role. */
-function AgencyBlock({ account }: { account: Account }) {
-  const pin = account.kraPin ?? "";
-  const pinIsValid = KRA_PIN_PATTERN.test(pin);
-  return (
-    <dl className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1 px-2.5 pt-1 pb-2">
-      <dt className="text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">Agency</dt>
-      <dd className="truncate text-[12px] text-zinc-700" title={account.agencyName}>
-        {account.agencyName || "No agency on file"}
-      </dd>
-      <dt className="text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">PIN</dt>
-      <dd>
-        {pinIsValid ? (
-          <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-700">
-            {pin}
-          </span>
-        ) : (
-          <span
-            className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700"
-            title="Add the agency KRA PIN in Settings"
-          >
-            PIN not set
-          </span>
-        )}
-      </dd>
-      <dt className="text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">Role</dt>
-      <dd className="truncate text-[12px] text-zinc-700 capitalize">{account.role || "member"}</dd>
-    </dl>
-  );
-}
-
-function DisabledSignOut({ reason }: { reason: string }) {
-  return (
-    <button
-      className={cn(ITEM_CLASS, "cursor-not-allowed text-red-700 opacity-50")}
-      data-menu-item=""
-      data-row="sign-out"
-      disabled
-      role="menuitem"
-      tabIndex={-1}
-      title={reason}
-      type="button"
-    >
-      <LogOut className="size-4" />
-      <span className="flex-1">Sign out</span>
-    </button>
   );
 }
 
@@ -707,19 +587,20 @@ function LinkItem({
   item,
   index,
   onSelect,
-  navigate,
 }: {
   item: ProfileMenuItem;
   index: number;
   onSelect: (event: MouseEvent, run?: () => void) => void;
-  /** Router push for internal `href`s. Absent outside a router. */
-  navigate?: (to: string) => void;
 }) {
   const inner = (
     <>
-      <span className="text-zinc-500">{item.icon}</span>
+      <span className="text-zinc-500 dark:text-zinc-400">{item.icon}</span>
       <span className="flex-1">{item.label}</span>
-      {item.value ? <span className="font-mono text-[11px] text-zinc-500">{item.value}</span> : null}
+      {item.value ? (
+        <span className="text-xs text-zinc-500 dark:text-zinc-400">
+          {item.value}
+        </span>
+      ) : null}
     </>
   );
   const common = {
@@ -730,24 +611,6 @@ function LinkItem({
     role: "menuitem",
     tabIndex: -1,
   } as const;
-  if (item.href && navigate && !item.external) {
-    // An in-app route: push it, then run the morph-out from the trigger, so the
-    // menu never causes a full document load.
-    return (
-      <button
-        {...common}
-        onClick={(event) =>
-          onSelect(event, () => {
-            item.onSelect?.();
-            navigate(item.href ?? "/");
-          })
-        }
-        type="button"
-      >
-        {inner}
-      </button>
-    );
-  }
   if (item.href) {
     return (
       <a
@@ -766,34 +629,6 @@ function LinkItem({
   );
 }
 
-/**
- * The item rows, with React Router wired in when the host has one. It is a
- * separate component because `useNavigate` throws outside a router, and this
- * menu is rendered both inside the shell and, in its own tests, on its own.
- */
-function MenuItems({
-  items,
-  onSelect,
-}: {
-  items: ProfileMenuItem[];
-  onSelect: (event: MouseEvent, run?: () => void) => void;
-}) {
-  const navigate = useNavigate();
-  return (
-    <>
-      {items.map((item, index) => (
-        <LinkItem
-          index={index}
-          item={item}
-          key={item.label}
-          navigate={navigate}
-          onSelect={onSelect}
-        />
-      ))}
-    </>
-  );
-}
-
 export default function ProfileDropdown({
   accounts = SAMPLE_ACCOUNTS,
   defaultAccountId,
@@ -808,17 +643,10 @@ export default function ProfileDropdown({
   onStatusChange,
   onSignOut,
   holdDuration = 1200,
-  signOutDisabled = false,
-  signOutDisabledReason = "Sign-out not configured",
-  compact = false,
-  collapsed = false,
-  triggerTitle,
-  triggerExtra,
   className,
   ...props
 }: ProfileDropdownProps) {
   const uid = useId();
-  const inRouter = useInRouterContext();
   const reduced = useReducedMotion() === true;
   const [phase, setPhase] = useState<Phase>("closed");
   const [instant, setInstant] = useState(false);
@@ -859,20 +687,8 @@ export default function ProfileDropdown({
   const h = useMotionValue(0);
   const pageX = useMotionValue(0);
   const bodyOpacity = useMotionValue(1);
-  // The clip starts as a trigger-sized rect in one corner of the panel and
-  // springs out to fill it. The rect and the panel's own anchor have to name the
-  // same corner or the menu appears to grow out of the wrong place: upstream
-  // anchors top-right, for a trigger at the end of a top bar; the rail's menu is
-  // in the top-left of the shell, so panel and clip both start there and grow
-  // down and to the right.
-  const outerClipRight = useMotionTemplate`inset(0px 0px calc(100% - ${h}px) calc(100% - ${w}px) round ${RADIUS}px)`;
-  const outerClipLeft = useMotionTemplate`inset(0px calc(100% - ${w}px) calc(100% - ${h}px) 0px round ${RADIUS}px)`;
-  const innerClipRight = useMotionTemplate`inset(1px 1px calc(100% - ${h}px + 1px) calc(100% - ${w}px + 1px) round ${RADIUS - 1}px)`;
-  const innerClipLeft = useMotionTemplate`inset(1px calc(100% - ${w}px + 1px) calc(100% - ${h}px + 1px) 1px round ${RADIUS - 1}px)`;
-  // Both narrow shapes are anchored to the trigger's top-left corner.
-  const narrow = compact || collapsed;
-  const outerClip = narrow ? outerClipLeft : outerClipRight;
-  const innerClip = narrow ? innerClipLeft : innerClipRight;
+  const outerClip = useMotionTemplate`inset(0px 0px calc(100% - ${h}px) calc(100% - ${w}px) round ${RADIUS}px)`;
+  const innerClip = useMotionTemplate`inset(1px 1px calc(100% - ${h}px + 1px) calc(100% - ${w}px + 1px) round ${RADIUS - 1}px)`;
   const pageTransform = useMotionTemplate`translate3d(${pageX}px, 0, 0)`;
 
   const account = accounts.find((entry) => entry.id === accountId) ??
@@ -965,7 +781,6 @@ export default function ProfileDropdown({
       menu: main.querySelector<HTMLElement>("[role=menu]"),
     };
     targets[openIntent.current.focus]?.focus({ preventScroll: true });
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- upstream: refs/motion values are stable by design
   }, [openSeq]);
 
   // Switching pages: push sideways and spring the height to the new page.
@@ -997,7 +812,6 @@ export default function ProfileDropdown({
         preventScroll: true,
       });
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- upstream: refs/motion values are stable by design
   }, [page]);
 
   // Keep the height in step if a page's content changes size while open.
@@ -1024,7 +838,6 @@ export default function ProfileDropdown({
       }
     }
     return () => observer.disconnect();
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- upstream: refs/motion values are stable by design
   }, [phase, page]);
 
   // A press anywhere outside closes, with the morph.
@@ -1040,7 +853,6 @@ export default function ProfileDropdown({
     };
     document.addEventListener("pointerdown", onDown, true);
     return () => document.removeEventListener("pointerdown", onDown, true);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- upstream: refs/motion values are stable by design
   }, [phase]);
 
   const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -1100,13 +912,7 @@ export default function ProfileDropdown({
         aria-controls={sharedInPanel ? menuId : undefined}
         aria-expanded={sharedInPanel}
         aria-haspopup="menu"
-        aria-label="Open profile menu"
-        title={narrow ? (triggerTitle ?? account.name) : undefined}
-        className={cn(
-          "flex w-auto items-center gap-2.5 rounded-full border border-zinc-200 bg-white p-1 pr-1.5 text-left outline-none transition-colors duration-150 hover:border-zinc-300 hover:bg-zinc-50 focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white",
-          !narrow && "xl:w-60 xl:rounded-2xl xl:p-2 xl:pr-3",
-          collapsed && "mx-auto size-10 justify-center rounded-full p-0",
-        )}
+        className="flex w-60 items-center gap-2.5 rounded-2xl border border-zinc-200 bg-white p-2 pr-3 text-left outline-none transition-colors duration-150 hover:border-zinc-300 hover:bg-zinc-50 focus-visible:ring-2 focus-visible:ring-zinc-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:border-zinc-800 dark:bg-zinc-900 dark:focus-visible:ring-zinc-500 dark:focus-visible:ring-offset-zinc-950 dark:hover:border-zinc-700 dark:hover:bg-zinc-800/60"
         onClick={(event) => {
           const via = viaOf(event);
           openMenu(via, via === "keyboard" ? "first" : "menu");
@@ -1125,59 +931,29 @@ export default function ProfileDropdown({
         ref={triggerRef}
         type="button"
       >
-        <span className={cn("min-w-0", collapsed ? "flex-none" : "flex-1")}>
-          {compact || collapsed ? (
-            <span className="flex items-center">
-              <Identity
-                account={account}
-                avatarClassName={collapsed ? "size-10" : "size-8"}
-                avatarOnly
-                shared={!sharedInPanel}
-                stacked={false}
-                status={statusProp ? status : undefined}
-                tone={tone}
-                transition={sharedTransition}
-                uid={uid}
-              />
-            </span>
-          ) : (
-            <>
-              <span className="hidden xl:block">
-                <Identity
-                  account={account}
-                  shared={!sharedInPanel}
-                  stacked={false}
-                  status={statusProp ? status : undefined}
-                  tone={tone}
-                  transition={sharedTransition}
-                  uid={uid}
-                />
-              </span>
-              <span className="block xl:hidden">
-                <Avatar account={account} className="size-8" tone={tone} />
-              </span>
-            </>
-          )}
+        <span className="min-w-0 flex-1">
+          <Identity
+            account={account}
+            shared={!sharedInPanel}
+            stacked={false}
+            status={status}
+            tone={tone}
+            transition={sharedTransition}
+            uid={uid}
+          />
         </span>
-        {compact && !collapsed && triggerExtra ? (
-          <span className="min-w-0 flex-1 text-left">{triggerExtra}</span>
-        ) : null}
         <ChevronsUpDown
           aria-hidden="true"
           className={cn(
-            "size-4 shrink-0 text-zinc-400 transition-opacity duration-150",
-            narrow ? "hidden" : "hidden xl:block",
-            phase !== "closed" && "opacity-0",
+            "size-4 shrink-0 text-zinc-400 transition-opacity duration-150 dark:text-zinc-500",
+            phase !== "closed" && "opacity-0"
           )}
         />
       </button>
 
       {phase === "closed" ? null : (
         <div
-          className={cn(
-            "pointer-events-none absolute z-50",
-            narrow ? "top-0 left-0" : "top-0 right-0",
-          )}
+          className="pointer-events-none absolute top-0 right-0 z-10"
           style={{ width: PANEL_W }}
         >
           <div
@@ -1208,7 +984,7 @@ export default function ProfileDropdown({
                   "shrink-0 p-1.5 transition-opacity duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]",
                   page !== "main" && "opacity-0"
                 )}
-                {...(page !== "main" ? { inert: "" } : {})}
+                inert={page !== "main"}
                 ref={mainRef}
                 style={{ width: PANEL_W }}
               >
@@ -1231,27 +1007,30 @@ export default function ProfileDropdown({
                     </motion.span>
                   ) : null}
                 </div>
-                <AgencyBlock account={account} />
                 <motion.div
-                  aria-label={`Account menu for ${account.name}`}
+                  aria-label={account.name}
                   className="outline-none"
                   id={menuId}
                   role="menu"
                   style={{ opacity: bodyOpacity }}
                   tabIndex={-1}
                 >
-                  {statusProp ? <StatusRow onChange={setStatus} status={status} /> : null}
-                  {themeProp ? (
-                    <ThemeRow onChange={setTheme} reduced={reduced} theme={theme} uid={uid} />
-                  ) : null}
-                  {statusProp || themeProp ? <Separator /> : null}
-                  {inRouter ? (
-                    <MenuItems items={items} onSelect={select} />
-                  ) : (
-                    items.map((item, index) => (
-                      <LinkItem index={index} item={item} key={item.label} onSelect={select} />
-                    ))
-                  )}
+                  <StatusRow onChange={setStatus} status={status} />
+                  <ThemeRow
+                    onChange={setTheme}
+                    reduced={reduced}
+                    theme={theme}
+                    uid={uid}
+                  />
+                  <Separator />
+                  {items.map((item, index) => (
+                    <LinkItem
+                      index={index}
+                      item={item}
+                      key={item.label}
+                      onSelect={select}
+                    />
+                  ))}
                   {accounts.length > 1 ? (
                     <button
                       aria-expanded={page === "accounts"}
@@ -1275,7 +1054,7 @@ export default function ProfileDropdown({
                           />
                         ))}
                       </span>
-                      <span className="flex-1">Switch agency</span>
+                      <span className="flex-1">Switch account</span>
                       <ChevronRight className="size-4 text-zinc-400 dark:text-zinc-500" />
                     </button>
                   ) : null}
@@ -1290,21 +1069,17 @@ export default function ProfileDropdown({
                       type="button"
                     >
                       <Plus className="size-4 text-zinc-500 dark:text-zinc-400" />
-                      Add agency
+                      Add account
                     </button>
                   ) : null}
                   <Separator />
-                  {signOutDisabled ? (
-                    <DisabledSignOut reason={signOutDisabledReason} />
-                  ) : (
-                    <HoldSignOut
-                      duration={holdDuration}
-                      onComplete={(via) => {
-                        onSignOut?.();
-                        closeMenu(via, true);
-                      }}
-                    />
-                  )}
+                  <HoldSignOut
+                    duration={holdDuration}
+                    onComplete={(via) => {
+                      onSignOut?.();
+                      closeMenu(via, true);
+                    }}
+                  />
                 </motion.div>
               </div>
 
@@ -1313,12 +1088,12 @@ export default function ProfileDropdown({
                   "shrink-0 p-1.5 transition-opacity duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]",
                   page !== "accounts" && "opacity-0"
                 )}
-                {...(page !== "accounts" ? { inert: "" } : {})}
+                inert={page !== "accounts"}
                 ref={accountsRef}
                 style={{ width: PANEL_W }}
               >
                 <motion.div
-                  aria-label="Switch agency"
+                  aria-label="Switch account"
                   className="outline-none"
                   role="menu"
                   style={{ opacity: bodyOpacity }}
@@ -1335,7 +1110,7 @@ export default function ProfileDropdown({
                   >
                     <ChevronLeft className="size-4 text-zinc-400 dark:text-zinc-500" />
                     <span className="sr-only">Back to </span>
-                    Switch agency
+                    Switch account
                   </button>
                   <Separator />
                   {accounts.map((entry, index) => {
@@ -1373,9 +1148,9 @@ export default function ProfileDropdown({
                           </span>
                           <span
                             className="truncate text-xs text-zinc-500 dark:text-zinc-400"
-                            title={entry.agencyName || entry.email}
+                            title={entry.email}
                           >
-                            {entry.agencyName || entry.email}
+                            {entry.email}
                           </span>
                         </span>
                         {checked ? (
@@ -1397,7 +1172,7 @@ export default function ProfileDropdown({
                     <span className="grid size-7 place-items-center rounded-full border border-zinc-300 border-dashed text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
                       <Plus className="size-3.5" />
                     </span>
-                    Add agency
+                    Add account
                   </button>
                 </motion.div>
               </div>
