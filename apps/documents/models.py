@@ -2,6 +2,7 @@
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 from apps.documents.taxonomy import CANONICAL_DOCUMENT_TYPES, DOCUMENT_TYPE_LABELS
 
@@ -147,3 +148,52 @@ class ExtractionRun(models.Model):
 
     def __str__(self) -> str:
         return f"{self.document} ({self.extractor_used})"
+
+
+class DocumentDeletion(models.Model):
+    """An append-only record of a source file a clerk removed from a shipment.
+
+    Deleting a document is meant to be destructive: the row, its stored file and
+    everything extracted from it go, because a file a clerk does not want filed
+    must not keep feeding the checklist. What may not go is the answer to "where
+    did that invoice go?" — the shipment file has to survive a confused reviewer,
+    an auditor's question and a second look.
+
+    So this record keeps the *identity* of the removed file (type, filename,
+    hash, who uploaded it and when) and who removed it, without holding a
+    reference to the row that no longer exists.
+    """
+
+    shipment = models.ForeignKey(
+        "shipments.Shipment",
+        on_delete=models.CASCADE,
+        related_name="document_deletions",
+    )
+    document_id = models.PositiveIntegerField()
+    document_type = models.CharField(max_length=32, choices=DOCUMENT_TYPE_CHOICES)
+    original_filename = models.CharField(max_length=255)
+    file_hash = models.CharField(max_length=64)
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    uploaded_at = models.DateTimeField(null=True, blank=True)
+    deleted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="document_deletions",
+    )
+    deleted_at = models.DateTimeField(default=timezone.now)
+    reason = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ("-deleted_at", "-pk")
+        indexes = [models.Index(fields=("shipment", "-deleted_at"))]
+
+    def __str__(self) -> str:
+        return f"{self.shipment_id}: {self.document_type} #{self.document_id} deleted"

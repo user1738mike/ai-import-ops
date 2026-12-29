@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import logging
+
 from django.db import transaction
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.utils.http import content_disposition_header
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import APIException, NotFound, ValidationError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -18,10 +20,12 @@ from apps.compliance.rules.weights import WEIGHT_KG_FACTORS
 from apps.documents.extractors.errors import ExtractionError
 from apps.documents.models import (
     Document,
+    DocumentDeletion,
     DocumentFieldVerification,
     VerificationStatus,
 )
 from apps.documents.serializers import (
+    DocumentDeletionSerializer,
     DocumentFieldVerificationSerializer,
     DocumentSerializer,
     DocumentUploadSerializer,
@@ -30,9 +34,27 @@ from apps.documents.serializers import (
 )
 from apps.documents.services.upload import save_uploaded_document
 from apps.shipments.access import shipments_for_request
-from apps.shipments.models import CheckRun
+from apps.shipments.models import CheckRun, ClearanceStage
 from apps.shipments.serializers import CheckRunSerializer
 from apps.shipments.services.orchestration import run_check_for_shipment
+
+logger = logging.getLogger(__name__)
+
+# A document may be removed while the packet is still being assembled. Once the
+# entry is lodged the filed evidence is what the declaration rests on, so the
+# file stays put and the correction goes in as a new upload instead.
+DELETABLE_STAGES = (ClearanceStage.PACKET_RECEIVED, ClearanceStage.VERIFIED)
+
+
+class EvidenceLocked(APIException):
+    """The shipment has moved past the point where evidence can be withdrawn."""
+
+    status_code = status.HTTP_409_CONFLICT
+    default_code = "evidence_locked"
+    default_detail = (
+        "This shipment is already lodged, so its source documents stay on file. "
+        "Upload the corrected document instead."
+    )
 
 
 class DocumentUploadView(APIView):
@@ -104,6 +126,73 @@ class DocumentFileView(APIView):
         )
         response["X-Content-Type-Options"] = "nosniff"
         return response
+
+
+class DocumentDeleteView(APIView):
+    """Remove one source document from a shipment that is still being prepared.
+
+    The row, the stored bytes and everything extracted from the file go: a clerk
+    who filed the wrong invoice needs it gone from the checklist, the workbench
+    and the next audit. An append-only :class:`DocumentDeletion` keeps the
+    identity of what was removed and by whom, so the shipment file can still
+    answer for it later.
+    """
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(
+        request=None,
+        responses={
+            status.HTTP_200_OK: DocumentDeletionSerializer,
+            status.HTTP_409_CONFLICT: None,
+        },
+        tags=["Documents"],
+    )
+    def delete(self, request, document_id: int):
+        document = get_object_or_404(
+            Document.objects.select_related("shipment"),
+            pk=document_id,
+            shipment__in=shipments_for_request(request),
+        )
+        shipment = document.shipment
+        if shipment.clearance_stage not in DELETABLE_STAGES:
+            raise EvidenceLocked(
+                "This shipment is already at "
+                f"\u201c{shipment.get_clearance_stage_display()}\u201d, so its source "
+                "documents stay on file. Upload the corrected document instead."
+            )
+
+        reason = str((request.data or {}).get("reason", "")).strip()[:500]
+
+        with transaction.atomic():
+            deletion = DocumentDeletion.objects.create(
+                shipment=shipment,
+                document_id=document.pk,
+                document_type=document.document_type,
+                original_filename=document.original_filename,
+                file_hash=document.file_hash,
+                uploaded_by=document.uploaded_by,
+                uploaded_at=document.uploaded_at,
+                deleted_by=request.user,
+                reason=reason,
+            )
+            stored_file = document.file
+            document.delete()
+
+        # The record is what survives, so the bytes go last: a storage failure
+        # must not leave a file nobody can find through the API.
+        if stored_file:
+            try:
+                stored_file.delete(save=False)
+            except OSError:
+                logger.warning(
+                    "Document %s was deleted but its file %s could not be removed",
+                    deletion.document_id,
+                    stored_file.name,
+                    exc_info=True,
+                )
+
+        return Response(DocumentDeletionSerializer(deletion).data)
 
 
 WEIGHT_UNIT_FIELD = "weight"

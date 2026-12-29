@@ -5,6 +5,7 @@ from django.urls import path
 from apps.documents.views import (
     ConfirmFieldView,
     CorrectFieldView,
+    DocumentDeleteView,
     DocumentFileView,
     DocumentUploadView,
     ManualFieldEntryView,
@@ -13,6 +14,11 @@ from apps.documents.views import (
 
 urlpatterns = [
     path("upload/", DocumentUploadView.as_view(), name="document-upload"),
+    path(
+        "<int:document_id>/",
+        DocumentDeleteView.as_view(),
+        name="document-delete",
+    ),
     path(
         "<int:document_id>/file/",
         DocumentFileView.as_view(),

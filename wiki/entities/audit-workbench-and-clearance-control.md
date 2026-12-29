@@ -117,6 +117,35 @@ converts a saved quote into a live shipment (importer name required), landing on
 the new file's workbench. `/billing` shows the plan, the cycle, the fee or its
 absence, and the register with a CSV export built from the response rows.
 
+## Deleting a source document
+
+A clerk who files the wrong invoice needs it out of the checklist, the workbench
+and the next audit. `DELETE /api/documents/<id>/` is destructive on purpose: the
+row, the stored bytes and everything extracted from it (extraction runs, field
+verifications, consistency verdicts) go, so nothing describes a file that no
+longer exists and the next check asks for the document again.
+
+Two things stop that from becoming a silent loss of evidence.
+
+- **A stage lock.** The route answers `409` once the shipment has left
+  `packet_received`/`verified`: a lodged entry keeps the documents it was lodged
+  with, and a correction goes in as a new upload. The workbench disables the
+  trash control at the same point, with `title="A lodged entry keeps its source
+  documents"`, so the control is not offered where the server would refuse.
+- **An append-only record.** `DocumentDeletion` keeps the identity of the removed
+  file (type, filename, hash, who uploaded it, when) and who removed it, without
+  holding a foreign key to a row that no longer exists. The shipment payload
+  carries the twenty most recent removals as `document_deletions`, and the
+  workbench audit trail renders each as a `deleted` event next to the field
+  reviews and discrepancy resolutions.
+
+The workbench re-runs the audit after a successful delete (the report must not
+cite a file the clerk just removed) and then refreshes; a failed re-audit never
+hides the deletion that already happened — it raises a toast that names the
+`Re-audit` control instead. The confirm dialog carries the file name, says the
+removal cannot be undone, and shows the server's refusal inline when it happens
+(three states, no dead control).
+
 ## Deliberate scope notes
 
 - The client switcher in the shell still scopes nothing: `/api/shipments/` has no

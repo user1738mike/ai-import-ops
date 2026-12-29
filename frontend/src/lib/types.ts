@@ -292,9 +292,26 @@ export interface Shipment {
   created_from_inbox: boolean;
   created_at: string;
   documents: ShipmentDocument[];
+  /**
+   * Documents removed from this packet. The file is gone; this is what the
+   * audit trail keeps so the shipment can still answer for it.
+   */
+  document_deletions?: DocumentDeletionRecord[];
   latest_check: CheckRun | null;
   audit_status: ShipmentAuditStatus;
   free_days: ShipmentFreeDays;
+}
+
+export interface DocumentDeletionRecord {
+  document_id: number;
+  document_type: DocumentType;
+  document_type_label: string;
+  original_filename: string;
+  file_hash: string;
+  uploaded_by_username: string | null;
+  uploaded_at: string | null;
+  deleted_by_username: string | null;
+  deleted_at: string;
 }
 
 export interface TriageCounts {
