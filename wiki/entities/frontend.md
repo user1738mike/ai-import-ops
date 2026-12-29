@@ -6,7 +6,9 @@ Radix, `motion/react`, `@tanstack/react-table`, and React PDF. Signed-in routes
 share one shell — a white `motion` rail on an `bg-indigo-50` canvas with a 48px
 context header — documented in [[control-tower-triage-and-intake]]. The
 shipment file, its three tabs, the simulator, and billing are documented in
-[[audit-workbench-and-clearance-control]]; the server-rendered Django workflow is
+[[audit-workbench-and-clearance-control]]; the exception queue that a clerk lands on,
+with its bulk accept and its drawer, is documented in
+[[queue-prioritisation-and-worklist]]; the server-rendered Django workflow is
 documented in [[django-control-tower]].
 
 The old METIS artwork is retired from the React shell; the rail carries a plain

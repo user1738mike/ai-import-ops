@@ -9,8 +9,8 @@ import { Card } from "../../components/ui/card";
 import { Dialog, DialogContent } from "../../components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { Alert } from "../../components/ui/alert";
-import { archiveImporterClient } from "../../lib/api";
-import type { ImporterClient } from "../../lib/types";
+import { archiveImporterClient, setImporterClientTier } from "../../lib/api";
+import type { CustomerTier, ImporterClient } from "../../lib/types";
 import { formatShortDate } from "../../lib/utils";
 import { useClientFilter, useWorkspace } from "../../lib/workspace-store";
 import { NewClientDialog } from "./new-client-dialog";
@@ -25,6 +25,18 @@ export function ImporterClientsPage() {
   const [error, setError] = useState<string | null>(null);
 
   const count = useMemo(() => clients.length, [clients]);
+
+  async function setTier(client: ImporterClient, tier: CustomerTier | "") {
+    setError(null);
+    try {
+      await setImporterClientTier(client.id, tier);
+      refreshClients();
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error ? requestError.message : "Could not set the tier.",
+      );
+    }
+  }
 
   async function archive(client: ImporterClient) {
     setBusy(true);
@@ -125,6 +137,7 @@ export function ImporterClientsPage() {
                 <TableHead>Client</TableHead>
                 <TableHead>Contact</TableHead>
                 <TableHead>Tax ID</TableHead>
+                <TableHead>Tier</TableHead>
                 <TableHead>Created</TableHead>
                 <TableHead className="text-right">Scope</TableHead>
                 <TableHead />
@@ -148,6 +161,23 @@ export function ImporterClientsPage() {
                   </TableCell>
                   <TableCell>
                     <Mono className="text-[11px] text-stone-700">{client.tax_id || "—"}</Mono>
+                  </TableCell>
+                  <TableCell>
+                    {/* The queue ranks and filters by this, so it is settable
+                        here rather than only in the admin. */}
+                    <select
+                      aria-label={`Tier for ${client.name}`}
+                      className="rounded-md border border-stone-300 bg-white px-1.5 py-1 font-mono text-[11px] tabular-nums text-stone-700"
+                      onChange={(event) =>
+                        void setTier(client, event.target.value as CustomerTier | "")
+                      }
+                      value={client.tier ?? ""}
+                    >
+                      <option value="">Unranked</option>
+                      <option value="A">A</option>
+                      <option value="B">B</option>
+                      <option value="C">C</option>
+                    </select>
                   </TableCell>
                   <TableCell>
                     <Mono className="text-[11px] text-stone-500">

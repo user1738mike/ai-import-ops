@@ -125,7 +125,7 @@ function Protected({ session, children }: { session: Session; children: ReactNod
 /** The page a signed-out visitor asked for before the login screen intervened. */
 function returnPath(state: unknown): string {
   const from = (state as { from?: { pathname?: string; search?: string } } | null)?.from;
-  if (!from?.pathname || from.pathname === "/login") return "/inbox";
+  if (!from?.pathname || from.pathname === "/login") return "/queue";
   return `${from.pathname}${from.search ?? ""}`;
 }
 
@@ -219,7 +219,9 @@ export function App() {
     navigate(returnPath(location.state), { replace: true });
   }
 
-  const landing = activeSession.authenticated ? "/inbox" : "/login";
+  // The exception queue is where a clerk's day starts: it is the list of things
+  // that are already costing money or blocking a lodgement.
+  const landing = activeSession.authenticated ? "/queue" : "/login";
 
   return (
     <RouteBoundary screen="terminal">

@@ -23,7 +23,7 @@ import { planLabel, useClientFilter, useWorkspace } from "../../lib/workspace-st
 import type { ImporterClient, Session } from "../../lib/types";
 import { exceptionCount, useTriageSummary } from "../../lib/summary-store";
 import { useInbox } from "../../lib/inbox-store";
-import { overdueCount, useQueue } from "../../lib/queue-store";
+import { useQueue } from "../../lib/queue-store";
 import { Alert } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "../ui/command";
@@ -57,8 +57,8 @@ import { AccountMenu } from "./account-menu";
 
 const OPERATIONAL_NAV = [
   { key: "inbox", label: "Inbox", icon: Inbox, href: "/inbox" },
+  { key: "queue", label: "Exception Queue", icon: ListOrdered, href: "/queue" },
   { key: "control-tower", label: "Control Tower", icon: FileStack, href: "/shipments" },
-  { key: "queue", label: "Queue", icon: ListOrdered, href: "/queue" },
   { key: "simulator", label: "Cost Simulator", icon: Calculator, href: "/simulator" },
   { key: "billing", label: "Billing & Usage", icon: CreditCard, href: "/billing" },
 ] as const;
@@ -176,12 +176,12 @@ export function AppSidebar({
   const { clientFilter, setClientFilter } = useClientFilter();
   const { counts } = useTriageSummary();
   const { counts: inboxCounts } = useInbox();
-  const { summary: queueSummary } = useQueue();
+  const { openCount } = useQueue();
   const [filterOpen, setFilterOpen] = useState(false);
   const [newClientOpen, setNewClientOpen] = useState(false);
   const exceptions = exceptionCount(counts);
   const inboxWaiting = inboxCounts.waiting;
-  const queueOverdue = overdueCount(queueSummary);
+  const openExceptions = openCount;
   const workspaceName = session.active_workspace?.name ?? "No workspace";
   const username = session.user?.username ?? "Signed out";
 
@@ -317,9 +317,9 @@ export function AppSidebar({
                               {inboxWaiting}
                             </SidebarMenuBadge>
                           ) : null}
-                          {item.key === "queue" && queueOverdue > 0 ? (
-                            <SidebarMenuBadge aria-label={`${queueOverdue} shipments past free time`}>
-                              {queueOverdue}
+                          {item.key === "queue" && openExceptions > 0 ? (
+                            <SidebarMenuBadge aria-label={`${openExceptions} open exceptions`}>
+                              {openExceptions}
                             </SidebarMenuBadge>
                           ) : null}
                           {item.key === "control-tower" && exceptions > 0 ? (

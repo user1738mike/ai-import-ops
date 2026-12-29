@@ -13,8 +13,10 @@ import type {
   InboxMessage,
   InboxSettings,
   LandedCostResponse,
+  BulkAcceptResponse,
+  CustomerTier,
   QueueResponse,
-  QueueUrgency,
+  QueueSort,
   MeResponse,
   MilestonePayload,
   QuoteConversionResponse,
@@ -144,13 +146,26 @@ export function getShipmentFacets(signal?: AbortSignal): Promise<ShipmentFacets>
  * list is bounded by how many files are actually in the clearing process, and a
  * worklist that pages hides work.
  */
-export function getQueue(
-  params: { urgency?: QueueUrgency | "" } = {},
+export function getExceptionQueue(
+  params: {
+    sort?: QueueSort;
+    min_money_at_risk?: string;
+    max_free_days?: string;
+    blocked_only?: "true" | "";
+    customer_tier?: CustomerTier | "";
+  } = {},
   signal?: AbortSignal,
 ): Promise<QueueResponse> {
   const query = toQuery(params);
   const suffix = query.size ? `?${query.toString()}` : "";
-  return request<QueueResponse>(`/api/shipments/queue/${suffix}`, { signal });
+  return request<QueueResponse>(`/api/queue/${suffix}`, { signal });
+}
+
+export function bulkAcceptQueue(exceptionKeys: string[]): Promise<BulkAcceptResponse> {
+  return request<BulkAcceptResponse>("/api/queue/bulk-accept/", {
+    method: "POST",
+    body: JSON.stringify({ exception_keys: exceptionKeys }),
+  });
 }
 
 export function getShipment(id: number, signal?: AbortSignal): Promise<Shipment> {
@@ -211,6 +226,16 @@ export function createImporterClient(input: {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
+  });
+}
+
+export function setImporterClientTier(
+  id: number,
+  tier: CustomerTier | "",
+): Promise<ImporterClient> {
+  return request<ImporterClient>(`/api/accounts/importer-clients/${id}/`, {
+    method: "PATCH",
+    body: JSON.stringify({ tier }),
   });
 }
 

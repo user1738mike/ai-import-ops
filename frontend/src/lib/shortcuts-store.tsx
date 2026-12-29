@@ -4,9 +4,9 @@
  * One owner for the keyboard-shortcuts overlay.
  *
  * The overlay is global state, not a menu-local trick: the profile dropdown, the
- * "?" key anywhere in the shell, and (later) the exception queue all need to open
- * the same sheet, so the state lives above the shell frame in a React context —
- * this project has no zustand and does not need one for a boolean.
+ * "?" key anywhere in the shell, and the exception queue all show the same sheet,
+ * so the state lives above the shell frame in a React context — this project has
+ * no zustand and does not need one for a boolean.
  */
 
 import {
@@ -29,17 +29,21 @@ export interface ShortcutBinding {
 /**
  * What the overlay documents — and only what is wired.
  *
- * The queue implements J/K/Enter/O/E/P (see `features/queue/queue-page.tsx`);
+ * The queue implements J/K/Enter/E/O/Esc (see `features/queue/queue-page.tsx`);
  * the workbench implements J/K/Enter over the field list. A binding is listed
  * here only once a real keypress does something, which is why there is no "U"
  * for sharing a client link: the portal endpoint it needs does not exist yet.
  */
 export const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
   { keys: "J / K", action: "Move down / up the queue, or through fields", scope: "queue" },
-  { keys: "Enter", action: "Open the selected row (workbench: accept the field)", scope: "queue" },
-  { keys: "O", action: "Open the selected shipment file", scope: "queue" },
-  { keys: "E", action: "Download the customs entry CSV", scope: "queue" },
-  { keys: "P", action: "Run the document audit", scope: "queue" },
+  {
+    keys: "Enter",
+    action: "Accept the recommendation, or open the resolve drawer",
+    scope: "queue",
+  },
+  { keys: "E", action: "Correct the value on the source document", scope: "queue" },
+  { keys: "O", action: "Override the conflict with a reason", scope: "queue" },
+  { keys: "Esc", action: "Close the drawer", scope: "queue" },
   { keys: "Ctrl / ⌘ + K", action: "Search shipments", scope: "everywhere" },
   { keys: "?", action: "Show this list", scope: "everywhere" },
 ];

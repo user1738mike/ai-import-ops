@@ -17,7 +17,7 @@
 - [[control-tower-triage-and-intake]]: server-side triage (mandatory packet per mode, free-day countdown, unresolved findings, readiness), the `summary`/`export`/`ingest` endpoints, the paged list envelope, and the `motion` shell with its `225px`/`58px` rail, 48px header, `Ctrl K` search, and intake drawer.
 - [[django-control-tower]]: current Django shipment operations shell, real-data dashboard filters/counts, CSV export, and workspace switching.
 - [[inbox-ingest-and-auto-created-shipments]]: Phase 1 — in-app inbox as the landing screen: forwarding webhook and IMAP ingest, per-attachment classification with stored confidence, matching by B/L/container/invoice/importer, review-flagged auto-created shipments, and the clerk's three ways to empty the queue.
-- [[queue-prioritisation-and-worklist]]: Phase 2 — the ranked worklist: the money/clock/paperwork scoring with its caps, the five urgency bands, demurrage priced only where a rate exists, `GET /api/shipments/queue/`, the `/queue` screen with its J/K/Enter/O/E/P key map, and the row drawer's real actions.
+- [[queue-prioritisation-and-worklist]]: Phase 2 — the exception queue: one row per unresolved exception, money at risk (valuation × open conflicts + demurrage) with unpriced rows never zero, checkable recommendations gated at 0.80, paperwork kept out of the accept path, `GET /api/queue/` with server-side sort and filters, the per-item `POST /api/queue/bulk-accept/` report, and the `/queue` screen with its J/K/Enter/E/O/Esc map, three-state drawer, and bulk toolbar as the post-login landing.
 
 ## Concepts
 
@@ -27,7 +27,7 @@
 - [[landed-cost-composition]]: levy chain, CIF derivation by Incoterm, and the structural no-estimates rules for duty bands, excise, FX provenance, and clearing charges.
 - [[deterministic-extraction-with-citations]]: how parsed documents become validated schema instances with page-level provenance.
 - [[compliance-audit-trail]]: the CheckResult record — rule version, timestamp, input hashes/IDs, field values, pass flag, failures — and why it makes decisions disputable.
-- [[discrepancy-resolution-and-readiness]]: stable finding keys, resolvable-versus-repairable findings, and how an audited resolution unblocks lodgement without rewriting the check result.
+- [[discrepancy-resolution-and-readiness]]: stable finding keys, resolvable-versus-repairable findings, who is allowed to decide (checkable facts, the 0.75 equivocal band, and repairs that are never offered as decisions), and how an audited resolution unblocks lodgement without rewriting the check result.
 
 ## Answers
 
