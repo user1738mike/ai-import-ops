@@ -25,7 +25,7 @@ vi.mock("../../lib/api", () => ({ ...api, ApiError: class ApiError extends Error
  * The source pane is the only part of the workbench that can fail on its own.
  * These stubs make it fail on demand so the screen around it can be checked.
  */
-const viewer = vi.hoisted(() => ({ mounts: 0, failOnMounts: 1 }));
+const viewer = vi.hoisted(() => ({ mounts: 0, failOnMounts: 1, throwOnMounts: 0 }));
 
 vi.mock("../../components/pdf/source-pdf", () => {
   function StubViewer({ onError }: { onError: (message: string) => void }) {
@@ -34,6 +34,12 @@ vi.mock("../../components/pdf/source-pdf", () => {
     // first commit — the ordering that used to wipe the message.
     useEffect(() => {
       viewer.mounts += 1;
+      // A viewer that *throws* is not the same failure as a viewer that reports
+      // one: react-pdf throws from inside <Document>, and before the pane
+      // boundary that took the whole workbench down with it.
+      if (viewer.mounts <= viewer.throwOnMounts) {
+        throw new Error("Cannot read properties of undefined (reading 'withResolvers')");
+      }
       if (viewer.mounts <= viewer.failOnMounts) {
         setFailed(true);
         onError("Invalid PDF structure.");
@@ -137,6 +143,7 @@ describe("VerifyPage when the source viewer fails", () => {
   beforeEach(() => {
     viewer.mounts = 0;
     viewer.failOnMounts = 1;
+    viewer.throwOnMounts = 0;
   });
 
   it("explains the empty pane instead of leaving it blank", async () => {
@@ -171,6 +178,25 @@ describe("VerifyPage when the source viewer fails", () => {
     expect(await screen.findByText("Viewer ready.")).toBeInTheDocument();
     expect(screen.queryByText("The source PDF could not be displayed")).toBeNull();
     await waitFor(() => expect(viewer.mounts).toBe(2));
+  });
+
+  it("keeps the workbench when the viewer throws instead of reporting", async () => {
+    console.error = vi.fn();
+    viewer.failOnMounts = 0;
+    viewer.throwOnMounts = 1;
+    await renderWorkbench();
+
+    // The pane says what happened…
+    expect(
+      await screen.findByText("The PDF viewer hit an error", {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Cannot read properties of undefined (reading 'withResolvers')"),
+    ).toBeInTheDocument();
+
+    // …and the audit column, the reason the clerk is here, is untouched.
+    expect(screen.getByLabelText("Discrepancy and field inspector")).toBeInTheDocument();
+    expect(screen.queryByText("The terminal stopped before it could draw this screen")).toBeNull();
   });
 });
 

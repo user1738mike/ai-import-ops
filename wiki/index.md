@@ -29,6 +29,7 @@
 - [[deterministic-extraction-with-citations]]: how parsed documents become validated schema instances with page-level provenance.
 - [[compliance-audit-trail]]: the CheckResult record — rule version, timestamp, input hashes/IDs, field values, pass flag, failures — and why it makes decisions disputable.
 - [[discrepancy-resolution-and-readiness]]: stable finding keys, resolvable-versus-repairable findings, who is allowed to decide (checkable facts, the 0.75 equivocal band, the copilot's evidence and its 5-sample gate, and repairs that are never offered as decisions), and how an audited resolution unblocks lodgement without rewriting the check result.
+- [[blank-page-prevention]]: why React leaves an empty document (an uncaught render throw unmounts the root) and the layers that now stop it — the static boot panel in `index.html`, `TerminalBoundary` above `<App />`, the per-screen `RouteBoundary`, the pane-level `PdfViewerBoundary`, the stale-bundle detector that reloads once instead of looping, and the `Promise.withResolvers` polyfill pdf.js needs on pre-2024 browsers.
 
 ## Answers
 
