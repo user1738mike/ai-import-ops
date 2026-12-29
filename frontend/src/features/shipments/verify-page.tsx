@@ -13,6 +13,7 @@ import {
   RotateCw,
   ShieldCheck,
   Sparkles,
+  Trash2,
   UploadCloud,
   ZoomIn,
   ZoomOut,
@@ -32,14 +33,17 @@ import {
 import { Alert } from "../../components/ui/alert";
 import { BorderBeam } from "../../components/ui/border-beam";
 import { Button } from "../../components/ui/button";
+import { Dialog, DialogContent } from "../../components/ui/dialog";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import {
   addManualField,
+  deleteDocument,
   flagDiscrepancyPattern,
   getDiscrepancyRecommendation,
   resolveDiscrepancy,
   reviewField,
+  runComplianceCheck,
 } from "../../lib/api";
 import { useToast } from "../../components/ui/toast";
 import type {
@@ -176,6 +180,9 @@ export function VerifyPage() {
   const [flagDocument, setFlagDocument] = useState("");
   const [flagNote, setFlagNote] = useState("");
   const { pushToast } = useToast();
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [manual, setManual] = useState({
     field_name: "",
@@ -271,6 +278,56 @@ export function VerifyPage() {
       setError(requestError instanceof Error ? requestError.message : "Could not save the field.");
     } finally {
       setBusy(null);
+    }
+  }
+
+  /**
+   * Remove the document on screen.
+   *
+   * Deleting evidence changes the packet the audit was run against, so the
+   * report is re-run afterwards: a workbench that still cites a file the clerk
+   * just deleted is worse than one that takes a second longer. A failed
+   * re-audit never hides the deletion that already happened.
+   */
+  async function removeDocument() {
+    if (!selectedDocument) return;
+    const removedId = selectedDocument.id;
+    const removedLabel = documentTypeLabel(selectedDocument.document_type);
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const record = await deleteDocument(removedId);
+      setDeleteOpen(false);
+      const remaining = shipment.documents.filter((document) => document.id !== removedId);
+      setSelectedDocumentId(remaining[0]?.id ?? null);
+      setPage(1);
+      setPageCount(0);
+      setPinned(null);
+      setViewerFailure(null);
+      pushToast({
+        title: `${record.document_type_label} deleted`,
+        description: "The audit is being re-run against the documents that remain.",
+      });
+      refresh();
+      try {
+        await runComplianceCheck(shipment.id);
+        refresh();
+      } catch {
+        pushToast({
+          description:
+            "The document is gone, but the audit could not be re-run. Use Re-audit in the header.",
+          title: "Audit not re-run",
+          tone: "error",
+        });
+      }
+    } catch (requestError) {
+      setDeleteError(
+        requestError instanceof Error
+          ? requestError.message
+          : `Could not delete the ${removedLabel.toLowerCase()}.`,
+      );
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -507,8 +564,26 @@ export function VerifyPage() {
         reason: discrepancy.resolution.reason,
       });
     }
+    for (const deletion of shipment.document_deletions ?? []) {
+      events.push({
+        key: `deletion-${deletion.document_id}`,
+        at: deletion.deleted_at,
+        actor: deletion.deleted_by_username ?? "system",
+        action: "deleted",
+        subject: `${deletion.document_type_label} · ${deletion.original_filename}`,
+        change: "file removed from the packet",
+        reason: "",
+      });
+    }
     return events.sort((left, right) => right.at.localeCompare(left.at));
-  }, [discrepancies, shipment.documents]);
+  }, [discrepancies, shipment.documents, shipment.document_deletions]);
+
+  /**
+   * Evidence can be withdrawn only while the packet is still being prepared.
+   * The server enforces the same rule; disabling the control says why first.
+   */
+  const canDelete =
+    shipment.clearance_stage === "packet_received" || shipment.clearance_stage === "verified";
 
   /** First unresolved card wears the beam until the reviewer focuses another. */
   const beamKey = focusedDiscrepancy ?? openDiscrepancies[0]?.finding_key ?? null;
@@ -657,6 +732,29 @@ export function VerifyPage() {
                 <FileText aria-hidden="true" className="size-3.5" />
                 Open Raw File
               </a>
+              <span aria-hidden="true" className="mx-1 h-4 w-px bg-stone-200" />
+              {/* A lodged entry keeps its evidence: the server refuses too, so the
+                  control is disabled rather than left to fail. */}
+              <Button
+                aria-label={`Delete ${documentTypeLabel(selectedDocument.document_type)}`}
+                className={
+                  canDelete ? "text-stone-500 hover:text-red-700" : "text-stone-300"
+                }
+                disabled={!canDelete}
+                onClick={() => {
+                  setDeleteError(null);
+                  setDeleteOpen(true);
+                }}
+                size="icon-xs"
+                title={
+                  canDelete
+                    ? "Delete this document"
+                    : "A lodged entry keeps its source documents"
+                }
+                variant="ghost"
+              >
+                <Trash2 aria-hidden="true" />
+              </Button>
             </div>
 
             {pinned ? (
@@ -1512,6 +1610,66 @@ export function VerifyPage() {
           </div>
         </div>
       </section>
+
+      <Dialog
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleteError(null);
+            if (!deleting) setDeleteOpen(false);
+          }
+        }}
+        open={deleteOpen}
+      >
+        <DialogContent
+          description="Deleting evidence changes the packet the audit ran against, so the audit is re-run straight after."
+          title={
+            selectedDocument
+              ? `Delete the ${documentTypeLabel(selectedDocument.document_type).toLowerCase()}?`
+              : "Delete this document?"
+          }
+        >
+          <div className="space-y-3 px-4 py-4">
+            <p className="text-[13px] leading-[1.5] text-stone-600">
+              <Mono className="text-[12px] text-stone-800">
+                {selectedDocument?.original_filename ?? "This document"}
+              </Mono>{" "}
+              and everything extracted from it leave this shipment. The file is removed and
+              the checklist treats the document as unfiled again.
+            </p>
+            <p className="text-[12px] leading-[1.5] text-stone-500">
+              The removal stays in the audit trail with your name and the time — a shipment
+              has to be able to answer for what it used to hold.
+            </p>
+            {deleteError ? (
+              <p
+                className="rounded border border-red-200 bg-red-50 px-2 py-1.5 text-[12px] text-red-800"
+                role="alert"
+              >
+                {deleteError}
+              </p>
+            ) : null}
+            <div className="flex justify-end gap-2 border-t border-stone-100 pt-3">
+              <Button
+                disabled={deleting}
+                onClick={() => setDeleteOpen(false)}
+                size="small"
+                variant="ghost"
+              >
+                Keep document
+              </Button>
+              <Button
+                disabled={deleting}
+                onClick={() => void removeDocument()}
+                size="small"
+                variant="destructive"
+              >
+                {deleting ? <Loader2 aria-hidden="true" className="animate-spin" /> : null}
+                Delete document
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -17,6 +17,8 @@ const api = vi.hoisted(() => ({
   resolveDiscrepancy: vi.fn(),
   reviewField: vi.fn(),
   addManualField: vi.fn(),
+  deleteDocument: vi.fn(),
+  runComplianceCheck: vi.fn(),
 }));
 
 vi.mock("../../lib/api", () => ({ ...api, ApiError: class ApiError extends Error {} }));
@@ -110,7 +112,9 @@ const status = {
   ready_for_lodgement: false,
 } as ComplianceStatus;
 
-async function renderWorkbench(overrides: { status?: ComplianceStatus } = {}) {
+async function renderWorkbench(
+  overrides: { status?: ComplianceStatus; shipment?: Shipment; refresh?: () => void } = {},
+) {
   const { VerifyPage } = await import("./verify-page");
   const { ToastProvider } = await import("../../components/ui/toast");
   render(
@@ -121,10 +125,10 @@ async function renderWorkbench(overrides: { status?: ComplianceStatus } = {}) {
           element={
             <Outlet
               context={{
-                shipment,
+                shipment: overrides.shipment ?? shipment,
                 status: overrides.status ?? status,
                 valuation: null,
-                refresh: () => {},
+                refresh: overrides.refresh ?? (() => {}),
                 openUpload: () => {},
               }}
             />
@@ -381,5 +385,104 @@ describe("the discrepancy card and the copilot", () => {
     expect(
       await screen.findByText("No recommendation available — sample count too low."),
     ).toBeInTheDocument();
+  });
+});
+
+describe("deleting the document on screen", () => {
+  const deletion = {
+    document_id: 11,
+    document_type: "commercial_invoice" as const,
+    document_type_label: "Commercial invoice",
+    original_filename: "invoice.pdf",
+    file_hash: "abc",
+    uploaded_by_username: "wafula",
+    uploaded_at: "2026-12-27T08:00:00Z",
+    deleted_by_username: "wafula",
+    deleted_at: "2026-12-29T11:00:00Z",
+  };
+
+  beforeEach(() => {
+    viewer.mounts = 0;
+    viewer.failOnMounts = 0;
+    viewer.throwOnMounts = 0;
+    api.deleteDocument.mockReset();
+    api.runComplianceCheck.mockReset();
+    api.deleteDocument.mockResolvedValue(deletion);
+    api.runComplianceCheck.mockResolvedValue(undefined);
+  });
+
+  it("asks before removing anything", async () => {
+    const user = userEvent.setup();
+    const refresh = vi.fn();
+    await renderWorkbench({ refresh });
+
+    await user.click(screen.getByRole("button", { name: "Delete Commercial invoice" }));
+
+    expect(await screen.findByText("Delete the commercial invoice?")).toBeInTheDocument();
+    expect(screen.getByText("invoice.pdf")).toBeInTheDocument();
+    expect(api.deleteDocument).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Keep document" }));
+
+    await waitFor(() =>
+      expect(screen.queryByText("Delete the commercial invoice?")).toBeNull(),
+    );
+    expect(api.deleteDocument).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("removes the file, re-runs the audit and refreshes the packet", async () => {
+    const user = userEvent.setup();
+    const refresh = vi.fn();
+    await renderWorkbench({ refresh });
+
+    await user.click(screen.getByRole("button", { name: "Delete Commercial invoice" }));
+    await user.click(await screen.findByRole("button", { name: "Delete document" }));
+
+    await waitFor(() => expect(api.deleteDocument).toHaveBeenCalledWith(11));
+    await waitFor(() => expect(api.runComplianceCheck).toHaveBeenCalledWith(7));
+    expect(refresh).toHaveBeenCalled();
+    expect(await screen.findByText("Commercial invoice deleted")).toBeInTheDocument();
+  });
+
+  it("keeps the document and explains itself when the server refuses", async () => {
+    const user = userEvent.setup();
+    const refresh = vi.fn();
+    api.deleteDocument.mockRejectedValue(
+      new Error(
+        "This shipment is already at \u201cEntry lodged\u201d, so its source documents stay on file. Upload the corrected document instead.",
+      ),
+    );
+    await renderWorkbench({ refresh });
+
+    await user.click(screen.getByRole("button", { name: "Delete Commercial invoice" }));
+    await user.click(await screen.findByRole("button", { name: "Delete document" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Entry lodged");
+    // Nothing downstream ran: the audit still describes the document that is still here.
+    expect(api.runComplianceCheck).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Delete document" })).toBeEnabled();
+  });
+
+  it("is not offered once the entry is lodged", async () => {
+    await renderWorkbench({
+      shipment: { ...shipment, clearance_stage: "entry_lodged" } as Shipment,
+    });
+
+    const button = screen.getByRole("button", { name: "Delete Commercial invoice" });
+
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("title", "A lodged entry keeps its source documents");
+  });
+
+  it("keeps the removal in the audit trail", async () => {
+    await renderWorkbench({
+      shipment: { ...shipment, document_deletions: [deletion] } as unknown as Shipment,
+    });
+
+    expect(await screen.findByText(/file removed from the packet/)).toBeInTheDocument();
+    expect(screen.getByText("Commercial invoice · invoice.pdf")).toBeInTheDocument();
+    expect(screen.getByText("1 event")).toBeInTheDocument();
   });
 });

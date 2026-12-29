@@ -78,6 +78,7 @@ class ShipmentViewSet(
         "documents__extraction_runs",
         "check_runs__documents",
         "discrepancy_resolutions",
+        "document_deletions",
     )
     serializer_class = ShipmentSerializer
     permission_classes = (IsAuthenticated,)
@@ -89,6 +90,7 @@ class ShipmentViewSet(
                 "documents__extraction_runs",
                 "check_runs__documents",
                 "discrepancy_resolutions",
+                "document_deletions",
             )
             .select_related("importer_client")
         )
@@ -291,6 +293,7 @@ class ShipmentSummaryView(APIView):
                 "documents__extraction_runs",
                 "check_runs__documents",
                 "discrepancy_resolutions",
+                "document_deletions",
             )
             .select_related("importer_client")
         )
@@ -395,6 +398,7 @@ class ShipmentExportView(APIView):
                 "documents__extraction_runs",
                 "check_runs__documents",
                 "discrepancy_resolutions",
+                "document_deletions",
             )
             .select_related("importer_client")
         )
@@ -501,6 +505,7 @@ class ShipmentIngestView(APIView):
                 "documents__extraction_runs",
                 "check_runs__documents",
                 "discrepancy_resolutions",
+                "document_deletions",
             )
             .select_related("importer_client")
             .first()

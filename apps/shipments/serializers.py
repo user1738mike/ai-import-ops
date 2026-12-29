@@ -25,6 +25,8 @@ class ShipmentSerializer(serializers.ModelSerializer):
     """Create and return shipment records."""
 
     documents = serializers.SerializerMethodField()
+    # Bounded: the audit trail shows recent removals, not the whole history.
+    document_deletions = serializers.SerializerMethodField()
     latest_check = serializers.SerializerMethodField()
     audit_status = serializers.SerializerMethodField()
     free_days = serializers.SerializerMethodField()
@@ -64,6 +66,7 @@ class ShipmentSerializer(serializers.ModelSerializer):
             "created_from_inbox",
             "created_at",
             "documents",
+            "document_deletions",
             "latest_check",
             "audit_status",
             "free_days",
@@ -106,6 +109,15 @@ class ShipmentSerializer(serializers.ModelSerializer):
             obj.documents.all(),
             many=True,
             context=self.context,
+        ).data
+
+    def get_document_deletions(self, obj: Shipment) -> list[dict]:
+        """The removal record for documents this shipment no longer has."""
+        from apps.documents.serializers import DocumentDeletionSerializer
+
+        return DocumentDeletionSerializer(
+            obj.document_deletions.all()[:20],
+            many=True,
         ).data
 
     def get_latest_check(self, obj: Shipment) -> dict | None:

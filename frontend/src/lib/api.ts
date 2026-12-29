@@ -2,6 +2,7 @@ import type {
   BillingUsage,
   ComplianceStatus,
   DocumentType,
+  DocumentDeletionRecord,
   CreateShipmentInput,
   DemurragePayload,
   ExportPack,
@@ -243,6 +244,18 @@ export function setImporterClientTier(
 
 export function archiveImporterClient(id: number): Promise<void> {
   return request<void>(`/api/accounts/importer-clients/${id}/`, { method: "DELETE" });
+}
+
+/**
+ * Remove a filed source document from a shipment that is still being prepared.
+ *
+ * The server answers 409 once the entry has been lodged: a filed declaration
+ * keeps its evidence, and a correction goes in as a new upload instead.
+ */
+export function deleteDocument(documentId: number): Promise<DocumentDeletionRecord> {
+  return request<DocumentDeletionRecord>(`/api/documents/${documentId}/`, {
+    method: "DELETE",
+  });
 }
 
 export function getComplianceStatus(
