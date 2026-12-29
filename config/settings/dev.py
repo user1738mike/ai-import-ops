@@ -1,8 +1,22 @@
 """Development settings."""
 
+import os
+
 from .base import *  # noqa: F403
 
 DEBUG = True
+
+# A local checkout must run without a database server. When DATABASE_URL is
+# absent — from the environment and from .env — development falls back to a
+# file-backed SQLite database in the repository root (`db.sqlite3`, git-ignored),
+# so `manage.py migrate` works on a fresh clone and the data survives a restart
+# of the dev server. Docker/Postgres is still one variable away: set
+# DATABASE_URL and this block stands down.
+if not os.environ.get("DATABASE_URL"):
+    DATABASES["default"] = {  # noqa: F405
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": BASE_DIR / "db.sqlite3",  # noqa: F405
+    }
 
 ALLOWED_HOSTS = ["*"]
 
