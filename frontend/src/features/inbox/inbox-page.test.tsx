@@ -6,10 +6,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PageMetaProvider } from "../../components/layout/page-meta";
 import { InboxProvider } from "../../lib/inbox-store";
 import type { InboxMessage } from "../../lib/types";
-import { InboxPage, confidenceBadge } from "./inbox-page";
+import { InboxPage, attentionItemsForMessages, confidenceBadge } from "./inbox-page";
 
 const apiMocks = vi.hoisted(() => ({
   getInbox: vi.fn(),
+  getInboxActivity: vi.fn(),
+  getInboxShipmentGroups: vi.fn(),
   getShipmentPage: vi.fn(),
   createShipmentFromInbox: vi.fn(),
   attachInboxMessage: vi.fn(),
@@ -289,5 +291,167 @@ describe("InboxPage", () => {
     expect(
       screen.getByText("No unassigned documents need your attention."),
     ).toBeInTheDocument();
+  });
+
+  it("summarises the queue in the overview and filters from it", async () => {
+    const user = userEvent.setup();
+    apiMocks.getInbox.mockResolvedValue({
+      results: [message()],
+      counts: {
+        unprocessed: 1,
+        waiting: 3,
+        attachments: 5,
+        needs_review: 2,
+        processing_failed: 1,
+      },
+    });
+    renderInbox();
+
+    const overview = await screen.findByLabelText("Inbox overview");
+    expect(
+      await within(overview).findByRole("button", { name: /Waiting messages: 3/ }),
+    ).toBeInTheDocument();
+    expect(within(overview).getByRole("button", { name: /Needs review: 2/ })).toBeInTheDocument();
+    expect(
+      within(overview).getByRole("button", { name: /Processing failed: 1/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(overview).getByRole("button", { name: /Documents waiting: 5/ }),
+    ).toBeInTheDocument();
+
+    await user.click(
+      within(overview).getByRole("button", { name: /Needs review: 2/ }),
+    );
+    await waitFor(() =>
+      expect(apiMocks.getInbox).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "needs_review" }),
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("groups packets by shipment with completeness, and opens one into Incoming", async () => {
+    const user = userEvent.setup();
+    apiMocks.getInboxShipmentGroups.mockResolvedValue([
+      {
+        key: "shipment:7",
+        shipment_id: 7,
+        reference: "SHP-2026-0007",
+        importer_name: "Nairobi Retail Ltd",
+        grouping_confidence: 0.95,
+        completeness_percent: 63,
+        document_slots_present: 5,
+        document_slot_count: 8,
+        document_types_present: ["bill_of_lading"],
+        missing_document_labels: ["Packing list"],
+        message_count: 1,
+        document_count: 2,
+        latest_received_at: "2026-12-26T08:00:00Z",
+        messages: [
+          {
+            id: 11,
+            subject: "Packet for SHP-2026-0007",
+            from_email: "docs@supplier.cn",
+            received_at: "2026-12-26T08:00:00Z",
+            status: "classified",
+            attachment_count: 2,
+          },
+        ],
+      },
+    ]);
+    renderInbox();
+    await screen.findByText("Packet for SHP-2026-0007");
+
+    await user.click(screen.getByRole("tab", { name: "Shipment groups" }));
+
+    expect(await screen.findByText(/95% grouping confidence/)).toBeInTheDocument();
+    expect(screen.getByText(/Packet completeness/)).toBeInTheDocument();
+    expect(screen.getByText(/Still missing: Packing list/)).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: /Review Packet for SHP-2026-0007/ }),
+    );
+    expect(await screen.findByLabelText("Unassigned messages")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(apiMocks.getInbox).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "waiting" }),
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("buckets a packet by why it needs attention, including ambiguous matches", async () => {
+    const user = userEvent.setup();
+    const ambiguous = message();
+    ambiguous.candidate_matches = ambiguous.candidate_matches!.map((candidate, index) =>
+      index === 1 ? { ...candidate, confidence: 0.9 } : candidate,
+    );
+    const [item] = attentionItemsForMessages([ambiguous]);
+    expect(item!.reasons).toContain("Unclassified or low-confidence document");
+    expect(item!.reasons).toContain("Ambiguous shipment match");
+
+    renderInbox();
+    await screen.findByText("Packet for SHP-2026-0007");
+    await user.click(screen.getByRole("tab", { name: "Needs attention" }));
+
+    expect(
+      await screen.findByText("Unclassified or low-confidence document"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Unclassified or low-confidence document: 1/),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Review in Incoming" }));
+    expect(await screen.findByLabelText("Unassigned messages")).toBeInTheDocument();
+  });
+
+  it("shows the activity trail with working packet and shipment links", async () => {
+    const user = userEvent.setup();
+    apiMocks.getInboxActivity.mockResolvedValue([
+      {
+        kind: "received",
+        occurred_at: "2026-12-26T08:00:00Z",
+        title: "Document received",
+        detail: "Packet for SHP-2026-0007 · 2 document(s) via forward",
+        message_id: 11,
+        attachment_id: null,
+        shipment_id: null,
+        shipment_reference: "",
+      },
+      {
+        kind: "manual_correction",
+        occurred_at: "2026-12-26T09:00:00Z",
+        title: "Manual correction",
+        detail: "packing.pdf reclassified as Packing list by wafula",
+        message_id: 11,
+        attachment_id: 22,
+        shipment_id: null,
+        shipment_reference: "",
+      },
+      {
+        kind: "shipment_created",
+        occurred_at: "2026-12-26T10:00:00Z",
+        title: "Shipment created",
+        detail: "SHP-2026-0031 opened from the inbox for Nairobi Retail Ltd.",
+        message_id: null,
+        attachment_id: null,
+        shipment_id: 31,
+        shipment_reference: "SHP-2026-0031",
+      },
+    ]);
+    renderInbox();
+    await screen.findByText("Packet for SHP-2026-0007");
+
+    await user.click(screen.getByRole("tab", { name: "Activity" }));
+
+    expect(await screen.findByText(/packing\.pdf reclassified/)).toBeInTheDocument();
+    expect(screen.getAllByText("Manual correction").length).toBeGreaterThan(0);
+    const shipmentLink = screen.getByRole("link", { name: "Open SHP-2026-0031" });
+    expect(shipmentLink).toHaveAttribute("href", "/shipments/31/verify");
+
+    await user.click(
+      screen.getByRole("button", { name: /Open packet from document received activity/ }),
+    );
+    expect(await screen.findByLabelText("Unassigned messages")).toBeInTheDocument();
   });
 });

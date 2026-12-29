@@ -822,7 +822,52 @@ export interface InboxCounts {
   matched?: number;
   dismissed?: number;
   attachments: number;
+  /** Waiting packets whose background processing has not finished. */
+  processing_pending?: number;
+  /** Waiting packets with a processing failure a clerk can retry. */
+  processing_failed?: number;
+  /** Extra waiting attachments repeating a hash already in the queue. */
+  duplicate_attachments?: number;
   can_view_dismissed?: boolean;
+}
+
+export interface InboxActivityEvent {
+  /** received | classified | matched | shipment_created | manual_correction | processing_failed */
+  kind: string;
+  occurred_at: string;
+  title: string;
+  detail: string;
+  message_id: number | null;
+  attachment_id: number | null;
+  shipment_id: number | null;
+  shipment_reference: string;
+}
+
+export interface InboxShipmentGroupMessage {
+  id: number;
+  subject: string;
+  from_email: string;
+  received_at: string;
+  status: InboxStatus;
+  attachment_count: number;
+}
+
+export interface InboxShipmentGroup {
+  key: string;
+  shipment_id: number | null;
+  reference: string;
+  importer_name: string;
+  /** Weakest suggested-match confidence in the group; null when no shipment claimed it. */
+  grouping_confidence: number | null;
+  completeness_percent: number;
+  document_slots_present: number;
+  document_slot_count: number;
+  document_types_present: string[];
+  missing_document_labels: string[];
+  message_count: number;
+  document_count: number;
+  latest_received_at: string;
+  messages: InboxShipmentGroupMessage[];
 }
 
 export interface InboxPagination {

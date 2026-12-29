@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { CopyButton } from "../../components/data/copy-button";
@@ -40,15 +40,22 @@ import {
   attachInboxMessage,
   createShipmentFromInbox,
   dismissInboxMessage,
+  getInbox,
+  getInboxActivity,
+  getInboxShipmentGroups,
   getShipmentPage,
   reclassifyInboxAttachment,
   retryInboxMessage,
 } from "../../lib/api";
 import { useInbox, type InboxStatusFilter } from "../../lib/inbox-store";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../components/ui/tabs";
 import type {
   DocumentType,
+  InboxActivityEvent,
   InboxAttachment,
+  InboxCounts,
   InboxMessage,
+  InboxShipmentGroup,
   InboxSuggestedMatch,
 } from "../../lib/types";
 import { documentTypeLabel, formatTimestamp } from "../../lib/utils";
@@ -97,6 +104,542 @@ interface ShipmentOption {
   reference: string;
   importer_name: string;
   bill_or_awb_number: string;
+}
+
+/** One operational-summary card: a server count with the decision it drives. */
+export function OverviewStrip({
+  counts,
+  loading,
+  onWaiting,
+  onNeedsReview,
+  onFailed,
+}: {
+  counts: InboxCounts;
+  loading: boolean;
+  onWaiting: () => void;
+  onNeedsReview: () => void;
+  onFailed: () => void;
+}) {
+  const value = (count: number | undefined) => (loading ? "…" : (count ?? 0));
+  const cards: { label: string; value: number | undefined; hint: string; action?: () => void }[] = [
+    {
+      label: "Waiting messages",
+      value: counts.waiting,
+      hint: "Unprocessed and classified packets",
+      action: onWaiting,
+    },
+    {
+      label: "Needs review",
+      value: counts.needs_review,
+      hint: "Unclassified or under 80% confidence",
+      action: onNeedsReview,
+    },
+    {
+      label: "Processing failed",
+      value: counts.processing_failed,
+      hint: "Readable again from Needs attention",
+      action: onFailed,
+    },
+    {
+      label: "Documents waiting",
+      value: counts.attachments,
+      hint: "Attachments inside waiting packets",
+      action: onWaiting,
+    },
+  ];
+  return (
+    <section aria-label="Inbox overview" className="grid grid-cols-2 gap-2 px-4 pb-2 xl:grid-cols-4">
+      {cards.map((card) => (
+        <button
+          aria-label={`${card.label}: ${value(card.value)}. ${card.hint}`}
+          className="rounded-xl border border-stone-200 bg-white p-3 text-left outline-none transition-colors hover:border-indigo-300 focus-visible:ring-2 focus-visible:ring-indigo-500"
+          key={card.label}
+          onClick={card.action}
+          type="button"
+        >
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+            {card.label}
+          </span>
+          <span className="mt-1 block text-[20px] font-semibold leading-none tabular-nums text-stone-900">
+            {value(card.value)}
+          </span>
+          <span className="mt-1 block text-[11px] text-stone-500">{card.hint}</span>
+        </button>
+      ))}
+    </section>
+  );
+}
+
+export interface AttentionItem {
+  message: InboxMessage;
+  reasons: string[];
+  tone: PillTone;
+}
+
+/**
+ * Why each waiting packet needs a clerk, grouped from the queue the API
+ * returned. The categories mirror the server's own signals — processing
+ * state, classification confidence and candidate spread — rather than
+ * inventing a second opinion about the documents.
+ */
+export function attentionItemsForMessages(messages: InboxMessage[]): AttentionItem[] {
+  const hashCounts = new Map<string, number>();
+  for (const message of messages) {
+    for (const attachment of message.attachments) {
+      if (attachment.file_hash) {
+        hashCounts.set(attachment.file_hash, (hashCounts.get(attachment.file_hash) ?? 0) + 1);
+      }
+    }
+  }
+  const items: AttentionItem[] = [];
+  for (const message of messages) {
+    const reasons: string[] = [];
+    let tone: PillTone = "amber";
+    const failed =
+      message.processing_status === "failed" ||
+      Boolean(message.processing_error) ||
+      message.attachments.some((attachment) => attachment.processing_status === "failed");
+    if (failed) {
+      reasons.push("Processing failed");
+      tone = "red";
+    }
+    const weak = message.attachments.some(
+      (attachment) =>
+        !attachment.document_type ||
+        attachment.classification_confidence === null ||
+        attachment.classification_confidence < 0.8,
+    );
+    if (weak) reasons.push("Unclassified or low-confidence document");
+    const candidates: InboxSuggestedMatch[] =
+      message.candidate_matches ??
+      (message.suggested_match ? [message.suggested_match] : []);
+    if (
+      candidates.length >= 2 &&
+      candidates[0]!.confidence - candidates[1]!.confidence <= 0.1
+    ) {
+      reasons.push("Ambiguous shipment match");
+      if (tone !== "red") tone = "indigo";
+    }
+    if (!message.extracted_metadata?.importer_name || !message.extracted_metadata?.bill_or_awb_number) {
+      reasons.push("Missing shipment identifiers");
+    }
+    if (
+      message.attachments.some(
+        (attachment) =>
+          attachment.file_hash && (hashCounts.get(attachment.file_hash) ?? 0) > 1,
+      )
+    ) {
+      reasons.push("Duplicate document");
+    }
+    if (reasons.length) items.push({ message, reasons, tone });
+  }
+  return items;
+}
+
+function ShipmentGroupsPanel({
+  onOpenMessage,
+}: {
+  onOpenMessage: (messageId: number) => void;
+}) {
+  const [groups, setGroups] = useState<InboxShipmentGroup[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    getInboxShipmentGroups(controller.signal)
+      .then((response) => {
+        setGroups(response);
+        setError(null);
+      })
+      .catch((requestError: unknown) => {
+        if (controller.signal.aborted) return;
+        setError(
+          requestError instanceof Error
+            ? requestError.message
+            : "Could not load the shipment groups.",
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => load(), [load]);
+
+  if (loading && groups === null) {
+    return (
+      <Card className="mx-4 mt-2">
+        <LoadingState label="Grouping packets by shipment…" />
+      </Card>
+    );
+  }
+  if (error && groups === null) {
+    return (
+      <div className="mx-4 mt-2">
+        <ErrorState message={error} onRetry={load} title="Shipment groups unavailable" />
+      </div>
+    );
+  }
+  if (!groups?.length) {
+    return (
+      <EmptyState
+        description="Nothing is waiting. When packets arrive, they will be grouped here by the shipment they appear to belong to, with the packet gaps shown before you open a file."
+        title="No shipment groups yet"
+      />
+    );
+  }
+  return (
+    <ul className="grid max-h-full gap-2 overflow-y-auto px-4 pb-3 pt-2 xl:grid-cols-2">
+      {groups.map((group) => {
+        const badge =
+          group.grouping_confidence !== null
+            ? confidenceBadge(group.grouping_confidence)
+            : null;
+        return (
+          <li key={group.key}>
+            <Card className="p-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate text-[13px] font-semibold text-stone-900">
+                    {group.reference}
+                  </p>
+                  <p className="truncate text-[12px] text-stone-600">
+                    {group.importer_name || "Importer not read yet"}
+                  </p>
+                </div>
+                {badge ? (
+                  <StatusPill tone={badge.tone}>
+                    {badge.label} grouping confidence
+                  </StatusPill>
+                ) : (
+                  <StatusPill tone="neutral">No shipment claimed yet</StatusPill>
+                )}
+              </div>
+
+              <div className="mt-2">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-stone-500">
+                  <span>
+                    Packet completeness · {group.document_slots_present}/
+                    {group.document_slot_count} slots
+                  </span>
+                  <span className="font-mono tabular-nums">{group.completeness_percent}%</span>
+                </div>
+                <div
+                  aria-hidden="true"
+                  className="mt-1 h-1.5 overflow-hidden rounded-full bg-stone-100"
+                >
+                  <div
+                    className="h-full rounded-full bg-indigo-500"
+                    style={{ width: `${group.completeness_percent}%` }}
+                  />
+                </div>
+                <p className="mt-1 text-[11px] text-stone-500">
+                  {group.missing_document_labels.length
+                    ? `Still missing: ${group.missing_document_labels.join(", ")}`
+                    : "Every packet slot is present."}
+                </p>
+              </div>
+
+              <ul className="mt-2 space-y-1">
+                {group.messages.map((message) => (
+                  <li key={message.id}>
+                    <button
+                      aria-label={`Review ${message.subject || "packet"}`}
+                      className="flex w-full items-center justify-between gap-2 rounded border border-stone-200 px-2 py-1.5 text-left outline-none transition-colors hover:border-indigo-300 focus-visible:ring-2 focus-visible:ring-indigo-500"
+                      onClick={() => onOpenMessage(message.id)}
+                      type="button"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-[12px] font-medium text-stone-800">
+                          {message.subject || "(no subject)"}
+                        </span>
+                        <span className="block truncate text-[11px] text-stone-500">
+                          {formatTimestamp(message.received_at)} · {message.attachment_count}{" "}
+                          document(s)
+                        </span>
+                      </span>
+                      <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-stone-400" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 text-[11px] tabular-nums text-stone-500">
+                {group.message_count} packet{group.message_count === 1 ? "" : "s"} ·{" "}
+                {group.document_count} document{group.document_count === 1 ? "" : "s"} · latest{" "}
+                {formatTimestamp(group.latest_received_at)}
+              </p>
+            </Card>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function NeedsAttentionPanel({
+  onOpenMessage,
+  onRetry,
+}: {
+  onOpenMessage: (messageId: number, attachmentId?: number | null) => void;
+  onRetry: (message: InboxMessage) => Promise<void>;
+}) {
+  const [messages, setMessages] = useState<InboxMessage[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    getInbox({ status: "waiting", page: 1, page_size: 100 }, controller.signal)
+      .then((response) => {
+        setMessages(response.results);
+        setError(null);
+      })
+      .catch((requestError: unknown) => {
+        if (controller.signal.aborted) return;
+        setError(
+          requestError instanceof Error
+            ? requestError.message
+            : "Could not load the waiting queue.",
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => load(), [load]);
+
+  if (loading && messages === null) {
+    return (
+      <Card className="mx-4 mt-2">
+        <LoadingState label="Reading the waiting queue…" />
+      </Card>
+    );
+  }
+  if (error && messages === null) {
+    return (
+      <div className="mx-4 mt-2">
+        <ErrorState message={error} onRetry={load} title="Needs attention unavailable" />
+      </div>
+    );
+  }
+
+  const items = attentionItemsForMessages(messages ?? []);
+  if (!items.length) {
+    return (
+      <EmptyState
+        description="Every waiting packet is classified confidently, carries its identifiers, and read without a processing failure."
+        title="Nothing needs attention"
+      />
+    );
+  }
+
+  const reasonCounts = new Map<string, number>();
+  for (const item of items) {
+    for (const reason of item.reasons) {
+      reasonCounts.set(reason, (reasonCounts.get(reason) ?? 0) + 1);
+    }
+  }
+
+  return (
+    <div className="min-h-0 px-4 pb-3 pt-2">
+      <div className="flex flex-wrap items-center gap-1.5 pb-2" aria-label="Attention summary">
+        {[...reasonCounts.entries()].map(([reason, count]) => (
+          <StatusPill key={reason} tone={reason === "Processing failed" ? "red" : "amber"}>
+            {reason}: {count}
+          </StatusPill>
+        ))}
+      </div>
+      <ul className="space-y-2 overflow-y-auto">
+        {items.map((item) => {
+          const failed = item.reasons.includes("Processing failed");
+          const weakAttachment =
+            item.message.attachments.find(
+              (attachment) =>
+                !attachment.document_type ||
+                attachment.classification_confidence === null ||
+                attachment.classification_confidence < 0.8,
+            ) ?? item.message.attachments[0];
+          return (
+            <li key={item.message.id}>
+              <Card className="p-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-[13px] font-semibold text-stone-900">
+                      {item.message.subject || "(no subject)"}
+                    </p>
+                    <p className="truncate text-[11px] text-stone-500">
+                      {item.message.from_email || "unknown sender"} ·{" "}
+                      {formatTimestamp(item.message.received_at)}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    {item.reasons.map((reason) => (
+                      <StatusPill
+                        key={reason}
+                        tone={reason === "Processing failed" ? "red" : item.tone}
+                      >
+                        {reason}
+                      </StatusPill>
+                    ))}
+                  </div>
+                </div>
+                {failed && item.message.processing_error ? (
+                  <p className="mt-1.5 truncate text-[12px] text-red-700">
+                    {item.message.processing_error}
+                  </p>
+                ) : null}
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  <Button
+                    onClick={() =>
+                      onOpenMessage(item.message.id, weakAttachment?.id ?? null)
+                    }
+                    size="small"
+                  >
+                    Review in Incoming
+                  </Button>
+                  {failed ? (
+                    <Button
+                      onClick={() => void onRetry(item.message).then(() => load())}
+                      size="small"
+                      variant="outline"
+                    >
+                      <RefreshCw aria-hidden="true" />
+                      Retry processing
+                    </Button>
+                  ) : null}
+                </div>
+              </Card>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+const ACTIVITY_ICONS: Record<string, typeof Mail> = {
+  received: Mail,
+  classified: FileText,
+  matched: Check,
+  shipment_created: Inbox,
+  manual_correction: ShieldAlert,
+  processing_failed: X,
+};
+
+function ActivityPanel({
+  onOpenMessage,
+}: {
+  onOpenMessage: (messageId: number) => void;
+}) {
+  const [events, setEvents] = useState<InboxActivityEvent[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    getInboxActivity(30, controller.signal)
+      .then((response) => {
+        setEvents(response);
+        setError(null);
+      })
+      .catch((requestError: unknown) => {
+        if (controller.signal.aborted) return;
+        setError(
+          requestError instanceof Error
+            ? requestError.message
+            : "Could not load the inbox activity.",
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => load(), [load]);
+
+  if (loading && events === null) {
+    return (
+      <Card className="mx-4 mt-2">
+        <LoadingState label="Reading inbox activity…" />
+      </Card>
+    );
+  }
+  if (error && events === null) {
+    return (
+      <div className="mx-4 mt-2">
+        <ErrorState message={error} onRetry={load} title="Activity unavailable" />
+      </div>
+    );
+  }
+  if (!events?.length) {
+    return (
+      <EmptyState
+        description="Receipts, classifications, matches and corrections will appear here as the mailbox is processed."
+        title="No activity yet"
+      />
+    );
+  }
+  return (
+    <ul className="min-h-0 space-y-2 overflow-y-auto px-4 pb-3 pt-2">
+      {events.map((event, index) => {
+        const Icon = ACTIVITY_ICONS[event.kind] ?? FileText;
+        const tone: PillTone =
+          event.kind === "processing_failed"
+            ? "red"
+            : event.kind === "manual_correction"
+              ? "amber"
+              : event.kind === "received" || event.kind === "classified"
+                ? "neutral"
+                : "emerald";
+        return (
+          <li key={`${event.kind}-${event.occurred_at}-${index}`}>
+            <Card className="flex items-start gap-2.5 p-3">
+              <span className="mt-0.5 text-stone-400">
+                <Icon aria-hidden="true" className="size-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <StatusPill tone={tone}>{event.title}</StatusPill>
+                  <span className="text-[11px] tabular-nums text-stone-500">
+                    {formatTimestamp(event.occurred_at)}
+                  </span>
+                </div>
+                <p className="mt-1 truncate text-[12px] text-stone-700">{event.detail}</p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {event.message_id ? (
+                    <Button
+                      aria-label={`Open packet from ${event.title.toLowerCase()} activity`}
+                      onClick={() => onOpenMessage(event.message_id!)}
+                      size="xs"
+                      variant="outline"
+                    >
+                      Open packet
+                    </Button>
+                  ) : null}
+                  {event.shipment_id ? (
+                    <Link
+                      className="inline-flex h-6 items-center rounded-md px-2 text-[11px] font-semibold text-indigo-700 hover:underline"
+                      to={`/shipments/${event.shipment_id}/verify`}
+                    >
+                      Open {event.shipment_reference || "shipment"}
+                    </Link>
+                  ) : null}
+                </div>
+              </div>
+            </Card>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 /**
@@ -166,6 +709,39 @@ export function InboxPage() {
     const attachment = attachmentId ?? message.attachments[0]?.id;
     if (attachment) next.set("attachment", String(attachment));
     else next.delete("attachment");
+    setSearchParams(next, { replace: true });
+  }
+
+  // The command-centre sections share one URL: ?view=groups|attention|activity
+  // (absent means the Incoming triage workspace). Selection params survive
+  // section switches so a clerk can jump from a group or an activity row
+  // straight into the packet.
+  const viewParam = searchParams.get("view");
+  const view =
+    viewParam === "groups" || viewParam === "attention" || viewParam === "activity"
+      ? viewParam
+      : "incoming";
+
+  function changeView(nextView: string) {
+    const next = new URLSearchParams(searchParams);
+    if (nextView === "incoming") next.delete("view");
+    else next.set("view", nextView);
+    setSearchParams(next, { replace: true });
+  }
+
+  function openMessageById(
+    messageId: number,
+    status: InboxStatusFilter = "waiting",
+    attachmentId?: number | null,
+  ) {
+    setQuery({ status });
+    setSelectedMessageId(messageId);
+    setSelectedAttachmentId(attachmentId ?? null);
+    const next = new URLSearchParams(searchParams);
+    next.set("message", String(messageId));
+    if (attachmentId) next.set("attachment", String(attachmentId));
+    else next.delete("attachment");
+    next.delete("view");
     setSearchParams(next, { replace: true });
   }
 
@@ -357,11 +933,11 @@ export function InboxPage() {
         <div>
           <h1 className="flex items-center gap-1.5 text-[16px] font-semibold tracking-tight text-stone-900">
             <Inbox aria-hidden="true" className="size-4 text-indigo-600" />
-            Inbox
+            Intelligence Inbox
           </h1>
           <p className="mt-0.5 text-[12px] text-stone-500">
-            Mail that arrived at the forwarding address or the connected mailbox, classified
-            before you open it.
+            Incoming shipment documents, classified and grouped before you open them — review
+            exceptions, approve the suggested shipment, and move on.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -392,6 +968,35 @@ export function InboxPage() {
         </div>
       ) : null}
 
+      {!(error && !messages.length) ? (
+        <OverviewStrip
+          counts={counts}
+          loading={loading && !messages.length}
+          onFailed={() => changeView("attention")}
+          onNeedsReview={() => {
+            changeView("incoming");
+            setQuery({ status: "needs_review" });
+          }}
+          onWaiting={() => {
+            changeView("incoming");
+            setQuery({ status: "waiting" });
+          }}
+        />
+      ) : null}
+
+      <Tabs
+        className="flex min-h-0 flex-1 flex-col"
+        onValueChange={changeView}
+        value={view}
+      >
+        <TabsList aria-label="Intelligence Inbox sections" className="mx-4">
+          <TabsTrigger value="incoming">Incoming</TabsTrigger>
+          <TabsTrigger value="groups">Shipment groups</TabsTrigger>
+          <TabsTrigger value="attention">Needs attention</TabsTrigger>
+          <TabsTrigger value="activity">Activity</TabsTrigger>
+        </TabsList>
+
+        <TabsContent className="flex min-h-0 flex-1 flex-col" value="incoming">
       {loading && !messages.length ? (
         <Card className="m-3">
           <LoadingState label="Reading the inbox…" />
@@ -1153,6 +1758,25 @@ export function InboxPage() {
           </section>
         </div>
       )}
+        </TabsContent>
+
+        <TabsContent className="flex min-h-0 flex-1 flex-col" value="groups">
+          <ShipmentGroupsPanel onOpenMessage={(id) => openMessageById(id, "waiting")} />
+        </TabsContent>
+
+        <TabsContent className="flex min-h-0 flex-1 flex-col" value="attention">
+          <NeedsAttentionPanel
+            onOpenMessage={(id, attachmentId) =>
+              openMessageById(id, "waiting", attachmentId)
+            }
+            onRetry={(message) => retry(message)}
+          />
+        </TabsContent>
+
+        <TabsContent className="flex min-h-0 flex-1 flex-col" value="activity">
+          <ActivityPanel onOpenMessage={(id) => openMessageById(id, "all")} />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

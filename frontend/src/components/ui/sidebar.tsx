@@ -13,6 +13,7 @@ import {
   type ButtonHTMLAttributes,
   type ComponentProps,
   type CSSProperties,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 
@@ -349,13 +350,28 @@ interface SidebarMenuButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
 
 export const SidebarMenuButton = forwardRef<HTMLButtonElement, SidebarMenuButtonProps>(
   (
-    { asChild = false, isActive = false, tooltip, tone = "default", className, ...props },
+    {
+      asChild = false,
+      isActive = false,
+      tooltip,
+      tone = "default",
+      className,
+      onClick,
+      ...props
+    },
     ref,
   ) => {
-    const { isMobile, state } = useSidebar();
+    const { isMobile, state, setOpenMobile } = useSidebar();
     const Comp = asChild ? Slot : "button";
+    // On mobile the rail is a sheet over the page: choosing a destination
+    // must dismiss it, or the navigation looks like it did nothing.
+    const handleClick = (event: MouseEvent<HTMLElement>) => {
+      onClick?.(event as MouseEvent<HTMLButtonElement>);
+      if (isMobile) setOpenMobile(false);
+    };
     const button = (
       <Comp
+        onClick={handleClick}
         className={cn(
           sidebarMenuButtonClasses,
           isActive
