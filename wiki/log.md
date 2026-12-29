@@ -1,3 +1,10 @@
+- 2026-12-29: Rail navigation fix — choosing a destination from the mobile rail sheet now
+closes the sheet (`SidebarMenuButton` composes its onClick with `setOpenMobile(false)` on
+mobile, matching upstream shadcn). Previously the route changed underneath the still-open
+sheet, so the Inbox (and every other rail) button looked dead on small screens. Regression-
+proven: a layout-mounted shell test clicks Inbox in the open sheet, lands on the Inbox
+screen, and asserts the dialog is gone (fails without the fix); desktop click-through and
+`aria-current` covered too. Frontend verify clean (190 vitest/25 files, tsc, eslint, build).
 - 2026-12-29: Intelligence Inbox command centre. The existing Phase 1 triage workspace
 becomes the Incoming section of the Intelligence Inbox: an overview strip (waiting,
 needs-review, processing-failed, documents-waiting — each card filters the queue),

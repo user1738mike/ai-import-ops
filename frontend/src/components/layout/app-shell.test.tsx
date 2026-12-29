@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Session } from "../../lib/types";
@@ -76,6 +76,32 @@ function queueResponse(total: number) {
   };
 }
 
+/**
+ * The shell as a layout route, the way app.tsx mounts it: navigation swaps
+ * the outlet page while the rail (and any open mobile sheet) survives —
+ * which is exactly what the click-through tests below need to observe.
+ */
+function renderShellWithLayout() {
+  const onSessionChange = vi.fn();
+  render(
+    <MemoryRouter initialEntries={["/shipments"]}>
+      <Routes>
+        <Route
+          element={
+            <AppShell onSessionChange={onSessionChange} session={session}>
+              <Outlet />
+            </AppShell>
+          }
+        >
+          <Route path="/shipments" element={<p>Register body</p>} />
+          <Route path="/inbox" element={<p>Inbox screen</p>} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  );
+  return { onSessionChange };
+}
+
 function renderShell() {
   const onSessionChange = vi.fn();
   render(
@@ -90,6 +116,7 @@ function renderShell() {
           }
         />
         <Route path="/login" element={<p>Sign in screen</p>} />
+        <Route path="/inbox" element={<p>Inbox screen</p>} />
         <Route path="/settings" element={<p>Settings screen</p>} />
       </Routes>
     </MemoryRouter>,
@@ -222,6 +249,57 @@ describe("AppShell", () => {
     expect(
       within(menu).getByRole("menuitem", { name: /Filter by importer client/ }),
     ).toBeInTheDocument();
+  });
+
+  it("navigates to the Intelligence Inbox from the rail's Inbox button", async () => {
+    const user = userEvent.setup();
+    renderShellWithLayout();
+    await screen.findByText("Register body");
+
+    const rail = screen.getByLabelText("Workspace navigation");
+    const inboxLink = within(rail).getByRole("link", { name: /Inbox/ });
+    expect(inboxLink).toHaveAttribute("href", "/inbox");
+
+    await user.click(inboxLink);
+
+    expect(await screen.findByText("Inbox screen")).toBeInTheDocument();
+    expect(within(rail).getByRole("link", { name: /Inbox/ })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  it("closes the mobile rail sheet when the Inbox button is chosen", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "matchMedia",
+      (query: string) => ({
+        matches: query.includes("max-width"),
+        media: query,
+        onchange: null,
+        addEventListener() {},
+        removeEventListener() {},
+        addListener() {},
+        removeListener() {},
+        dispatchEvent() {
+          return false;
+        },
+      }),
+    );
+    try {
+      renderShellWithLayout();
+      await screen.findByText("Register body");
+
+      await user.click(screen.getByRole("button", { name: /sidebar/i }));
+      const inboxLink = await screen.findByRole("link", { name: /Inbox/ });
+      await user.click(inboxLink);
+
+      expect(await screen.findByText("Inbox screen")).toBeInTheDocument();
+      // The sheet must dismiss, or the navigation looks like it did nothing.
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("collapses the rail and remembers the choice", async () => {
