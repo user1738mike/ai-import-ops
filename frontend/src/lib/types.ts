@@ -50,6 +50,8 @@ export interface ImporterClient {
   phone?: string;
   tax_id?: string;
   address?: string;
+  /** "" when nobody has ranked the client; the queue sorts unranked last. */
+  tier?: CustomerTier | "";
   is_active?: boolean;
   created_at?: string;
   updated_at?: string;
@@ -643,46 +645,94 @@ export interface InboxSettings {
 
 /* ------------------------------------------------------------------ queue -- */
 
-export type QueueUrgency = "overdue" | "demurrage" | "blocked" | "ready" | "in_flight";
+export type ExceptionType =
+  | "discrepancy"
+  | "missing_document"
+  | "unextractable_document"
+  | "audit_pending";
 
-export interface QueueRow {
+export type QueueSort = "money_at_risk" | "free_days" | "customer_tier";
+
+export type CustomerTier = "A" | "B" | "C";
+
+export interface QueueRecommendation {
+  kind: string;
+  /** The document type the engine would accept. */
+  document: string;
+  reason: string;
+  /** A ratio as a string: 0.00–1.00, never a float. */
+  confidence: string;
+}
+
+/** One unresolved exception — the unit the queue actually works in. */
+export interface ExceptionRow {
+  exception_key: string;
+  exception_type: ExceptionType;
+  exception_label: string;
+  detail: string;
   shipment_id: number;
-  reference: string;
-  importer_name: string;
-  bill_or_awb_number: string;
-  transport_mode: TransportMode;
-  port_of_discharge: string;
-  clearance_stage: ClearanceStage;
-  clearance_stage_label: string;
-  ata_date: string | null;
-  free_days_allowed: number | null;
+  shipment_ref: string;
+  importer: string;
+  customer_tier: CustomerTier | null;
+  field_name: string | null;
+  documents: DocumentType[];
+  /** Evidence: the value each document carries for the conflicted field. */
+  values: Record<string, string>;
+  resolvable: boolean;
+  /** Money is a string so no float ever touches a rate or an accrual. */
+  money_at_risk: string | null;
+  money_at_risk_currency: string | null;
+  /** True when exposure exists that the file cannot price (no valuation/FX). */
+  money_at_risk_unpriced: boolean;
+  duty_at_risk: string | null;
+  demurrage_at_risk: string | null;
   free_days_remaining: number | null;
   days_overdue: number;
-  /** Money is a string so no float ever touches a rate or an accrual. */
-  daily_demurrage_rate: string | null;
-  demurrage_amount: string | null;
-  demurrage_currency: string | null;
-  missing_document_types: DocumentType[];
-  unresolved_findings: number;
-  unresolved_mismatches: number;
-  has_check: boolean;
-  ready_to_lodge: boolean;
-  urgency: QueueUrgency;
-  urgency_label: string;
-  score: number;
-  reasons: string[];
+  blocked: boolean;
+  recommended_action: QueueRecommendation | null;
+  recommendation_confidence: string | null;
 }
 
 export interface QueueSummary {
   total: number;
-  by_urgency: Record<QueueUrgency, number>;
-  /** Only what an explicit daily rate can price. */
-  exposure: { currency: string; amount: string }[];
-  unpriced_overdue: number;
+  by_type: Record<ExceptionType, number>;
+  blocked: number;
+  tier_a: number;
+  with_recommendation: number;
+  /** Rows whose money at risk could not be priced. */
+  unpriced: number;
+  priced_rows: number;
+  exposure: { currency: string; amount: string };
+}
+
+export interface QueueFiltersEcho {
+  min_money_at_risk: string | null;
+  max_free_days: number | null;
+  blocked_only: boolean;
+  customer_tier: CustomerTier | null;
 }
 
 export interface QueueResponse {
-  rows: QueueRow[];
+  rows: ExceptionRow[];
   summary: QueueSummary;
+  sort: QueueSort;
+  filters: QueueFiltersEcho;
   generated_at: string;
+}
+
+export type BulkAcceptStatus = "accepted" | "skipped" | "failed";
+
+export interface BulkAcceptResult {
+  exception_key: string;
+  status: BulkAcceptStatus;
+  message: string;
+  resolution_id: number | null;
+}
+
+export interface BulkAcceptResponse {
+  results: BulkAcceptResult[];
+  accepted: number;
+  skipped: number;
+  failed: number;
+  threshold: string;
 }

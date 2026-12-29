@@ -361,6 +361,33 @@ def test_check_run_records_failure_for_incomplete_documents(api_client):
 
 
 @pytest.mark.django_db
+def test_check_run_endpoint_returns_the_newest_audit(api_client, settings, tmp_path):
+    """Re-auditing a file leaves several runs; GET must not raise MultipleObjects."""
+    settings.MEDIA_ROOT = tmp_path
+    shipment = _shipment(api_client, "SHP-API-RECHECK")
+    check_url = reverse("shipment-check", kwargs={"shipment_id": shipment["id"]})
+
+    assert api_client.get(check_url).status_code == 404
+    first = api_client.post(check_url, {}, format="json")
+    assert first.status_code == 201, first.data
+
+    # An audit is a snapshot, so an older run stays on the record.
+    shipment_row = Shipment.objects.get(pk=shipment["id"])
+    second = CheckRun.objects.create(
+        shipment=shipment_row,
+        rules_version=first.data["rules_version"],
+        document_set_hash="1" * 64,
+        passed=False,
+        result={},
+    )
+
+    response = api_client.get(check_url)
+
+    assert response.status_code == 200, response.data
+    assert response.data["id"] == second.pk
+
+
+@pytest.mark.django_db
 def test_check_run_reports_missing_document(api_client, settings, tmp_path):
     settings.MEDIA_ROOT = tmp_path
     shipment = _shipment(api_client, "SHP-API-MISSING")

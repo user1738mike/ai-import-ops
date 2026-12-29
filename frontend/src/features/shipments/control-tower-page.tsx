@@ -28,7 +28,7 @@ import { Mono } from "../../components/data/mono";
 import { StatusPill, type PillTone } from "../../components/data/status-pill";
 import { useShellActions } from "../../components/layout/shell-actions";
 import { Badge } from "../../components/ui/badge";
-import { Button } from "../../components/ui/button";
+import { Button, buttonVariants } from "../../components/ui/button";
 import { Card } from "../../components/ui/card";
 import { NumberTicker } from "../../components/ui/number-ticker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
@@ -598,6 +598,10 @@ export function ControlTowerPage() {
               )}
               Export CSV
             </Button>
+            {/* The register is for browsing; the queue is where work gets closed. */}
+            <Link className={buttonVariants({ size: "small", variant: "primary" })} to="/queue">
+              Open Exception Queue
+            </Link>
           </div>
         </div>
 

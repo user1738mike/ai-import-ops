@@ -14,7 +14,7 @@ const apiMocks = vi.hoisted(() => ({
   activateWorkspace: vi.fn(),
   getShipmentPage: vi.fn(),
   getInbox: vi.fn(),
-  getQueue: vi.fn(),
+  getExceptionQueue: vi.fn(),
 }));
 
 vi.mock("../../lib/api", () => ({
@@ -46,6 +46,35 @@ const me = {
   },
   usage: { processed_shipments: 3, cycle_start: "2026-12-01", cycle_end: "2026-12-31" },
 };
+
+function queueResponse(total: number) {
+  return {
+    rows: [],
+    summary: {
+      total,
+      by_type: {
+        discrepancy: total,
+        missing_document: 0,
+        unextractable_document: 0,
+        audit_pending: 0,
+      },
+      blocked: total,
+      tier_a: 0,
+      with_recommendation: 0,
+      unpriced: 0,
+      priced_rows: 0,
+      exposure: { currency: "KES", amount: "0.00" },
+    },
+    sort: "money_at_risk",
+    filters: {
+      min_money_at_risk: null,
+      max_free_days: null,
+      blocked_only: false,
+      customer_tier: null,
+    },
+    generated_at: "2026-12-27T09:00:00Z",
+  };
+}
 
 function renderShell() {
   const onSessionChange = vi.fn();
@@ -95,16 +124,7 @@ describe("AppShell", () => {
       results: [],
       counts: { unprocessed: 0, waiting: 0, attachments: 0 },
     });
-    apiMocks.getQueue.mockResolvedValue({
-      rows: [],
-      summary: {
-        total: 0,
-        by_urgency: { overdue: 0, demurrage: 0, blocked: 0, ready: 0, in_flight: 0 },
-        exposure: [],
-        unpriced_overdue: 0,
-      },
-      generated_at: "2026-12-27T09:00:00Z",
-    });
+    apiMocks.getExceptionQueue.mockResolvedValue(queueResponse(0));
     apiMocks.getMe.mockResolvedValue(me);
   });
 
@@ -146,24 +166,23 @@ describe("AppShell", () => {
     expect(screen.queryByLabelText(/messages waiting in the inbox/)).not.toBeInTheDocument();
   });
 
-  it("badges the queue with the files already past their free time", async () => {
-    apiMocks.getQueue.mockResolvedValue({
-      rows: [],
-      summary: {
-        total: 4,
-        by_urgency: { overdue: 2, demurrage: 1, blocked: 1, ready: 0, in_flight: 0 },
-        exposure: [],
-        unpriced_overdue: 2,
-      },
-      generated_at: "2026-12-27T09:00:00Z",
-    });
+  it("badges the rail with the open exceptions the queue holds", async () => {
+    apiMocks.getExceptionQueue.mockResolvedValue(queueResponse(4));
     renderShell();
 
     const rail = screen.getByLabelText("Workspace navigation");
-    expect(rail).toHaveTextContent("Queue");
-    expect(
-      await screen.findByLabelText("2 shipments past free time"),
-    ).toHaveTextContent("2");
+    expect(rail).toHaveTextContent("Exception Queue");
+    expect(await screen.findByLabelText("4 open exceptions")).toHaveTextContent("4");
+  });
+
+  it("puts the Exception Queue above Control Tower", async () => {
+    renderShell();
+
+    const rail = screen.getByLabelText("Workspace navigation");
+    const labels = Array.from(rail.querySelectorAll("a")).map((link) => link.textContent ?? "");
+    expect(labels.findIndex((label) => label.includes("Exception Queue"))).toBeLessThan(
+      labels.findIndex((label) => label.includes("Control Tower")),
+    );
   });
 
   it("shows the workspace and plan inside the switcher", async () => {
