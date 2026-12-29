@@ -263,19 +263,12 @@ describe("AppShell", () => {
     await user.click(signOutItem);
     expect(apiMocks.signOut).not.toHaveBeenCalled();
 
-    vi.useFakeTimers();
-    try {
-      act(() => {
-        signOutItem.dispatchEvent(
-          new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1 }),
-        );
-      });
-      act(() => {
-        vi.advanceTimersByTime(1200);
-      });
-    } finally {
-      vi.useRealTimers();
-    }
+    // Press-and-hold via keyboard (Enter keydown starts the row's 1s hold);
+    // the wait lets it fire with the key still down.
+    signOutItem.focus();
+    await user.keyboard("{Enter>}");
+    await new Promise((resolve) => setTimeout(resolve, 1250));
+    await user.keyboard("{/Enter}");
 
     await waitFor(() => expect(apiMocks.signOut).toHaveBeenCalledTimes(1));
     expect(onSessionChange).toHaveBeenCalledWith({
@@ -312,7 +305,8 @@ describe("AppShell", () => {
 
     const menu = await screen.findByRole("menu", { name: /Account menu for wafula/ });
     // Identity block sits above the menu rows: the whole panel is the scope.
-    const panel = trigger.parentElement!;
+    // The panel is portalled to <body>, so scope from the menu element.
+    const panel = menu.closest<HTMLElement>("div.fixed")!;
     // Also listed on the switcher page, hence getAllByText.
     expect(within(panel).getAllByText("wafula@example.co.ke").length).toBeGreaterThan(0);
     expect(within(panel).getAllByText("Nairobi Retail").length).toBeGreaterThan(0);

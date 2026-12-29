@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -83,14 +83,14 @@ describe("ProfileDropdown", () => {
     renderMenu([{ ...NAIROBI, kraPin: "" }]);
     const blank = renderMenu([{ ...NAIROBI, kraPin: "" }]);
     await openMenu(user, blank.container);
-    expect(within(blank.container).getByText("PIN not set").className).toContain("amber");
-    expect(within(blank.container).queryByText("P051234567X")).toBeNull();
+    expect(within(document.body).getByText("PIN not set").className).toContain("amber");
+    expect(within(document.body).queryByText("P051234567X")).toBeNull();
     blank.unmount();
 
     const malformed = renderMenu([{ ...NAIROBI, kraPin: "P0512345X" }]);
     await openMenu(user, malformed.container);
-    expect(within(malformed.container).getByText("PIN not set")).toBeInTheDocument();
-    expect(within(malformed.container).queryByText("P0512345X")).toBeNull();
+    expect(within(document.body).getByText("PIN not set")).toBeInTheDocument();
+    expect(within(document.body).queryByText("P0512345X")).toBeNull();
   });
 
   it("falls back to initials rather than calling a remote avatar service", async () => {
@@ -139,20 +139,17 @@ describe("ProfileDropdown", () => {
     await user.click(signOut);
     expect(onSignOut).not.toHaveBeenCalled();
 
-    vi.useFakeTimers();
-    try {
-      act(() => {
-        signOut.dispatchEvent(
-          new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1 }),
-        );
-      });
-      act(() => {
-        vi.advanceTimersByTime(400);
-      });
-      expect(onSignOut).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-    }
+    // Press-and-hold via keyboard: Enter keydown starts the same hold timer
+    // the pointer uses (300ms here); the wait lets it fire with the key still
+    // down. (userEvent.pointer refuses targets under pointer-events:none
+    // ancestors and raw dispatched PointerEvents do not reach React handlers
+    // in jsdom; keyboard events dispatch cleanly.)
+    signOut.focus();
+    await user.keyboard("{Enter>}");
+    expect(onSignOut).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(onSignOut).toHaveBeenCalledTimes(1);
+    await user.keyboard("{/Enter}");
   });
 
   it("renders Sign out disabled, with the reason, when sign-out is not configured", async () => {
