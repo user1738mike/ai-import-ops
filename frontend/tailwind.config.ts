@@ -10,6 +10,13 @@ import animate from "tailwindcss-animate";
  * no chart can introduce a blue or green that the rest of the product lacks.
  */
 export default {
+  /**
+   * Dark mode is a class on <html>, set by lib/preferences.ts from the profile
+   * menu's theme row. `media` would repaint the terminal whenever the operating
+   * system changed, which is not a choice the clerk made here; the class means
+   * the palette follows the switch in the menu, and nothing else.
+   */
+  darkMode: "class",
   content: [
     "./index.html",
     "./src/**/*.{ts,tsx}",

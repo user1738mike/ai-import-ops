@@ -34,6 +34,7 @@ INSTALLED_APPS = [
     "apps.core",
     "apps.billing",
     "apps.inbox",
+    "apps.portal",
 ]
 
 REST_FRAMEWORK = {

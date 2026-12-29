@@ -19,6 +19,7 @@ import type { Session, Shipment } from "../../lib/types";
 import { clearanceStageLabels, cn } from "../../lib/utils";
 import { useClientFilter } from "../../lib/workspace-store";
 import { AccountMenu } from "./account-menu";
+import { PortalNotifications } from "./portal-notifications";
 import { StatusPill } from "../data/status-pill";
 import { Input } from "../ui/input";
 import { ShimmerButton } from "../ui/shimmer-button";
@@ -333,6 +334,7 @@ export function GlobalHeader({
 
       <div className="ml-auto flex shrink-0 items-center gap-2 md:ml-3">
         <OmniSearch className="hidden sm:block" />
+        <PortalNotifications />
         <div className="hidden items-center gap-1.5 rounded-md border border-stone-200 px-2 py-1 lg:flex">
           <span className="max-w-36 truncate text-[11px] font-semibold tracking-tight text-stone-700">
             {session.active_workspace?.name ?? "No workspace"}

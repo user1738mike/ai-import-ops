@@ -14,7 +14,7 @@ const apiMocks = vi.hoisted(() => ({
   activateWorkspace: vi.fn(),
   getShipmentPage: vi.fn(),
   getInbox: vi.fn(),
-  getQueue: vi.fn(),
+  getExceptionQueue: vi.fn(),
 }));
 
 vi.mock("../../lib/api", () => ({
@@ -47,6 +47,35 @@ const me = {
   usage: { processed_shipments: 3, cycle_start: "2026-12-01", cycle_end: "2026-12-31" },
 };
 
+function queueResponse(total: number) {
+  return {
+    rows: [],
+    summary: {
+      total,
+      by_type: {
+        discrepancy: total,
+        missing_document: 0,
+        unextractable_document: 0,
+        audit_pending: 0,
+      },
+      blocked: total,
+      tier_a: 0,
+      with_recommendation: 0,
+      unpriced: 0,
+      priced_rows: 0,
+      exposure: { currency: "KES", amount: "0.00" },
+    },
+    sort: "money_at_risk",
+    filters: {
+      min_money_at_risk: null,
+      max_free_days: null,
+      blocked_only: false,
+      customer_tier: null,
+    },
+    generated_at: "2026-12-27T09:00:00Z",
+  };
+}
+
 function renderShell() {
   const onSessionChange = vi.fn();
   render(
@@ -61,6 +90,7 @@ function renderShell() {
           }
         />
         <Route path="/login" element={<p>Sign in screen</p>} />
+        <Route path="/settings" element={<p>Settings screen</p>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -70,6 +100,13 @@ function renderShell() {
 describe("AppShell", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    // The theme is a class on <html>; a test that chose Dark must not leak it.
+    document.documentElement.classList.remove("dark");
+    document.documentElement.style.colorScheme = "";
+    // jsdom's pointer capture is real enough to throw on a synthetic pointer
+    // id; the hold gesture only needs the call not to fail.
+    Element.prototype.setPointerCapture = vi.fn();
+    Element.prototype.releasePointerCapture = vi.fn();
     // The header's profile panel observes its own height; jsdom has no observer.
     vi.stubGlobal(
       "ResizeObserver",
@@ -95,16 +132,7 @@ describe("AppShell", () => {
       results: [],
       counts: { unprocessed: 0, waiting: 0, attachments: 0 },
     });
-    apiMocks.getQueue.mockResolvedValue({
-      rows: [],
-      summary: {
-        total: 0,
-        by_urgency: { overdue: 0, demurrage: 0, blocked: 0, ready: 0, in_flight: 0 },
-        exposure: [],
-        unpriced_overdue: 0,
-      },
-      generated_at: "2026-12-27T09:00:00Z",
-    });
+    apiMocks.getExceptionQueue.mockResolvedValue(queueResponse(0));
     apiMocks.getMe.mockResolvedValue(me);
   });
 
@@ -146,38 +174,49 @@ describe("AppShell", () => {
     expect(screen.queryByLabelText(/messages waiting in the inbox/)).not.toBeInTheDocument();
   });
 
-  it("badges the queue with the files already past their free time", async () => {
-    apiMocks.getQueue.mockResolvedValue({
-      rows: [],
-      summary: {
-        total: 4,
-        by_urgency: { overdue: 2, demurrage: 1, blocked: 1, ready: 0, in_flight: 0 },
-        exposure: [],
-        unpriced_overdue: 2,
-      },
-      generated_at: "2026-12-27T09:00:00Z",
-    });
+  it("badges the rail with the open exceptions the queue holds", async () => {
+    apiMocks.getExceptionQueue.mockResolvedValue(queueResponse(4));
     renderShell();
 
     const rail = screen.getByLabelText("Workspace navigation");
-    expect(rail).toHaveTextContent("Queue");
-    expect(
-      await screen.findByLabelText("2 shipments past free time"),
-    ).toHaveTextContent("2");
+    expect(rail).toHaveTextContent("Exception Queue");
+    expect(await screen.findByLabelText("4 open exceptions")).toHaveTextContent("4");
   });
 
-  it("shows the workspace and plan inside the switcher", async () => {
+  it("puts the Exception Queue above Control Tower", async () => {
+    renderShell();
+
+    const rail = screen.getByLabelText("Workspace navigation");
+    const labels = Array.from(rail.querySelectorAll("a")).map((link) => link.textContent ?? "");
+    expect(labels.findIndex((label) => label.includes("Exception Queue"))).toBeLessThan(
+      labels.findIndex((label) => label.includes("Control Tower")),
+    );
+  });
+
+  it("shows the workspace, plan and routes in the rail's profile menu", async () => {
     const user = userEvent.setup();
     renderShell();
     await screen.findByText("Register body");
 
-    expect(screen.getByRole("button", { name: "Workspace menu" })).toHaveTextContent(
-      "Nairobi Retail",
-    );
-    await user.click(screen.getByRole("button", { name: "Workspace menu" }));
+    const rail = document.querySelector<HTMLElement>('[data-sidebar="header"]');
+    expect(rail).not.toBeNull();
+    const trigger = within(rail!).getByRole("button", { name: "Open profile menu" });
+    // The expanded rail trigger is the identity card: agency over its real plan.
+    expect(trigger).toHaveTextContent("Nairobi Retail");
+    expect(trigger).toHaveTextContent("Plan: Agency");
 
-    expect((await screen.findAllByText("Plan: Agency")).length).toBeGreaterThan(0);
-    expect(screen.getByRole("menuitem", { name: /Filter by importer client/ })).toBeInTheDocument();
+    await user.click(trigger);
+
+    const menu = await screen.findByRole("menu", { name: /Account menu for wafula/ });
+    expect(within(menu).getByRole("menuitem", { name: /Control Tower/ })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: /Importer Clients/ })).toBeInTheDocument();
+    expect(
+      within(menu).getByRole("menuitem", { name: /Agency Settings & KRA PIN/ }),
+    ).toHaveTextContent("⌘,");
+    // The client scope lives in this rail's dialog, so the menu is its door.
+    expect(
+      within(menu).getByRole("menuitem", { name: /Filter by importer client/ }),
+    ).toBeInTheDocument();
   });
 
   it("collapses the rail and remembers the choice", async () => {
@@ -209,13 +248,33 @@ describe("AppShell", () => {
     expect(await screen.findByText("New shipment packet")).toBeInTheDocument();
   });
 
-  it("signs out from the workspace switcher", async () => {
+  it("signs out from the rail's profile menu, and only when the row is held", async () => {
     const user = userEvent.setup();
     const { onSessionChange } = renderShell();
     await screen.findByText("Register body");
 
-    await user.click(screen.getByRole("button", { name: "Workspace menu" }));
-    await user.click(await screen.findByRole("menuitem", { name: /Sign out/ }));
+    const rail = document.querySelector<HTMLElement>('[data-sidebar="header"]')!;
+    await user.click(within(rail).getByRole("button", { name: "Open profile menu" }));
+    const menu = await screen.findByRole("menu", { name: /Account menu for wafula/ });
+
+    // A click is not a sign-out: the row has to be held for its full second.
+    const signOutItem = within(menu).getByRole("menuitem", { name: /Sign out/ });
+    await user.click(signOutItem);
+    expect(apiMocks.signOut).not.toHaveBeenCalled();
+
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        signOutItem.dispatchEvent(
+          new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1 }),
+        );
+      });
+      act(() => {
+        vi.advanceTimersByTime(1200);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
 
     await waitFor(() => expect(apiMocks.signOut).toHaveBeenCalledTimes(1));
     expect(onSessionChange).toHaveBeenCalledWith({
@@ -276,23 +335,71 @@ describe("AppShell", () => {
     );
   });
 
-  it("carries the same profile menu in the rail footer", async () => {
+  it("collapses the rail to one avatar that still opens the whole menu", async () => {
     const user = userEvent.setup();
     renderShell();
     await screen.findByText("Register body");
 
-    const footer = document.querySelector<HTMLElement>('[data-sidebar="footer"]');
-    expect(footer).not.toBeNull();
-    const trigger = within(footer!).getByRole("button", { name: "Open profile menu" });
-    // Initials on the avatar, with the name and role beside it for the expanded
-    // rail — the rail hides that block itself when it collapses to icons.
+    await user.click(screen.getByRole("button", { name: /Collapse/ }));
+
+    const rail = document.querySelector<HTMLElement>('[data-sidebar="header"]')!;
+    const trigger = within(rail).getByRole("button", { name: "Open profile menu" });
+    // An avatar alone at 58px, tooltipped with who it belongs to.
+    expect(trigger).toHaveClass("size-10");
+    expect(trigger).toHaveAttribute("title", "wafula · Nairobi Retail");
     expect(within(trigger).getAllByText("W").length).toBeGreaterThan(0);
-    expect(within(trigger).getByText("wafula")).toBeInTheDocument();
-    expect(within(trigger).getByText("Nairobi Retail")).toBeInTheDocument();
 
     await user.click(trigger);
     const menu = await screen.findByRole("menu", { name: /Account menu for wafula/ });
-    expect(within(menu).getByRole("menuitem", { name: /Agency settings/ })).toBeInTheDocument();
-    expect(within(menu).getByRole("menuitem", { name: /Importer clients/ })).toBeInTheDocument();
+    // The full 288px panel, identical to the open rail's.
+    expect(within(menu).getByRole("menuitem", { name: /Agency Settings & KRA PIN/ })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: /Sign out/ })).toBeInTheDocument();
+  });
+
+  it("navigates the menu's routes in place, without a document load", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await screen.findByText("Register body");
+
+    const rail = document.querySelector<HTMLElement>('[data-sidebar="header"]')!;
+    await user.click(within(rail).getByRole("button", { name: "Open profile menu" }));
+    const menu = await screen.findByRole("menu", { name: /Account menu for wafula/ });
+    await user.click(within(menu).getByRole("menuitem", { name: /Agency Settings & KRA PIN/ }));
+
+    expect(await screen.findByText("Settings screen")).toBeInTheDocument();
+  });
+
+  it("opens Settings from ⌘, exactly as the menu promises", async () => {
+    renderShell();
+    await screen.findByText("Register body");
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ctrlKey: true, key: "," }));
+    });
+
+    expect(await screen.findByText("Settings screen")).toBeInTheDocument();
+  });
+
+  it("keeps the theme and presence choices in the browser", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await screen.findByText("Register body");
+
+    expect(document.documentElement).not.toHaveClass("dark");
+
+    const rail = document.querySelector<HTMLElement>('[data-sidebar="header"]')!;
+    await user.click(within(rail).getByRole("button", { name: "Open profile menu" }));
+    const menu = await screen.findByRole("menu", { name: /Account menu for wafula/ });
+
+    await user.click(within(menu).getByRole("menuitemradio", { name: "Dark" }));
+    expect(document.documentElement).toHaveClass("dark");
+    expect(window.localStorage.getItem("ai-import-ops.profile.theme")).toBe("dark");
+
+    await user.click(within(menu).getByRole("menuitemradio", { name: "Away" }));
+    expect(window.localStorage.getItem("ai-import-ops.profile.status")).toBe("away");
+    expect(within(menu).getByRole("menuitemradio", { name: "Away" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
   });
 });

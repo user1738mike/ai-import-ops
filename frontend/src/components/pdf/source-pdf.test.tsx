@@ -20,6 +20,12 @@ interface StubDocumentProps {
 vi.mock("react-pdf", () => ({
   pdfjs: { GlobalWorkerOptions: workerOptions },
   Document: ({ children, file, loading, onLoadError, onLoadSuccess }: StubDocumentProps) => {
+    if (file.url.includes("explodes")) {
+      // react-pdf throws from inside <Document> when its engine fails — the
+      // "The above error occurred in the <ForwardRef(Document2)> component"
+      // failure that used to unmount the whole workbench.
+      throw new Error("Cannot read properties of undefined (reading 'withResolvers')");
+    }
     useEffect(() => {
       if (file.url.includes("broken")) onLoadError(new Error("Invalid PDF structure."));
       if (file.url.includes("good")) onLoadSuccess({ numPages: 3 });
@@ -135,5 +141,31 @@ describe("SourcePdf", () => {
       vi.advanceTimersByTime(15_000);
     });
     expect(onError).not.toHaveBeenCalled();
+  });
+});
+
+describe("SourcePdf when react-pdf throws from inside <Document>", () => {
+  const originalConsoleError = console.error;
+
+  afterEach(() => {
+    console.error = originalConsoleError;
+  });
+
+  it("keeps the failure inside the pane and tells the workbench", async () => {
+    const errors: string[] = [];
+    console.error = vi.fn((...args: unknown[]) => {
+      errors.push(args.map((value) => String(value)).join(" "));
+    });
+
+    const { onError } = await renderViewer("/api/documents/11/file/explodes");
+
+    expect(screen.getByText("The PDF viewer could not start")).toBeInTheDocument();
+    expect(screen.getByText(/The audit column still works/)).toBeInTheDocument();
+    expect(onError).toHaveBeenCalledWith(
+      "Cannot read properties of undefined (reading 'withResolvers')",
+    );
+
+    // The boundary, not the root, is the component React asked to recover.
+    expect(errors.join("\n")).toContain("PdfViewerBoundary");
   });
 });

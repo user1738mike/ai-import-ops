@@ -59,6 +59,18 @@ class WorkspaceMembership(models.Model):
         ]
 
 
+class ImporterTier(models.TextChoices):
+    """How much the importer's work is worth to the agency.
+
+    Left blank when nobody has ranked the client: an unranked customer is not a
+    tier-C customer, and the exception queue sorts and filters on the difference.
+    """
+
+    A = "A", "Tier A — key account"
+    B = "B", "Tier B — regular"
+    C = "C", "Tier C — occasional"
+
+
 class ImporterClient(models.Model):
     """An importer represented by a freight-forwarder or broker workspace."""
 
@@ -72,6 +84,7 @@ class ImporterClient(models.Model):
     phone = models.CharField(max_length=32, blank=True)
     tax_id = models.CharField(max_length=64, blank=True)
     address = models.TextField(blank=True)
+    tier = models.CharField(max_length=1, choices=ImporterTier.choices, blank=True, default="")
     is_active = models.BooleanField(default=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

@@ -50,6 +50,8 @@ export interface ImporterClient {
   phone?: string;
   tax_id?: string;
   address?: string;
+  /** "" when nobody has ranked the client; the queue sorts unranked last. */
+  tier?: CustomerTier | "";
   is_active?: boolean;
   created_at?: string;
   updated_at?: string;
@@ -114,7 +116,11 @@ export interface ComplianceStatus {
 
 export interface DiscrepancyResolution {
   id: number;
-  resolution_action: "accept_source_a" | "accept_source_b" | "override";
+  resolution_action:
+    | "accept_source_a"
+    | "accept_source_b"
+    | "accept_recommended"
+    | "override";
   accepted_document: string;
   reason: string;
   resolved_by: number | null;
@@ -135,6 +141,81 @@ export interface Discrepancy {
   resolvable: boolean;
   unresolved: boolean;
   resolution: DiscrepancyResolution | null;
+}
+
+export interface ConsistencyCheckPayload {
+  check_type: "arithmetic" | "plausibility";
+  field_name: string;
+  passed: boolean;
+  message: string;
+}
+
+export interface DocumentConsistencyReport {
+  checks: ConsistencyCheckPayload[];
+  checked: number;
+  failed: number;
+  failures: string[];
+}
+
+/**
+ * What the reconciliation copilot would accept for one finding. A null
+ * recommendation is a valid answer: the pattern library has not seen this pair
+ * often enough, and the card falls back to asking the clerk.
+ */
+export interface DiscrepancyRecommendation {
+  finding_key: string;
+  field_name: string;
+  documents: string[];
+  recommended_document_type: string | null;
+  /** A ratio from `Decimal`, never re-derived here. */
+  confidence: string;
+  reasons: string[];
+  weaker_document: string | null;
+  sample_count: number;
+  min_samples: number;
+  pattern: {
+    importer_name: string;
+    supplier_name: string;
+    hs_code: string;
+    field_name: string;
+    document_type: string;
+    usually_correct_document_type: string;
+    sample_count: number;
+    disagreement_count: number;
+    confidence: string;
+  } | null;
+  consistency: Record<string, DocumentConsistencyReport>;
+  generated_at: string;
+}
+
+export interface PatternFlagResponse {
+  flag: {
+    id: number;
+    finding_key: string;
+    field_name: string;
+    documents: string[];
+    correct_document_type: string;
+    recommended_document_type: string;
+    agreed: boolean;
+    note: string;
+    flagged_by_username: string | null;
+    flagged_at: string;
+  };
+  pattern_entry: {
+    id: number;
+    importer_name: string;
+    supplier_name: string;
+    hs_code: string;
+    field_name: string;
+    document_type: string;
+    usually_correct_document_type: string;
+    sample_count: number;
+    disagreement_count: number;
+    /** A ratio from `Decimal`, never re-derived here. */
+    confidence: string;
+    last_seen_at: string;
+  };
+  recommendation: DiscrepancyRecommendation;
 }
 
 export interface FailureDetail {
@@ -211,9 +292,28 @@ export interface Shipment {
   created_from_inbox: boolean;
   created_at: string;
   documents: ShipmentDocument[];
+  /**
+   * Documents removed from this packet. The file is gone; this is what the
+   * audit trail keeps so the shipment can still answer for it.
+   */
+  document_deletions?: DocumentDeletionRecord[];
+  /** The live client-portal link, or null when nothing is shared. */
+  client_link?: ClientPortalLink | null;
   latest_check: CheckRun | null;
   audit_status: ShipmentAuditStatus;
   free_days: ShipmentFreeDays;
+}
+
+export interface DocumentDeletionRecord {
+  document_id: number;
+  document_type: DocumentType;
+  document_type_label: string;
+  original_filename: string;
+  file_hash: string;
+  uploaded_by_username: string | null;
+  uploaded_at: string | null;
+  deleted_by_username: string | null;
+  deleted_at: string;
 }
 
 export interface TriageCounts {
@@ -357,7 +457,7 @@ export interface DemurragePayload {
 }
 
 export interface ExportGate {
-  key: "discrepancies" | "documents" | "valuation";
+  key: "discrepancies" | "documents" | "valuation" | "preflight";
   label: string;
   passed: boolean;
   detail: string;
@@ -384,8 +484,51 @@ export interface ExportPack {
   gates: ExportGate[];
   check_rules_version: string | null;
   checked_at: string | null;
+  preflight_status: PreflightOverallStatus | null;
+  preflight_checked_at: string | null;
   generated_at: string;
   downloads: ExportDownload[];
+}
+
+export type PreflightOverallStatus = "blocked" | "warned" | "clear";
+
+export type PreflightSeverity = "blocker" | "warning" | "info";
+
+export type PreflightCheckStatus = "pass" | "warn" | "fail" | "skipped";
+
+/** One row of the KRA pre-flight report, cited to the file it was read from. */
+export interface PreflightFinding {
+  check: string;
+  severity: PreflightSeverity;
+  message: string;
+  document_type: string;
+  field_name: string;
+  page_number: number | null;
+  value: string | null;
+  skipped: boolean;
+}
+
+export interface PreflightCheck {
+  key: string;
+  label: string;
+  status: PreflightCheckStatus;
+  findings: number;
+  detail: string;
+}
+
+export interface PreflightReport {
+  id: number;
+  shipment_id: number;
+  reference: string;
+  overall_status: PreflightOverallStatus;
+  rules_version: string;
+  created_at: string;
+  created_by: string | null;
+  counts: { blockers: number; warnings: number; info: number };
+  checks: PreflightCheck[];
+  blockers: PreflightFinding[];
+  warnings: PreflightFinding[];
+  info: PreflightFinding[];
 }
 
 export interface KesBreakdown {
@@ -643,46 +786,215 @@ export interface InboxSettings {
 
 /* ------------------------------------------------------------------ queue -- */
 
-export type QueueUrgency = "overdue" | "demurrage" | "blocked" | "ready" | "in_flight";
+export type ExceptionType =
+  | "discrepancy"
+  | "missing_document"
+  | "unextractable_document"
+  | "audit_pending";
 
-export interface QueueRow {
+export type QueueSort = "money_at_risk" | "free_days" | "customer_tier";
+
+export type CustomerTier = "A" | "B" | "C";
+
+export interface QueueRecommendation {
+  kind: string;
+  /** The document type the engine would accept. */
+  document: string;
+  reason: string;
+  /** A ratio as a string: 0.00–1.00, never a float. */
+  confidence: string;
+}
+
+/** One unresolved exception — the unit the queue actually works in. */
+export interface ExceptionRow {
+  exception_key: string;
+  exception_type: ExceptionType;
+  exception_label: string;
+  detail: string;
   shipment_id: number;
-  reference: string;
-  importer_name: string;
-  bill_or_awb_number: string;
-  transport_mode: TransportMode;
-  port_of_discharge: string;
-  clearance_stage: ClearanceStage;
-  clearance_stage_label: string;
-  ata_date: string | null;
-  free_days_allowed: number | null;
+  shipment_ref: string;
+  importer: string;
+  customer_tier: CustomerTier | null;
+  field_name: string | null;
+  documents: DocumentType[];
+  /** Evidence: the value each document carries for the conflicted field. */
+  values: Record<string, string>;
+  resolvable: boolean;
+  /** Money is a string so no float ever touches a rate or an accrual. */
+  money_at_risk: string | null;
+  money_at_risk_currency: string | null;
+  /** True when exposure exists that the file cannot price (no valuation/FX). */
+  money_at_risk_unpriced: boolean;
+  duty_at_risk: string | null;
+  demurrage_at_risk: string | null;
   free_days_remaining: number | null;
   days_overdue: number;
-  /** Money is a string so no float ever touches a rate or an accrual. */
-  daily_demurrage_rate: string | null;
-  demurrage_amount: string | null;
-  demurrage_currency: string | null;
-  missing_document_types: DocumentType[];
-  unresolved_findings: number;
-  unresolved_mismatches: number;
-  has_check: boolean;
-  ready_to_lodge: boolean;
-  urgency: QueueUrgency;
-  urgency_label: string;
-  score: number;
-  reasons: string[];
+  blocked: boolean;
+  recommended_action: QueueRecommendation | null;
+  recommendation_confidence: string | null;
 }
 
 export interface QueueSummary {
   total: number;
-  by_urgency: Record<QueueUrgency, number>;
-  /** Only what an explicit daily rate can price. */
-  exposure: { currency: string; amount: string }[];
-  unpriced_overdue: number;
+  by_type: Record<ExceptionType, number>;
+  blocked: number;
+  tier_a: number;
+  with_recommendation: number;
+  /** Rows whose money at risk could not be priced. */
+  unpriced: number;
+  priced_rows: number;
+  exposure: { currency: string; amount: string };
+}
+
+export interface QueueFiltersEcho {
+  min_money_at_risk: string | null;
+  max_free_days: number | null;
+  blocked_only: boolean;
+  customer_tier: CustomerTier | null;
 }
 
 export interface QueueResponse {
-  rows: QueueRow[];
+  rows: ExceptionRow[];
   summary: QueueSummary;
+  sort: QueueSort;
+  filters: QueueFiltersEcho;
   generated_at: string;
+}
+
+export type BulkAcceptStatus = "accepted" | "skipped" | "failed";
+
+export interface BulkAcceptResult {
+  exception_key: string;
+  status: BulkAcceptStatus;
+  message: string;
+  resolution_id: number | null;
+}
+
+export interface BulkAcceptResponse {
+  results: BulkAcceptResult[];
+  accepted: number;
+  skipped: number;
+  failed: number;
+  threshold: string;
+}
+
+/* ------------------------------------------------------------ client portal */
+
+export interface ClientPortalLink {
+  id: number;
+  token: string;
+  portal_path: string;
+  is_active: boolean;
+  created_at: string;
+  revoked_at: string | null;
+  last_viewed_at: string | null;
+  /** Present on the create/rotate answer only. */
+  rotated?: boolean;
+}
+
+export interface PortalStageStep {
+  value: ClearanceStage;
+  label: string;
+  state: "done" | "current" | "upcoming";
+  reached_at: string | null;
+}
+
+export interface PortalBlocker {
+  code: string;
+  /** One plain-English sentence, already written for a client. */
+  sentence: string;
+}
+
+export interface PortalDocumentType {
+  document_type: DocumentType;
+  label: string;
+}
+
+export interface PortalCostFigure {
+  key: string;
+  label: string;
+  amount: string;
+}
+
+export interface PortalLandedCost {
+  available: boolean;
+  currency: string;
+  computed_at: string | null;
+  figures: PortalCostFigure[];
+  total: string | null;
+  per_unit: string | null;
+  charges: { description: string; currency: string; amount: string }[];
+  note: string;
+}
+
+export interface PortalAuditEntry {
+  stage: ClearanceStage;
+  label: string;
+  sentence: string;
+  occurred_at: string;
+}
+
+export interface PortalQuestion {
+  body: string;
+  asked_by_name: string;
+  created_at: string;
+  answered_at: string | null;
+}
+
+export interface PortalPayload {
+  agency: { name: string; kra_pin: string };
+  shipment: {
+    reference: string;
+    importer_name: string;
+    transport_mode: TransportMode;
+    transport_mode_label: string;
+    bill_or_awb_number: string;
+    incoterm: string;
+    port_of_discharge: string;
+    ata_date: string | null;
+  };
+  stage: {
+    value: ClearanceStage;
+    label: string;
+    index: number;
+    total: number;
+    steps: PortalStageStep[];
+  };
+  blockers: PortalBlocker[];
+  missing_documents: PortalDocumentType[];
+  received_documents: (PortalDocumentType & { uploaded_at: string })[];
+  upload_options: PortalDocumentType[];
+  landed_cost: PortalLandedCost | null;
+  audit_trail: PortalAuditEntry[];
+  questions: PortalQuestion[];
+  shared_at: string;
+}
+
+export interface PortalUploadResult {
+  id: number;
+  document_type: DocumentType;
+  label: string;
+  filename: string;
+  uploaded_at: string;
+}
+
+export type AgentNotificationKind = "portal_upload" | "portal_question";
+
+export interface AgentNotification {
+  id: number;
+  shipment_id: number;
+  shipment_reference: string;
+  kind: AgentNotificationKind;
+  kind_label: string;
+  title: string;
+  body: string;
+  actor_label: string;
+  created_at: string;
+  read_at: string | null;
+  unread: boolean;
+}
+
+export interface NotificationFeed {
+  unread_count: number;
+  notifications: AgentNotification[];
 }

@@ -15,7 +15,7 @@ typed by the operator or computed by the deterministic engine in
 | Advance one stage | `POST /api/shipments/{id}/stage/` | Optional `target_stage`, `note`; `409` with `blockers[{code,message}]` while the packet is not clean, otherwise the refreshed payload plus `advanced` |
 | Read the demurrage clock | `GET /api/shipments/{id}/demurrage-settings/` | `ata_date`, `free_days_allowed`, `free_days_remaining`, `days_overdue`, `status`, `daily_demurrage_rate`, `monetary_demurrage`, `notice` |
 | Edit the clock | `PATCH /api/shipments/{id}/demurrage-settings/` | `ata_date`, `free_days_allowed` (0–60), `daily_demurrage_rate` (nullable) |
-| Export readiness | `GET /api/shipments/{id}/export-pack/` | `ready`, `gates[3]`, `blockers`, `downloads[3]`, `check_rules_version`, `generated_at` |
+| Export readiness | `GET /api/shipments/{id}/export-pack/` | `ready`, `gates[4]`, `blockers`, `downloads[3]`, `check_rules_version`, `preflight_status`, `preflight_checked_at`, `generated_at` |
 | Customs entry data | `GET /api/shipments/{id}/export/csv/` | `<ref>-customs-entry.csv`; `409` + blockers when not ready |
 | Audit report | `GET /api/shipments/{id}/export/audit-report/` | `<ref>-audit-report.json`: rules version, per-document hashes and extraction runs, valuation totals, milestones |
 | Cost summary | `GET /api/shipments/{id}/export/cost-summary/` | `<ref>-landed-cost.csv`: the statutory chain in invoice currency beside KES |
@@ -53,7 +53,7 @@ not configured.
 
 ## Export gates
 
-`export_readiness` evaluates three gates and reports each with a human detail
+`export_readiness` evaluates four gates and reports each with a human detail
 string:
 
 1. **Critical discrepancies resolved** — the latest check exists and nothing is
@@ -62,6 +62,9 @@ string:
    compliance status payload.
 3. **Valuation present and priced** — a saved `LandedCostValuation` whose KES
    column exists, i.e. an explicit exchange rate, source, and date.
+4. **KRA pre-flight clear** — the latest `PreflightRun` exists and is not `blocked`; otherwise
+   `preflight_not_run` or one `preflight:<check>` blocker per finding. A warning passes the gate.
+   See [[kra-preflight]].
 
 The three downloads are individually `enabled` only when every gate passes; the
 server refuses them with `409` and the same blocker list, so the dialog can never
@@ -116,6 +119,35 @@ export pack) and three badge-count tabs:
 converts a saved quote into a live shipment (importer name required), landing on
 the new file's workbench. `/billing` shows the plan, the cycle, the fee or its
 absence, and the register with a CSV export built from the response rows.
+
+## Deleting a source document
+
+A clerk who files the wrong invoice needs it out of the checklist, the workbench
+and the next audit. `DELETE /api/documents/<id>/` is destructive on purpose: the
+row, the stored bytes and everything extracted from it (extraction runs, field
+verifications, consistency verdicts) go, so nothing describes a file that no
+longer exists and the next check asks for the document again.
+
+Two things stop that from becoming a silent loss of evidence.
+
+- **A stage lock.** The route answers `409` once the shipment has left
+  `packet_received`/`verified`: a lodged entry keeps the documents it was lodged
+  with, and a correction goes in as a new upload. The workbench disables the
+  trash control at the same point, with `title="A lodged entry keeps its source
+  documents"`, so the control is not offered where the server would refuse.
+- **An append-only record.** `DocumentDeletion` keeps the identity of the removed
+  file (type, filename, hash, who uploaded it, when) and who removed it, without
+  holding a foreign key to a row that no longer exists. The shipment payload
+  carries the twenty most recent removals as `document_deletions`, and the
+  workbench audit trail renders each as a `deleted` event next to the field
+  reviews and discrepancy resolutions.
+
+The workbench re-runs the audit after a successful delete (the report must not
+cite a file the clerk just removed) and then refreshes; a failed re-audit never
+hides the deletion that already happened — it raises a toast that names the
+`Re-audit` control instead. The confirm dialog carries the file name, says the
+removal cannot be undone, and shows the server's refusal inline when it happens
+(three states, no dead control).
 
 ## Deliberate scope notes
 

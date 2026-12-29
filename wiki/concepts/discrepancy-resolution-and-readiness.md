@@ -70,6 +70,36 @@ flips readiness without touching `CheckRun.passed`, which keeps reporting the
 RAW engine verdict — so the audit trail can always show "the documents
 disagree" next to "a reviewer accepted it on this date for this reason".
 
+## Who is allowed to decide
+
+A resolution is a decision, so the queue distinguishes three kinds of unsettled finding:
+
+- **Decidable** — one side carries a checkable fact the other does not (an ISO 6346 check
+  digit that confirms, the only ten-digit HS code, the only ISO 4217 currency, the only
+  positive number). The rules engine reports the source it would accept and a confidence
+  between 0.85 and 0.97, and only at or above 0.80 may the machine close it in bulk.
+- **Equivocal** — the values differ only in casing or punctuation. Reported at 0.75: shown
+  to the clerk, never bulk-accepted, because "these might be the same thing" is a
+  judgement about the paper, not a fact about the format.
+- **Not a decision at all** — `missing_document`, `missing_transport_document`,
+  `missing_field`. These are repairs: the finding can carry the values of the documents
+  that *did* state the field, but there is no second source to accept, so the queue shows
+  guidance and offers no accept button. Resolution still refuses them, and a resolution
+  row that exists only in the queue's imagination would be worse than none.
+
+Every recommendation records the document it came from, so the audit trail reads
+"the machine accepted commercial_invoice because only it carried a ten-digit code", next
+to the clerk-read rows.
+
+Phase 3 adds the second opinion a clerk actually uses in the workbench: the copilot
+([[reconciliation-copilot]]) recommends a source from the workspace's own pattern library
+and from each document's internal arithmetic, and only once five decisions back the
+pattern. Accepting it is still a resolution — recorded with the distinct
+`accept_recommended` action and the copilot's reasoning as its reason — so the question
+"how often was the machine's suggestion kept?" is a query, not an inference. Disagreeing
+is also recorded: `flag-pattern` writes an append-only `PatternFlag` and teaches the
+library, which is how a wrong pattern loses its confidence instead of being overwritten.
+
 ## Audit trail
 
 `DiscrepancyResolution` is append-only: `shipment`, `finding_key`,

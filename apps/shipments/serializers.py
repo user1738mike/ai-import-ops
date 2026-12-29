@@ -25,6 +25,11 @@ class ShipmentSerializer(serializers.ModelSerializer):
     """Create and return shipment records."""
 
     documents = serializers.SerializerMethodField()
+    # Bounded: the audit trail shows recent removals, not the whole history.
+    document_deletions = serializers.SerializerMethodField()
+    # The live portal link, so the header knows whether to offer "Share",
+    # "Copy link", or "Revoke link" without a second round trip.
+    client_link = serializers.SerializerMethodField()
     latest_check = serializers.SerializerMethodField()
     audit_status = serializers.SerializerMethodField()
     free_days = serializers.SerializerMethodField()
@@ -64,6 +69,8 @@ class ShipmentSerializer(serializers.ModelSerializer):
             "created_from_inbox",
             "created_at",
             "documents",
+            "document_deletions",
+            "client_link",
             "latest_check",
             "audit_status",
             "free_days",
@@ -106,6 +113,24 @@ class ShipmentSerializer(serializers.ModelSerializer):
             obj.documents.all(),
             many=True,
             context=self.context,
+        ).data
+
+    def get_client_link(self, obj: Shipment) -> dict | None:
+        """The active portal link, or None when nothing is being shared."""
+        from apps.portal.serializers import ClientPortalLinkSerializer
+
+        for link in obj.client_links.all():
+            if link.is_active:
+                return ClientPortalLinkSerializer(link).data
+        return None
+
+    def get_document_deletions(self, obj: Shipment) -> list[dict]:
+        """The removal record for documents this shipment no longer has."""
+        from apps.documents.serializers import DocumentDeletionSerializer
+
+        return DocumentDeletionSerializer(
+            obj.document_deletions.all()[:20],
+            many=True,
         ).data
 
     def get_latest_check(self, obj: Shipment) -> dict | None:
@@ -285,33 +310,50 @@ class DemurrageSettingsInputSerializer(serializers.Serializer):
     )
 
 
-class QueueRowSerializer(serializers.Serializer):
-    """One row of the worklist, exactly as the queue service scored it."""
+class QueueRecommendationSerializer(serializers.Serializer):
+    """The action the queue would take, and the confidence behind it."""
 
+    kind = serializers.CharField()
+    document = serializers.CharField()
+    reason = serializers.CharField()
+    # A ratio on the wire is a string for the same reason money is: no float.
+    confidence = serializers.CharField()
+
+
+class ExceptionRowSerializer(serializers.Serializer):
+    """One unresolved exception, exactly as the queue service built it."""
+
+    exception_key = serializers.CharField()
+    exception_type = serializers.CharField()
+    exception_label = serializers.CharField()
+    detail = serializers.CharField()
     shipment_id = serializers.IntegerField()
-    reference = serializers.CharField()
-    importer_name = serializers.CharField()
-    bill_or_awb_number = serializers.CharField(allow_blank=True)
-    transport_mode = serializers.CharField(allow_blank=True)
-    port_of_discharge = serializers.CharField(allow_blank=True)
-    clearance_stage = serializers.CharField()
-    clearance_stage_label = serializers.CharField()
-    ata_date = serializers.DateField(allow_null=True)
-    free_days_allowed = serializers.IntegerField(allow_null=True)
+    shipment_ref = serializers.CharField()
+    importer = serializers.CharField()
+    customer_tier = serializers.CharField(allow_null=True, allow_blank=True)
+    field_name = serializers.CharField(allow_null=True, allow_blank=True)
+    documents = serializers.ListField(child=serializers.CharField())
+    values = serializers.DictField(child=serializers.CharField())
+    resolvable = serializers.BooleanField()
+    money_at_risk = serializers.DecimalField(max_digits=18, decimal_places=2, allow_null=True)
+    money_at_risk_currency = serializers.CharField(allow_null=True, allow_blank=True)
+    money_at_risk_unpriced = serializers.BooleanField()
+    duty_at_risk = serializers.DecimalField(max_digits=18, decimal_places=2, allow_null=True)
+    demurrage_at_risk = serializers.DecimalField(max_digits=18, decimal_places=2, allow_null=True)
     free_days_remaining = serializers.IntegerField(allow_null=True)
     days_overdue = serializers.IntegerField()
-    # Demo money is string-serialized by DRF, so no float ever touches it.
-    daily_demurrage_rate = serializers.DecimalField(
-        max_digits=18, decimal_places=2, allow_null=True
+    blocked = serializers.BooleanField()
+    recommended_action = QueueRecommendationSerializer(allow_null=True)
+    recommendation_confidence = serializers.DecimalField(
+        max_digits=6, decimal_places=4, allow_null=True
     )
-    demurrage_amount = serializers.DecimalField(max_digits=18, decimal_places=2, allow_null=True)
-    demurrage_currency = serializers.CharField(allow_null=True, allow_blank=True)
-    missing_document_types = serializers.ListField(child=serializers.CharField())
-    unresolved_findings = serializers.IntegerField()
-    unresolved_mismatches = serializers.IntegerField()
-    has_check = serializers.BooleanField()
-    ready_to_lodge = serializers.BooleanField()
-    urgency = serializers.CharField()
-    urgency_label = serializers.CharField()
-    score = serializers.IntegerField()
-    reasons = serializers.ListField(child=serializers.CharField())
+
+
+class QueueBulkAcceptSerializer(serializers.Serializer):
+    """The keys a clerk selected, bounded so one request cannot do unbounded work."""
+
+    exception_keys = serializers.ListField(
+        child=serializers.CharField(max_length=64),
+        allow_empty=False,
+        max_length=200,
+    )

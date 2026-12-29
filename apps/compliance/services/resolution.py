@@ -7,6 +7,10 @@ from django.utils import timezone
 
 from apps.compliance.discrepancies import is_resolvable
 from apps.compliance.models import DiscrepancyResolution, ResolutionAction
+from apps.compliance.services.copilot import (
+    CopilotRecommendation,
+    recommend_for_finding,
+)
 from apps.shipments.models import CheckRun, Shipment
 from apps.shipments.services.orchestration import run_check_for_shipment
 
@@ -21,6 +25,10 @@ class UnknownFinding(ResolutionError):
 
 class NotResolvable(ResolutionError):
     """The finding describes missing data, not a conflict."""
+
+
+class NoRecommendation(ResolutionError):
+    """The copilot has nothing to accept for this finding yet."""
 
 
 def _accepted_document(action: str, documents: list[str]) -> str:
@@ -81,6 +89,24 @@ def resolve_discrepancy(
         )
 
     accepted_document = _accepted_document(action, finding["documents"])
+    copilot_reason = ""
+    if action == ResolutionAction.ACCEPT_RECOMMENDED:
+        recommendation: CopilotRecommendation = recommend_for_finding(shipment, finding)
+        if recommendation.recommended_document_type is None:
+            raise NoRecommendation(
+                recommendation.reasons[0]
+                if recommendation.reasons
+                else "The copilot has no recommendation for this finding."
+            )
+        if recommendation.recommended_document_type not in finding["documents"]:
+            raise NoRecommendation(
+                "The copilot's recommendation does not name a document in this conflict."
+            )
+        accepted_document = recommendation.recommended_document_type
+        copilot_reason = (
+            f"Copilot recommendation ({format(recommendation.confidence, 'f')}): "
+            + " ".join(recommendation.reasons[:2])
+        )
 
     with transaction.atomic():
         Shipment.objects.select_for_update().only("pk").get(pk=shipment.pk)
@@ -92,7 +118,7 @@ def resolve_discrepancy(
             documents=finding["documents"],
             resolution_action=action,
             accepted_document=accepted_document,
-            reason=reason.strip(),
+            reason=(reason.strip() or copilot_reason)[:2000],
             resolved_by=actor,
             resolved_at=timezone.now(),
         )

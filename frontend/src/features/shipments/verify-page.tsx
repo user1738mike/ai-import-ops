@@ -3,13 +3,17 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   FileText,
+  Flag,
   Loader2,
   Maximize2,
   Plus,
   RotateCcw,
   RotateCw,
   ShieldCheck,
+  Sparkles,
+  Trash2,
   UploadCloud,
   ZoomIn,
   ZoomOut,
@@ -29,10 +33,25 @@ import {
 import { Alert } from "../../components/ui/alert";
 import { BorderBeam } from "../../components/ui/border-beam";
 import { Button } from "../../components/ui/button";
+import { Dialog, DialogContent } from "../../components/ui/dialog";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
-import { addManualField, resolveDiscrepancy, reviewField } from "../../lib/api";
-import type { Discrepancy, FieldVerification, ShipmentDocument } from "../../lib/types";
+import {
+  addManualField,
+  deleteDocument,
+  flagDiscrepancyPattern,
+  getDiscrepancyRecommendation,
+  resolveDiscrepancy,
+  reviewField,
+  runComplianceCheck,
+} from "../../lib/api";
+import { useToast } from "../../components/ui/toast";
+import type {
+  Discrepancy,
+  DiscrepancyRecommendation,
+  FieldVerification,
+  ShipmentDocument,
+} from "../../lib/types";
 import { documentTypeLabel, formatTimestamp } from "../../lib/utils";
 import type { ShipmentFileContext } from "./shipment-file-shell";
 
@@ -43,6 +62,12 @@ const SourcePdf = lazy(() =>
 );
 
 type FieldFilter = "all" | "needs_review" | "unconfirmed" | "manual";
+
+/** The three-state contract, per conflict, for the copilot's answer. */
+type RecommendationState =
+  | { status: "loading" }
+  | { status: "ready"; data: DiscrepancyRecommendation }
+  | { status: "error"; message: string };
 
 const ZOOM_STEPS = [0.75, 1, 1.25, 1.5];
 const LOW_CONFIDENCE = 0.6;
@@ -108,7 +133,8 @@ function statusLabel(status: string): string {
 
 /** 50/50 workbench: the source PDF on the left, the audit verdict on the right. */
 export function VerifyPage() {
-  const { shipment, status, refresh, openUpload } = useOutletContext<ShipmentFileContext>();
+  const { shipment, status, refresh, openUpload, preflightFocus } =
+    useOutletContext<ShipmentFileContext>();
   const [selectedDocumentId, setSelectedDocumentId] = useState<number | null>(
     shipment.documents[0]?.id ?? null,
   );
@@ -141,6 +167,23 @@ export function VerifyPage() {
   const [editReason, setEditReason] = useState("");
   const [overrideReason, setOverrideReason] = useState<Record<string, string>>({});
   const [overrideOpen, setOverrideOpen] = useState<string | null>(null);
+  /**
+   * One recommendation per open conflict. It is fetched rather than derived:
+   * the pattern library lives on the server, and a card that guesses what the
+   * copilot would say is worse than one that waits for it.
+   */
+  const [recommendations, setRecommendations] = useState<
+    Record<string, RecommendationState>
+  >({});
+  const [recommendationNonce, setRecommendationNonce] = useState(0);
+  const [whyOpen, setWhyOpen] = useState<string | null>(null);
+  const [flagTarget, setFlagTarget] = useState<string | null>(null);
+  const [flagDocument, setFlagDocument] = useState("");
+  const [flagNote, setFlagNote] = useState("");
+  const { pushToast } = useToast();
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [manual, setManual] = useState({
     field_name: "",
@@ -196,6 +239,26 @@ export function VerifyPage() {
     }
   }, []);
 
+  /**
+   * A pre-flight row asked for a page. The viewer moves to that document and
+   * page, and the field the check cited is selected so the audit pane shows the
+   * same value the report quoted.
+   */
+  useEffect(() => {
+    if (!preflightFocus) return;
+    const document = shipment.documents.find(
+      (candidate) => candidate.document_type === preflightFocus.documentType,
+    );
+    if (!document) return;
+    jumpTo(document.id, preflightFocus.fieldName, preflightFocus.pageNumber);
+    const names = Object.keys(document.latest_extraction?.fields ?? {});
+    const index = names.indexOf(preflightFocus.fieldName);
+    if (index >= 0) {
+      setFieldFilter("all");
+      setSelectedField(index);
+    }
+  }, [preflightFocus, shipment.documents, jumpTo]);
+
   const handleDocumentLoaded = useCallback((numPages: number) => {
     setPageCount(numPages);
     setPage((value) => Math.min(value, numPages));
@@ -236,6 +299,56 @@ export function VerifyPage() {
       setError(requestError instanceof Error ? requestError.message : "Could not save the field.");
     } finally {
       setBusy(null);
+    }
+  }
+
+  /**
+   * Remove the document on screen.
+   *
+   * Deleting evidence changes the packet the audit was run against, so the
+   * report is re-run afterwards: a workbench that still cites a file the clerk
+   * just deleted is worse than one that takes a second longer. A failed
+   * re-audit never hides the deletion that already happened.
+   */
+  async function removeDocument() {
+    if (!selectedDocument) return;
+    const removedId = selectedDocument.id;
+    const removedLabel = documentTypeLabel(selectedDocument.document_type);
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const record = await deleteDocument(removedId);
+      setDeleteOpen(false);
+      const remaining = shipment.documents.filter((document) => document.id !== removedId);
+      setSelectedDocumentId(remaining[0]?.id ?? null);
+      setPage(1);
+      setPageCount(0);
+      setPinned(null);
+      setViewerFailure(null);
+      pushToast({
+        title: `${record.document_type_label} deleted`,
+        description: "The audit is being re-run against the documents that remain.",
+      });
+      refresh();
+      try {
+        await runComplianceCheck(shipment.id);
+        refresh();
+      } catch {
+        pushToast({
+          description:
+            "The document is gone, but the audit could not be re-run. Use Re-audit in the header.",
+          title: "Audit not re-run",
+          tone: "error",
+        });
+      }
+    } catch (requestError) {
+      setDeleteError(
+        requestError instanceof Error
+          ? requestError.message
+          : `Could not delete the ${removedLabel.toLowerCase()}.`,
+      );
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -287,6 +400,121 @@ export function VerifyPage() {
     } catch (requestError) {
       setError(
         requestError instanceof Error ? requestError.message : "Could not record the resolution.",
+      );
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** Conflicts the copilot can speak to: resolvable, and exactly two sources. */
+  const recommendationKeys = useMemo(
+    () =>
+      openDiscrepancies
+        .filter((discrepancy) => discrepancy.resolvable && discrepancy.documents.length === 2)
+        .map((discrepancy) => discrepancy.finding_key),
+    [openDiscrepancies],
+  );
+  const recommendationKeySignature = recommendationKeys.join("|");
+
+  useEffect(() => {
+    if (!recommendationKeySignature) return;
+    const controller = new AbortController();
+    const keys = recommendationKeySignature.split("|");
+    setRecommendations((current) => {
+      const next: Record<string, RecommendationState> = {};
+      for (const key of keys) next[key] = current[key] ?? { status: "loading" };
+      return next;
+    });
+    for (const key of keys) {
+      getDiscrepancyRecommendation(shipment.id, key, controller.signal)
+        .then((data) => {
+          if (controller.signal.aborted) return;
+          setRecommendations((current) => ({ ...current, [key]: { status: "ready", data } }));
+        })
+        .catch((requestError: unknown) => {
+          if (controller.signal.aborted) return;
+          setRecommendations((current) => ({
+            ...current,
+            [key]: {
+              status: "error",
+              message:
+                requestError instanceof Error
+                  ? requestError.message
+                  : "Could not load the recommendation.",
+            },
+          }));
+        });
+    }
+    return () => controller.abort();
+  }, [recommendationKeySignature, recommendationNonce, shipment.id]);
+
+  async function acceptRecommended(discrepancy: Discrepancy) {
+    setBusy(`resolve:${discrepancy.finding_key}`);
+    setError(null);
+    try {
+      const result = (await resolveDiscrepancy(shipment.id, discrepancy.finding_key, {
+        accept: "recommended",
+      })) as { resolution?: { accepted_document?: string } };
+      const accepted = result?.resolution?.accepted_document;
+      pushToast({
+        title: accepted
+          ? `Accepted ${documentTypeLabel(accepted)} as recommended`
+          : "Recommendation accepted",
+        description: "The decision is on the audit trail with the copilot's reasoning.",
+      });
+      refresh();
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Could not accept the recommendation.",
+      );
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function openFlagPanel(discrepancy: Discrepancy) {
+    const recommendation = recommendations[discrepancy.finding_key];
+    const recommended =
+      recommendation?.status === "ready"
+        ? recommendation.data.recommended_document_type
+        : null;
+    // The clerk is flagging because they disagree, so start on the other side;
+    // with no recommendation there is nothing to disagree with yet.
+    const suggestion =
+      discrepancy.documents.find((document) => document !== recommended) ??
+      discrepancy.documents[0] ??
+      "";
+    setFlagTarget(discrepancy.finding_key);
+    setFlagDocument(suggestion);
+    setFlagNote("");
+  }
+
+  async function submitFlag(discrepancy: Discrepancy) {
+    if (!flagDocument) return;
+    setBusy(`flag:${discrepancy.finding_key}`);
+    setError(null);
+    try {
+      const result = await flagDiscrepancyPattern(shipment.id, discrepancy.finding_key, {
+        correct_document_type: flagDocument,
+        ...(flagNote.trim() ? { note: flagNote.trim() } : {}),
+      });
+      setFlagTarget(null);
+      setFlagNote("");
+      setRecommendations((current) => ({
+        ...current,
+        [discrepancy.finding_key]: { status: "ready", data: result.recommendation },
+      }));
+      pushToast({
+        title: `Pattern recorded: ${documentTypeLabel(flagDocument)}`,
+        description: `${result.pattern_entry.sample_count} recorded decision${
+          result.pattern_entry.sample_count === 1 ? "" : "s"
+        } now favour it for this field.`,
+      });
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error ? requestError.message : "Could not record the pattern.",
       );
     } finally {
       setBusy(null);
@@ -357,8 +585,26 @@ export function VerifyPage() {
         reason: discrepancy.resolution.reason,
       });
     }
+    for (const deletion of shipment.document_deletions ?? []) {
+      events.push({
+        key: `deletion-${deletion.document_id}`,
+        at: deletion.deleted_at,
+        actor: deletion.deleted_by_username ?? "system",
+        action: "deleted",
+        subject: `${deletion.document_type_label} · ${deletion.original_filename}`,
+        change: "file removed from the packet",
+        reason: "",
+      });
+    }
     return events.sort((left, right) => right.at.localeCompare(left.at));
-  }, [discrepancies, shipment.documents]);
+  }, [discrepancies, shipment.documents, shipment.document_deletions]);
+
+  /**
+   * Evidence can be withdrawn only while the packet is still being prepared.
+   * The server enforces the same rule; disabling the control says why first.
+   */
+  const canDelete =
+    shipment.clearance_stage === "packet_received" || shipment.clearance_stage === "verified";
 
   /** First unresolved card wears the beam until the reviewer focuses another. */
   const beamKey = focusedDiscrepancy ?? openDiscrepancies[0]?.finding_key ?? null;
@@ -507,6 +753,29 @@ export function VerifyPage() {
                 <FileText aria-hidden="true" className="size-3.5" />
                 Open Raw File
               </a>
+              <span aria-hidden="true" className="mx-1 h-4 w-px bg-stone-200" />
+              {/* A lodged entry keeps its evidence: the server refuses too, so the
+                  control is disabled rather than left to fail. */}
+              <Button
+                aria-label={`Delete ${documentTypeLabel(selectedDocument.document_type)}`}
+                className={
+                  canDelete ? "text-stone-500 hover:text-red-700" : "text-stone-300"
+                }
+                disabled={!canDelete}
+                onClick={() => {
+                  setDeleteError(null);
+                  setDeleteOpen(true);
+                }}
+                size="icon-xs"
+                title={
+                  canDelete
+                    ? "Delete this document"
+                    : "A lodged entry keeps its source documents"
+                }
+                variant="ghost"
+              >
+                <Trash2 aria-hidden="true" />
+              </Button>
             </div>
 
             {pinned ? (
@@ -712,91 +981,309 @@ export function VerifyPage() {
 
                     {discrepancy.resolvable ? (
                       <div className="mt-2 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Button
-                            disabled={busy !== null}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void resolve(discrepancy, "accept_source_a");
-                            }}
-                            size="xs"
-                            variant="outline"
-                          >
-                            <ArrowLeftRight aria-hidden="true" />
-                            Accept {documentTypeLabel(discrepancy.documents[0] ?? "") || "Doc A"}
-                          </Button>
-                          {discrepancy.documents[1] ? (
-                            <Button
-                              disabled={busy !== null}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                void resolve(discrepancy, "accept_source_b");
-                              }}
-                              size="xs"
-                              variant="outline"
-                            >
-                              <ArrowLeftRight aria-hidden="true" />
-                              Accept {documentTypeLabel(discrepancy.documents[1])}
-                            </Button>
-                          ) : null}
-                          <Button
-                            disabled={busy !== null}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setOverrideOpen(
-                                overrideOpen === discrepancy.finding_key
-                                  ? null
-                                  : discrepancy.finding_key,
-                              );
-                            }}
-                            size="xs"
-                            variant="destructive"
-                          >
-                            Override
-                          </Button>
-                        </div>
-                        {overrideOpen === discrepancy.finding_key ? (
-                          <div
-                            className="rounded-md border border-red-200 bg-white p-2"
-                            onClick={(event) => event.stopPropagation()}
-                          >
-                            <Label htmlFor={`override-${discrepancy.finding_key}`}>
-                              Override reason (required)
-                            </Label>
-                            <Input
-                              className="mt-1"
-                              id={`override-${discrepancy.finding_key}`}
-                              onChange={(event) =>
-                                setOverrideReason((current) => ({
-                                  ...current,
-                                  [discrepancy.finding_key]: event.currentTarget.value,
-                                }))
-                              }
-                              placeholder="Why the reviewer is settling this conflict"
-                              value={reason}
-                            />
-                            <div className="mt-1.5 flex gap-1.5">
-                              <Button
-                                disabled={busy !== null || !reason.trim()}
-                                onClick={() => void resolve(discrepancy, "override")}
-                                size="xs"
-                                variant="destructive"
-                              >
-                                {busy === `resolve:${discrepancy.finding_key}` ? (
-                                  <Loader2 aria-hidden="true" className="animate-spin" />
-                                ) : null}
-                                Save Override
-                              </Button>
-                              <Button
-                                onClick={() => setOverrideOpen(null)}
-                                size="xs"
-                                variant="ghost"
-                              >
-                                Cancel
-                              </Button>
-                            </div>
-                          </div>
-                        ) : null}
+                        {(() => {
+                          const state = recommendations[discrepancy.finding_key];
+                          const recommendation = state?.status === "ready" ? state.data : null;
+                          const recommended = recommendation?.recommended_document_type ?? null;
+                          const other = recommended
+                            ? discrepancy.documents.find((document) => document !== recommended)
+                            : undefined;
+                          const flagged = flagTarget === discrepancy.finding_key;
+                          return (
+                            <>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {recommended ? (
+                                  <>
+                                    <Button
+                                      disabled={busy !== null}
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        void acceptRecommended(discrepancy);
+                                      }}
+                                      size="xs"
+                                      variant="primary"
+                                    >
+                                      {busy === `resolve:${discrepancy.finding_key}` ? (
+                                        <Loader2 aria-hidden="true" className="animate-spin" />
+                                      ) : (
+                                        <Sparkles aria-hidden="true" />
+                                      )}
+                                      Accept {documentTypeLabel(recommended)} (recommended)
+                                    </Button>
+                                    <span className="rounded-sm bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-indigo-800 ring-1 ring-indigo-200">
+                                      {recommendation?.confidence}
+                                    </span>
+                                    {other ? (
+                                      <Button
+                                        disabled={busy !== null}
+                                        onClick={(event) => {
+                                          event.stopPropagation();
+                                          void resolve(
+                                            discrepancy,
+                                            discrepancy.documents[0] === other
+                                              ? "accept_source_a"
+                                              : "accept_source_b",
+                                          );
+                                        }}
+                                        size="xs"
+                                        variant="outline"
+                                      >
+                                        <ArrowLeftRight aria-hidden="true" />
+                                        Accept {documentTypeLabel(other)}
+                                      </Button>
+                                    ) : null}
+                                  </>
+                                ) : (
+                                  <>
+                                    <Button
+                                      disabled={busy !== null}
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        void resolve(discrepancy, "accept_source_a");
+                                      }}
+                                      size="xs"
+                                      variant="outline"
+                                    >
+                                      <ArrowLeftRight aria-hidden="true" />
+                                      Accept{" "}
+                                      {documentTypeLabel(discrepancy.documents[0] ?? "") || "Doc A"}
+                                    </Button>
+                                    {discrepancy.documents[1] ? (
+                                      <Button
+                                        disabled={busy !== null}
+                                        onClick={(event) => {
+                                          event.stopPropagation();
+                                          void resolve(discrepancy, "accept_source_b");
+                                        }}
+                                        size="xs"
+                                        variant="outline"
+                                      >
+                                        <ArrowLeftRight aria-hidden="true" />
+                                        Accept {documentTypeLabel(discrepancy.documents[1])}
+                                      </Button>
+                                    ) : null}
+                                  </>
+                                )}
+                                <Button
+                                  disabled={busy !== null}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    setOverrideOpen(
+                                      overrideOpen === discrepancy.finding_key
+                                        ? null
+                                        : discrepancy.finding_key,
+                                    );
+                                  }}
+                                  size="xs"
+                                  variant="destructive"
+                                >
+                                  Override
+                                </Button>
+                                <Button
+                                  disabled={busy !== null}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    if (flagged) {
+                                      setFlagTarget(null);
+                                    } else {
+                                      openFlagPanel(discrepancy);
+                                    }
+                                  }}
+                                  size="xs"
+                                  variant="ghost"
+                                >
+                                  <Flag aria-hidden="true" />
+                                  Flag as pattern
+                                </Button>
+                              </div>
+
+                              {state?.status === "loading" ? (
+                                <p
+                                  className="flex items-center gap-1 text-[11px] text-stone-500"
+                                  role="status"
+                                >
+                                  <Loader2
+                                    aria-hidden="true"
+                                    className="size-3 animate-spin text-indigo-600"
+                                  />
+                                  Checking what this workspace has done before…
+                                </p>
+                              ) : null}
+
+                              {state?.status === "error" ? (
+                                <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-red-800">
+                                  Recommendation unavailable: {state.message}
+                                  <Button
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      setRecommendationNonce((value) => value + 1);
+                                    }}
+                                    size="xs"
+                                    variant="ghost"
+                                  >
+                                    Retry
+                                  </Button>
+                                </p>
+                              ) : null}
+
+                              {recommendation && !recommended ? (
+                                <p className="text-[11px] font-medium text-stone-600">
+                                  No recommendation available — sample count too low.
+                                  <span className="ml-1 font-mono text-[10px] tabular-nums text-stone-500">
+                                    ({recommendation.sample_count} of {recommendation.min_samples})
+                                  </span>
+                                </p>
+                              ) : null}
+
+                              {recommendation ? (
+                                <div onClick={(event) => event.stopPropagation()}>
+                                  <button
+                                    aria-expanded={whyOpen === discrepancy.finding_key}
+                                    className="flex items-center gap-1 rounded-sm text-[11px] font-medium text-indigo-800 transition-colors hover:text-indigo-900"
+                                    onClick={() =>
+                                      setWhyOpen(
+                                        whyOpen === discrepancy.finding_key
+                                          ? null
+                                          : discrepancy.finding_key,
+                                      )
+                                    }
+                                    type="button"
+                                  >
+                                    <ChevronDown
+                                      aria-hidden="true"
+                                      className={[
+                                        "size-3 transition-transform",
+                                        whyOpen === discrepancy.finding_key ? "rotate-180" : "",
+                                      ].join(" ")}
+                                    />
+                                    Why this recommendation?
+                                  </button>
+                                  {whyOpen === discrepancy.finding_key ? (
+                                    <div className="mt-1 rounded-md border border-indigo-200 bg-indigo-50/60 px-2 py-1.5">
+                                      <ul className="list-disc space-y-0.5 pl-4 text-[11px] leading-relaxed text-stone-700">
+                                        {recommendation.reasons.map((reason) => (
+                                          <li key={reason}>{reason}</li>
+                                        ))}
+                                      </ul>
+                                      <p className="mt-1 border-t border-indigo-200 pt-1 text-[10px] uppercase tracking-wide text-indigo-900">
+                                        Weaker document:{" "}
+                                        <span className="font-semibold normal-case">
+                                          {recommendation.weaker_document
+                                            ? documentTypeLabel(recommendation.weaker_document)
+                                            : "neither — both pass their own checks"}
+                                        </span>
+                                      </p>
+                                    </div>
+                                  ) : null}
+                                </div>
+                              ) : null}
+
+                              {flagged ? (
+                                <div
+                                  className="rounded-md border border-stone-300 bg-white p-2"
+                                  onClick={(event) => event.stopPropagation()}
+                                >
+                                  <p className="text-[11px] font-semibold text-stone-800">
+                                    Which document is right here?
+                                  </p>
+                                  <p className="mt-0.5 text-[10px] text-stone-500">
+                                    This is recorded as your disagreement and taught to the
+                                    pattern library for this importer.
+                                  </p>
+                                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                    {discrepancy.documents.map((documentType) => (
+                                      <Button
+                                        aria-label={`Flag ${documentTypeLabel(
+                                          documentType,
+                                        )} as correct`}
+                                        aria-pressed={flagDocument === documentType}
+                                        key={documentType}
+                                        onClick={() => setFlagDocument(documentType)}
+                                        size="xs"
+                                        variant={
+                                          flagDocument === documentType ? "primary" : "outline"
+                                        }
+                                      >
+                                        {documentTypeLabel(documentType)}
+                                      </Button>
+                                    ))}
+                                  </div>
+                                  <Input
+                                    className="mt-1.5"
+                                    onChange={(event) => setFlagNote(event.currentTarget.value)}
+                                    placeholder="What did you see? (optional)"
+                                    value={flagNote}
+                                  />
+                                  <div className="mt-1.5 flex gap-1.5">
+                                    <Button
+                                      disabled={busy !== null || !flagDocument}
+                                      onClick={() => void submitFlag(discrepancy)}
+                                      size="xs"
+                                      variant="primary"
+                                    >
+                                      {busy === `flag:${discrepancy.finding_key}` ? (
+                                        <Loader2 aria-hidden="true" className="animate-spin" />
+                                      ) : (
+                                        <Flag aria-hidden="true" />
+                                      )}
+                                      Save pattern
+                                    </Button>
+                                    <Button
+                                      onClick={() => setFlagTarget(null)}
+                                      size="xs"
+                                      variant="ghost"
+                                    >
+                                      Cancel
+                                    </Button>
+                                  </div>
+                                </div>
+                              ) : null}
+
+                              {overrideOpen === discrepancy.finding_key ? (
+                                <div
+                                  className="rounded-md border border-red-200 bg-white p-2"
+                                  onClick={(event) => event.stopPropagation()}
+                                >
+                                  <Label htmlFor={`override-${discrepancy.finding_key}`}>
+                                    Override reason (required)
+                                  </Label>
+                                  <Input
+                                    className="mt-1"
+                                    id={`override-${discrepancy.finding_key}`}
+                                    onChange={(event) =>
+                                      setOverrideReason((current) => ({
+                                        ...current,
+                                        [discrepancy.finding_key]: event.currentTarget.value,
+                                      }))
+                                    }
+                                    placeholder="Why the reviewer is settling this conflict"
+                                    value={reason}
+                                  />
+                                  <div className="mt-1.5 flex gap-1.5">
+                                    <Button
+                                      disabled={busy !== null || !reason.trim()}
+                                      onClick={() => void resolve(discrepancy, "override")}
+                                      size="xs"
+                                      variant="destructive"
+                                    >
+                                      {busy === `resolve:${discrepancy.finding_key}` ? (
+                                        <Loader2 aria-hidden="true" className="animate-spin" />
+                                      ) : null}
+                                      Save Override
+                                    </Button>
+                                    <Button
+                                      onClick={() => setOverrideOpen(null)}
+                                      size="xs"
+                                      variant="ghost"
+                                    >
+                                      Cancel
+                                    </Button>
+                                  </div>
+                                </div>
+                              ) : null}
+                            </>
+                          );
+                        })()}
                       </div>
                     ) : (
                       <p className="mt-2 text-[11px] text-amber-800">
@@ -1144,6 +1631,66 @@ export function VerifyPage() {
           </div>
         </div>
       </section>
+
+      <Dialog
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleteError(null);
+            if (!deleting) setDeleteOpen(false);
+          }
+        }}
+        open={deleteOpen}
+      >
+        <DialogContent
+          description="Deleting evidence changes the packet the audit ran against, so the audit is re-run straight after."
+          title={
+            selectedDocument
+              ? `Delete the ${documentTypeLabel(selectedDocument.document_type).toLowerCase()}?`
+              : "Delete this document?"
+          }
+        >
+          <div className="space-y-3 px-4 py-4">
+            <p className="text-[13px] leading-[1.5] text-stone-600">
+              <Mono className="text-[12px] text-stone-800">
+                {selectedDocument?.original_filename ?? "This document"}
+              </Mono>{" "}
+              and everything extracted from it leave this shipment. The file is removed and
+              the checklist treats the document as unfiled again.
+            </p>
+            <p className="text-[12px] leading-[1.5] text-stone-500">
+              The removal stays in the audit trail with your name and the time — a shipment
+              has to be able to answer for what it used to hold.
+            </p>
+            {deleteError ? (
+              <p
+                className="rounded border border-red-200 bg-red-50 px-2 py-1.5 text-[12px] text-red-800"
+                role="alert"
+              >
+                {deleteError}
+              </p>
+            ) : null}
+            <div className="flex justify-end gap-2 border-t border-stone-100 pt-3">
+              <Button
+                disabled={deleting}
+                onClick={() => setDeleteOpen(false)}
+                size="small"
+                variant="ghost"
+              >
+                Keep document
+              </Button>
+              <Button
+                disabled={deleting}
+                onClick={() => void removeDocument()}
+                size="small"
+                variant="destructive"
+              >
+                {deleting ? <Loader2 aria-hidden="true" className="animate-spin" /> : null}
+                Delete document
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

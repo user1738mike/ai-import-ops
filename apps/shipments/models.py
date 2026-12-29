@@ -133,6 +133,49 @@ class ClearanceEvent(models.Model):
         return f"{self.shipment} · {self.stage}"
 
 
+class PreflightStatus(models.TextChoices):
+    """The verdict of a KRA submission pre-flight."""
+
+    BLOCKED = "blocked", "Blocked"
+    WARNED = "warned", "Warned"
+    CLEAR = "clear", "Clear"
+
+
+class PreflightRun(models.Model):
+    """Immutable snapshot of one KRA submission pre-flight.
+
+    The eight checks read a packet at a moment in time: a reviewer who confirms a
+    field or a clerk who re-values the file afterwards has not changed what the
+    last pre-flight saw. So the report is stored whole — the three finding arrays
+    and the per-check ledger — rather than recomputed on read.
+    """
+
+    shipment = models.ForeignKey(
+        Shipment,
+        on_delete=models.CASCADE,
+        related_name="preflight_runs",
+    )
+    overall_status = models.CharField(max_length=8, choices=PreflightStatus.choices)
+    result = models.JSONField(default=dict)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="preflight_runs",
+    )
+    # The run's own timestamp. It is data (the report prints it), so it is not
+    # auto_now_add: a fixture may need to place a run in the past.
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ("-created_at", "-pk")
+        indexes = [models.Index(fields=("shipment", "-created_at"))]
+
+    def __str__(self) -> str:
+        return f"{self.shipment} preflight ({self.overall_status})"
+
+
 class CheckRun(models.Model):
     """Immutable snapshot of a rules version, source documents, and its result."""
 

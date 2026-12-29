@@ -4,11 +4,14 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from apps.compliance.views import (
+    ShipmentDiscrepancyFlagPatternView,
     ShipmentDiscrepancyListView,
+    ShipmentDiscrepancyRecommendationView,
     ShipmentDiscrepancyResolveView,
 )
 from apps.documents.views import DocumentUploadView
 from apps.landed_cost.views import ShipmentLandedCostView
+from apps.portal.views import ClientLinkView
 from apps.shipments.views import (
     CheckRunView,
     ShipmentAuditReportView,
@@ -19,7 +22,9 @@ from apps.shipments.views import (
     ShipmentExportView,
     ShipmentFacetsView,
     ShipmentIngestView,
-    ShipmentQueueView,
+    ShipmentPreflightLatestView,
+    ShipmentPreflightReportView,
+    ShipmentPreflightView,
     ShipmentStageView,
     ShipmentSummaryView,
     ShipmentViewSet,
@@ -30,10 +35,14 @@ shipment_router.register("", ShipmentViewSet, basename="shipment")
 
 urlpatterns = [
     path("summary/", ShipmentSummaryView.as_view(), name="shipment-summary"),
-    path("queue/", ShipmentQueueView.as_view(), name="shipment-queue"),
     path("facets/", ShipmentFacetsView.as_view(), name="shipment-facets"),
     path("export/", ShipmentExportView.as_view(), name="shipment-export"),
     path("ingest/", ShipmentIngestView.as_view(), name="shipment-ingest"),
+    path(
+        "<int:shipment_id>/client-link/",
+        ClientLinkView.as_view(),
+        name="shipment-client-link",
+    ),
     path(
         "<int:shipment_id>/documents/",
         DocumentUploadView.as_view(),
@@ -70,6 +79,21 @@ urlpatterns = [
         name="shipment-export-cost-summary",
     ),
     path(
+        "<int:shipment_id>/preflight/",
+        ShipmentPreflightView.as_view(),
+        name="shipment-preflight",
+    ),
+    path(
+        "<int:shipment_id>/preflight/latest/",
+        ShipmentPreflightLatestView.as_view(),
+        name="shipment-preflight-latest",
+    ),
+    path(
+        "<int:shipment_id>/export/preflight-report/",
+        ShipmentPreflightReportView.as_view(),
+        name="shipment-export-preflight-report",
+    ),
+    path(
         "<int:shipment_id>/check/",
         CheckRunView.as_view(),
         name="shipment-check",
@@ -88,6 +112,16 @@ urlpatterns = [
         "<int:shipment_id>/discrepancies/<str:finding_key>/resolve/",
         ShipmentDiscrepancyResolveView.as_view(),
         name="shipment-discrepancy-resolve",
+    ),
+    path(
+        "<int:shipment_id>/discrepancies/<str:finding_key>/recommendation/",
+        ShipmentDiscrepancyRecommendationView.as_view(),
+        name="shipment-discrepancy-recommendation",
+    ),
+    path(
+        "<int:shipment_id>/discrepancies/<str:finding_key>/flag-pattern/",
+        ShipmentDiscrepancyFlagPatternView.as_view(),
+        name="shipment-discrepancy-flag-pattern",
     ),
     *shipment_router.urls,
 ]

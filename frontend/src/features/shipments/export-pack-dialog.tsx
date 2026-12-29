@@ -17,6 +17,8 @@ const RESOLVE_LINKS: Record<string, (shipmentId: number) => string> = {
   unextractable: (id) => `/shipments/${id}/verify`,
   no_check: (id) => `/shipments/${id}/verify`,
   no_valuation: (id) => `/shipments/${id}/landed-cost`,
+  preflight: (id) => `/shipments/${id}/verify`,
+  preflight_not_run: (id) => `/shipments/${id}/verify`,
 };
 
 function resolveHref(blockerCode: string, shipmentId: number): string {
@@ -193,7 +195,11 @@ export function ExportPackDialog({
               </div>
 
               <p className="font-mono text-[11px] text-stone-500">
-                Rules {pack.check_rules_version ?? "not run"} · gates checked{" "}
+                Pre-flight {pack.preflight_status ?? "not run"}
+                {pack.preflight_checked_at
+                  ? ` · ${formatTimestamp(pack.preflight_checked_at)}`
+                  : ""}{" "}
+                · rules {pack.check_rules_version ?? "not run"} · gates checked{" "}
                 {formatTimestamp(pack.generated_at)}
               </p>
             </>

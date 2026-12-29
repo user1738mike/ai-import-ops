@@ -5,6 +5,7 @@ from rest_framework import serializers
 from apps.documents.models import (
     EXTRACTABLE_DOCUMENT_TYPE_CHOICES,
     Document,
+    DocumentDeletion,
     DocumentFieldVerification,
     ExtractionRun,
 )
@@ -155,3 +156,41 @@ class DocumentUploadSerializer(serializers.Serializer):
         if not uploaded_file.name.lower().endswith(".pdf"):
             raise serializers.ValidationError("PDF only files are accepted.")
         return uploaded_file
+
+
+class DocumentDeletionSerializer(serializers.ModelSerializer):
+    """What the caller gets back after removing a source file.
+
+    The row is gone, so this is the only description of it that still exists —
+    the client uses it for the toast and the audit trail uses it for the record.
+    """
+
+    document_type_label = serializers.CharField(
+        source="get_document_type_display",
+        read_only=True,
+    )
+    uploaded_by_username = serializers.CharField(
+        source="uploaded_by.get_username",
+        read_only=True,
+        allow_null=True,
+    )
+    deleted_by_username = serializers.CharField(
+        source="deleted_by.get_username",
+        read_only=True,
+        allow_null=True,
+    )
+
+    class Meta:
+        model = DocumentDeletion
+        fields = (
+            "document_id",
+            "document_type",
+            "document_type_label",
+            "original_filename",
+            "file_hash",
+            "uploaded_by_username",
+            "uploaded_at",
+            "deleted_by_username",
+            "deleted_at",
+        )
+        read_only_fields = fields

@@ -1,5 +1,8 @@
 """Shipment and compliance-run HTTP endpoints."""
 
+import json
+
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 from django.db.models import Count
 from django.http import HttpResponse
@@ -8,7 +11,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import mixins, status, viewsets
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -23,7 +26,8 @@ from apps.shipments.serializers import (
     CheckRunRequestSerializer,
     CheckRunSerializer,
     DemurrageSettingsInputSerializer,
-    QueueRowSerializer,
+    ExceptionRowSerializer,
+    QueueBulkAcceptSerializer,
     ShipmentIngestSerializer,
     ShipmentSerializer,
     StageAdvanceInputSerializer,
@@ -33,6 +37,14 @@ from apps.shipments.services.control_tower import (
     filtered_rows,
     list_payload,
     triaged_rows,
+)
+from apps.shipments.services.exception_queue import (
+    ACTIVE_STAGES,
+    QueueFilters,
+    build_exceptions,
+    parse_sort,
+    sort_rows,
+    summarise,
 )
 from apps.shipments.services.export_pack import (
     ExportBlocked,
@@ -48,7 +60,8 @@ from apps.shipments.services.milestones import (
     milestone_payload,
 )
 from apps.shipments.services.orchestration import run_check_for_shipment
-from apps.shipments.services.queue import active_shipments, build_queue, summarise
+from apps.shipments.services.preflight import latest_preflight, report_payload, run_preflight
+from apps.shipments.services.queue_actions import bulk_accept
 from apps.shipments.services.references import next_shipment_reference
 
 
@@ -69,6 +82,8 @@ class ShipmentViewSet(
         "documents__extraction_runs",
         "check_runs__documents",
         "discrepancy_resolutions",
+        "document_deletions",
+        "client_links",
     )
     serializer_class = ShipmentSerializer
     permission_classes = (IsAuthenticated,)
@@ -80,6 +95,8 @@ class ShipmentViewSet(
                 "documents__extraction_runs",
                 "check_runs__documents",
                 "discrepancy_resolutions",
+                "document_deletions",
+                "client_links",
             )
             .select_related("importer_client")
         )
@@ -172,7 +189,12 @@ class CheckRunView(APIView):
             shipments_for_request(request),
             pk=shipment_id,
         )
-        check_run = get_object_or_404(shipment.check_runs.order_by("-checked_at", "-pk"))
+        # A re-audited file has several runs; the newest is the one that speaks
+        # for it. Ordering by pk as well keeps two runs from the same instant
+        # deterministic instead of raising MultipleObjectsReturned.
+        check_run = shipment.check_runs.order_by("-checked_at", "-pk").first()
+        if check_run is None:
+            raise NotFound("No audit has run for this shipment yet.")
         return Response(CheckRunSerializer(check_run).data)
 
     @extend_schema(
@@ -192,27 +214,75 @@ class CheckRunView(APIView):
         )
 
 
-class ShipmentQueueView(APIView):
-    """The worklist: active shipments ordered by money, clock, and paperwork.
+def queue_shipments(queryset):
+    """Everything still in the clearing process, with the queue's relations loaded."""
+    return (
+        queryset.filter(clearance_stage__in=ACTIVE_STAGES)
+        .select_related("importer_client", "landed_cost_valuation")
+        .prefetch_related("documents", "check_runs", "discrepancy_resolutions")
+    )
 
-    Deliberately unpaged and unfiltered. A clerk works a bounded list, and both
-    a page boundary and a server-side band filter would let the header counts
-    disagree with the rows underneath them. The UI bands the same ranked list it
-    was given, so what you see and what you count are the same objects.
+
+class ExceptionQueueView(APIView):
+    """One row per unresolved exception, ordered by the money it puts at risk.
+
+    Unpaged on purpose: a clerk works a bounded list, and a page boundary would
+    let the header counts describe rows the clerk was never given. Filtering and
+    sorting happen server-side because they are part of the contract, and the
+    echo of both is returned so a client can prove which view it is showing.
     """
 
     permission_classes = (IsAuthenticated,)
 
-    @extend_schema(responses={status.HTTP_200_OK: dict}, tags=["Shipments"])
+    @extend_schema(responses={status.HTTP_200_OK: dict}, tags=["Queue"])
     def get(self, request):
-        rows = build_queue(active_shipments(shipments_for_request(request)))
+        filters = QueueFilters.parse(request.query_params)
+        sort = parse_sort(request.query_params)
+        exceptions = build_exceptions(queue_shipments(shipments_for_request(request)))
+        rows = sort_rows(filters.apply(exceptions), sort)
         return Response(
             {
-                "rows": QueueRowSerializer(rows, many=True).data,
+                "rows": ExceptionRowSerializer(rows, many=True).data,
                 "summary": summarise(rows),
+                "sort": sort,
+                "filters": {
+                    "min_money_at_risk": (
+                        format(filters.min_money_at_risk, "f")
+                        if filters.min_money_at_risk is not None
+                        else None
+                    ),
+                    "max_free_days": filters.max_free_days,
+                    "blocked_only": filters.blocked_only,
+                    "customer_tier": filters.customer_tier or None,
+                },
                 "generated_at": timezone.now(),
             }
         )
+
+
+class QueueBulkAcceptView(APIView):
+    """Apply the recommendation behind each selected exception, per item.
+
+    A key that cannot be accepted is reported with the reason; the ones that
+    can are applied independently, so one stale row cannot undo a batch.
+    """
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(
+        request=QueueBulkAcceptSerializer,
+        responses={status.HTTP_200_OK: dict},
+        tags=["Queue"],
+    )
+    def post(self, request):
+        serializer = QueueBulkAcceptSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        payload = bulk_accept(
+            queue_shipments(shipments_for_request(request)),
+            serializer.validated_data["exception_keys"],
+            actor=request.user,
+        )
+        return Response(payload)
 
 
 class ShipmentSummaryView(APIView):
@@ -229,6 +299,7 @@ class ShipmentSummaryView(APIView):
                 "documents__extraction_runs",
                 "check_runs__documents",
                 "discrepancy_resolutions",
+                "document_deletions",
             )
             .select_related("importer_client")
         )
@@ -333,6 +404,7 @@ class ShipmentExportView(APIView):
                 "documents__extraction_runs",
                 "check_runs__documents",
                 "discrepancy_resolutions",
+                "document_deletions",
             )
             .select_related("importer_client")
         )
@@ -439,6 +511,7 @@ class ShipmentIngestView(APIView):
                 "documents__extraction_runs",
                 "check_runs__documents",
                 "discrepancy_resolutions",
+                "document_deletions",
             )
             .select_related("importer_client")
             .first()
@@ -586,6 +659,53 @@ class ShipmentAuditReportView(_ExportView):
         return self.deliver(
             body,
             filename=f"{shipment.reference}-audit-report.json",
+            content_type="application/json",
+        )
+
+
+class ShipmentPreflightView(APIView):
+    """Run the eight deterministic KRA pre-flight checks and persist the report."""
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(
+        request=None,
+        responses={status.HTTP_201_CREATED: dict},
+        tags=["Shipment pre-flight"],
+    )
+    def post(self, request, shipment_id: int):
+        shipment = get_object_or_404(shipments_for_request(request), pk=shipment_id)
+        run = run_preflight(shipment, actor=request.user)
+        return Response(report_payload(run), status=status.HTTP_201_CREATED)
+
+
+class ShipmentPreflightLatestView(APIView):
+    """The pre-flight that speaks for this file: the newest one."""
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(responses={status.HTTP_200_OK: dict}, tags=["Shipment pre-flight"])
+    def get(self, request, shipment_id: int):
+        shipment = get_object_or_404(shipments_for_request(request), pk=shipment_id)
+        run = latest_preflight(shipment)
+        if run is None:
+            raise NotFound("No KRA pre-flight has run for this shipment yet.")
+        return Response(report_payload(run))
+
+
+class ShipmentPreflightReportView(_ExportView):
+    """The latest pre-flight report as a file, for the entry pack."""
+
+    @extend_schema(responses={status.HTTP_200_OK: dict}, tags=["Shipment pre-flight"])
+    def get(self, request, shipment_id: int):
+        shipment = self.get_shipment(request, shipment_id)
+        run = latest_preflight(shipment)
+        if run is None:
+            raise NotFound("No KRA pre-flight has run for this shipment yet.")
+        body = json.dumps(report_payload(run), indent=2, cls=DjangoJSONEncoder) + "\n"
+        return self.deliver(
+            body,
+            filename=f"{shipment.reference}-preflight-report.json",
             content_type="application/json",
         )
 

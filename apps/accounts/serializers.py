@@ -80,6 +80,7 @@ class ImporterClientSerializer(serializers.ModelSerializer):
             "phone",
             "tax_id",
             "address",
+            "tier",
             "is_active",
             "created_at",
             "updated_at",

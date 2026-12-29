@@ -77,6 +77,60 @@ def hs6_prefix(hs_code: str) -> str:
     return digits[:6]
 
 
+@lru_cache(maxsize=1)
+def _hierarchy() -> dict[str, tuple[str, str]]:
+    """Every level of the dataset: code -> (description, parent code).
+
+    The six-digit subheading alone is too narrow to judge a product description
+    against (a laptop is a "portable automatic data processing machine" at the
+    subheading but "machinery" at the chapter), so the pre-flight walks the same
+    table upward instead of inventing synonyms.
+    """
+    if not DATASET_PATH.exists():
+        raise HsLookupError(f"the HS dataset is missing: {DATASET_PATH}")
+
+    rows: dict[str, tuple[str, str]] = {}
+    with DATASET_PATH.open(newline="", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            code = str(row.get("hscode", "")).strip()
+            if not code.isdigit():
+                continue
+            rows[code] = (
+                str(row.get("description", "")).strip(),
+                str(row.get("parent", "")).strip(),
+            )
+    if not rows:
+        raise HsLookupError(f"the HS dataset is empty: {DATASET_PATH}")
+    return rows
+
+
+def tariff_context(hs_code: str) -> tuple[str, ...]:
+    """The descriptions an HS code belongs to: subheading, heading, chapter.
+
+    Returns the six-digit description first and then each ancestor, so a caller
+    can test a product description against the narrowest wording that matches.
+    An unknown code returns an empty tuple: there is nothing to compare against.
+    """
+    try:
+        code = hs6_prefix(hs_code)
+    except HsLookupError:
+        return ()
+    rows = _hierarchy()
+    descriptions: list[str] = []
+    seen: set[str] = set()
+    current = code
+    while current and current not in seen:
+        seen.add(current)
+        entry = rows.get(current)
+        if entry is None:
+            break
+        description, parent = entry
+        if description:
+            descriptions.append(description)
+        current = parent if parent and parent != "TOTAL" else ""
+    return tuple(descriptions)
+
+
 def entry_count() -> int:
     """How many six-digit subheadings the vendored dataset carries."""
     return len(_records()[1])

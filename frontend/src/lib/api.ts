@@ -1,7 +1,13 @@
 import type {
+  AgentNotification,
   BillingUsage,
+  ClientPortalLink,
+  NotificationFeed,
+  PortalPayload,
+  PortalUploadResult,
   ComplianceStatus,
   DocumentType,
+  DocumentDeletionRecord,
   CreateShipmentInput,
   DemurragePayload,
   ExportPack,
@@ -13,8 +19,13 @@ import type {
   InboxMessage,
   InboxSettings,
   LandedCostResponse,
+  PreflightReport,
+  BulkAcceptResponse,
+  CustomerTier,
+  DiscrepancyRecommendation,
+  PatternFlagResponse,
   QueueResponse,
-  QueueUrgency,
+  QueueSort,
   MeResponse,
   MilestonePayload,
   QuoteConversionResponse,
@@ -144,13 +155,26 @@ export function getShipmentFacets(signal?: AbortSignal): Promise<ShipmentFacets>
  * list is bounded by how many files are actually in the clearing process, and a
  * worklist that pages hides work.
  */
-export function getQueue(
-  params: { urgency?: QueueUrgency | "" } = {},
+export function getExceptionQueue(
+  params: {
+    sort?: QueueSort;
+    min_money_at_risk?: string;
+    max_free_days?: string;
+    blocked_only?: "true" | "";
+    customer_tier?: CustomerTier | "";
+  } = {},
   signal?: AbortSignal,
 ): Promise<QueueResponse> {
   const query = toQuery(params);
   const suffix = query.size ? `?${query.toString()}` : "";
-  return request<QueueResponse>(`/api/shipments/queue/${suffix}`, { signal });
+  return request<QueueResponse>(`/api/queue/${suffix}`, { signal });
+}
+
+export function bulkAcceptQueue(exceptionKeys: string[]): Promise<BulkAcceptResponse> {
+  return request<BulkAcceptResponse>("/api/queue/bulk-accept/", {
+    method: "POST",
+    body: JSON.stringify({ exception_keys: exceptionKeys }),
+  });
 }
 
 export function getShipment(id: number, signal?: AbortSignal): Promise<Shipment> {
@@ -214,8 +238,30 @@ export function createImporterClient(input: {
   });
 }
 
+export function setImporterClientTier(
+  id: number,
+  tier: CustomerTier | "",
+): Promise<ImporterClient> {
+  return request<ImporterClient>(`/api/accounts/importer-clients/${id}/`, {
+    method: "PATCH",
+    body: JSON.stringify({ tier }),
+  });
+}
+
 export function archiveImporterClient(id: number): Promise<void> {
   return request<void>(`/api/accounts/importer-clients/${id}/`, { method: "DELETE" });
+}
+
+/**
+ * Remove a filed source document from a shipment that is still being prepared.
+ *
+ * The server answers 409 once the entry has been lodged: a filed declaration
+ * keeps its evidence, and a correction goes in as a new upload instead.
+ */
+export function deleteDocument(documentId: number): Promise<DocumentDeletionRecord> {
+  return request<DocumentDeletionRecord>(`/api/documents/${documentId}/`, {
+    method: "DELETE",
+  });
 }
 
 export function getComplianceStatus(
@@ -418,6 +464,45 @@ export async function downloadExportPack(
   return response.blob();
 }
 
+/** Run the eight KRA pre-flight checks and persist the verdict. */
+export function runPreflight(shipmentId: number): Promise<PreflightReport> {
+  return request<PreflightReport>(`/api/shipments/${shipmentId}/preflight/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+}
+
+/** The pre-flight that speaks for this file, or `null` when none has run. */
+export async function getLatestPreflight(
+  shipmentId: number,
+  signal?: AbortSignal,
+): Promise<PreflightReport | null> {
+  try {
+    return await request<PreflightReport>(
+      `/api/shipments/${shipmentId}/preflight/latest/`,
+      { signal },
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+export async function downloadPreflightReport(shipmentId: number): Promise<Blob> {
+  const response = await fetch(`/api/shipments/${shipmentId}/export/preflight-report/`, {
+    credentials: "include",
+  });
+  if (!response.ok) {
+    const contentType = response.headers.get("content-type") ?? "";
+    const body: unknown = contentType.includes("application/json")
+      ? await response.json()
+      : await response.text();
+    throw new ApiError(getErrorMessage(body), response.status);
+  }
+  return response.blob();
+}
+
 export function getLandedCost(
   shipmentId: number,
   signal?: AbortSignal,
@@ -474,13 +559,45 @@ export function getBillingUsage(signal?: AbortSignal): Promise<BillingUsage> {
 export function resolveDiscrepancy(
   shipmentId: number,
   findingKey: string,
-  input: {
-    resolution_action: "accept_source_a" | "accept_source_b" | "override";
-    reason?: string;
-  },
+  input:
+    | {
+        resolution_action: "accept_source_a" | "accept_source_b" | "override";
+        reason?: string;
+      }
+    | {
+        /** The clerk-facing way to say it; the server maps it to an action. */
+        accept: "doc_a" | "doc_b" | "recommended";
+        reason?: string;
+      },
 ): Promise<{ resolution: unknown }> {
   return request(
     `/api/shipments/${shipmentId}/discrepancies/${encodeURIComponent(findingKey)}/resolve/`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export function getDiscrepancyRecommendation(
+  shipmentId: number,
+  findingKey: string,
+  signal?: AbortSignal,
+): Promise<DiscrepancyRecommendation> {
+  return request<DiscrepancyRecommendation>(
+    `/api/shipments/${shipmentId}/discrepancies/${encodeURIComponent(findingKey)}/recommendation/`,
+    { signal },
+  );
+}
+
+export function flagDiscrepancyPattern(
+  shipmentId: number,
+  findingKey: string,
+  input: { correct_document_type: string; note?: string },
+): Promise<PatternFlagResponse> {
+  return request<PatternFlagResponse>(
+    `/api/shipments/${shipmentId}/discrepancies/${encodeURIComponent(findingKey)}/flag-pattern/`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -564,3 +681,61 @@ export function updateInboxSettings(input: {
     body: JSON.stringify(input),
   });
 }
+
+/* ------------------------------------------------------------ client portal */
+
+/**
+ * Create the shareable link, or rotate it. Rotation is deliberately not a
+ * separate verb: handing out a second link must not silently leave the first
+ * one alive, because a leaked URL is the reason this button gets pressed.
+ */
+export function createClientLink(shipmentId: number): Promise<ClientPortalLink> {
+  return request<ClientPortalLink>(`/api/shipments/${shipmentId}/client-link/`, {
+    method: "POST",
+  });
+}
+
+export function revokeClientLink(shipmentId: number): Promise<ClientPortalLink> {
+  return request<ClientPortalLink>(`/api/shipments/${shipmentId}/client-link/`, {
+    method: "DELETE",
+  });
+}
+
+/** The public page. No session: the token is the whole authorisation. */
+export function getPortal(token: string, signal?: AbortSignal): Promise<PortalPayload> {
+  return request<PortalPayload>(`/api/portal/${token}/`, { signal });
+}
+
+export function uploadToPortal(
+  token: string,
+  input: { document_type: DocumentType; file: File },
+): Promise<PortalUploadResult> {
+  const body = new FormData();
+  body.set("document_type", input.document_type);
+  body.set("file", input.file);
+  return request<PortalUploadResult>(`/api/portal/${token}/upload/`, {
+    method: "POST",
+    body,
+  });
+}
+
+export function askPortalQuestion(
+  token: string,
+  input: { body: string; asked_by_name?: string },
+): Promise<{ body: string; asked_by_name: string; created_at: string }> {
+  return request(`/api/portal/${token}/question/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export function getNotifications(signal?: AbortSignal): Promise<NotificationFeed> {
+  return request<NotificationFeed>("/api/notifications/", { signal });
+}
+
+export function markNotificationsRead(): Promise<{ unread_count: number; marked: number }> {
+  return request(`/api/notifications/read/`, { method: "POST" });
+}
+
+export type { AgentNotification };

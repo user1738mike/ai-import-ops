@@ -1,232 +1,324 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { PageMetaProvider } from "../../components/layout/page-meta";
+import type { BulkAcceptResponse, ExceptionRow, QueueResponse } from "../../lib/types";
 import { QueueProvider } from "../../lib/queue-store";
-import type { QueueResponse, QueueRow } from "../../lib/types";
 import { QueuePage } from "./queue-page";
 
-const apiMocks = vi.hoisted(() => ({
-  getQueue: vi.fn(),
-  runComplianceCheck: vi.fn(),
-  downloadExportPack: vi.fn(),
-  advanceStage: vi.fn(),
+const api = vi.hoisted(() => ({
+  getExceptionQueue: vi.fn(),
+  bulkAcceptQueue: vi.fn(),
+  getShipment: vi.fn(),
+  resolveDiscrepancy: vi.fn(),
+  reviewField: vi.fn(),
 }));
 
-vi.mock("../../lib/api", () => ({
-  ...apiMocks,
-  ApiError: class ApiError extends Error {},
-}));
+vi.mock("../../lib/api", () => ({ ...api, ApiError: class ApiError extends Error {} }));
 
-function row(overrides: Partial<QueueRow> = {}): QueueRow {
+function row(overrides: Partial<ExceptionRow> = {}): ExceptionRow {
   return {
+    exception_key: "key-quantity",
+    exception_type: "discrepancy",
+    exception_label: "Cross-document conflict",
+    detail: "quantity differs: 10 vs 12",
     shipment_id: 7,
-    reference: "SHP-2026-0007",
-    importer_name: "Nairobi Retail Ltd",
-    bill_or_awb_number: "MSKU9048210",
-    transport_mode: "sea",
-    port_of_discharge: "KEMBA",
-    clearance_stage: "verified",
-    clearance_stage_label: "Docs verified",
-    ata_date: "2026-12-20",
-    free_days_allowed: 4,
-    free_days_remaining: -3,
-    days_overdue: 3,
-    daily_demurrage_rate: "1250.00",
-    demurrage_amount: "3750.00",
-    demurrage_currency: "KES",
-    missing_document_types: [],
-    unresolved_findings: 1,
-    unresolved_mismatches: 1,
-    has_check: true,
-    ready_to_lodge: false,
-    urgency: "overdue",
-    urgency_label: "Past free time",
-    score: 148,
-    reasons: ["3 day(s) past free time — storage is charging", "1 unresolved finding(s)"],
+    shipment_ref: "SHP-2026-0001",
+    importer: "Nairobi Retail Ltd",
+    customer_tier: "A",
+    field_name: "quantity",
+    documents: ["commercial_invoice", "packing_list"],
+    values: { commercial_invoice: "10", packing_list: "12" },
+    resolvable: true,
+    money_at_risk: "201000.00",
+    money_at_risk_currency: "KES",
+    money_at_risk_unpriced: false,
+    duty_at_risk: "200000.00",
+    demurrage_at_risk: "1000.00",
+    free_days_remaining: -2,
+    days_overdue: 2,
+    blocked: true,
+    recommended_action: {
+      kind: "accept_source",
+      document: "commercial_invoice",
+      reason: "Only commercial_invoice carries a ten-digit HS code (8471500000)",
+      confidence: "0.95",
+    },
+    recommendation_confidence: "0.95",
     ...overrides,
   };
 }
 
-function payload(rows: QueueRow[] = [row()]): QueueResponse {
-  const byUrgency = { overdue: 0, demurrage: 0, blocked: 0, ready: 0, in_flight: 0 };
-  for (const item of rows) byUrgency[item.urgency] += 1;
-  const exposure = rows
-    .filter((item) => item.demurrage_amount)
-    .map((item) => ({ currency: item.demurrage_currency ?? "KES", amount: item.demurrage_amount! }));
+function response(rows: ExceptionRow[]): QueueResponse {
   return {
     rows,
     summary: {
       total: rows.length,
-      by_urgency: byUrgency,
-      exposure,
-      unpriced_overdue: rows.filter((item) => item.days_overdue > 0 && !item.demurrage_amount).length,
+      by_type: {
+        discrepancy: rows.filter((item) => item.exception_type === "discrepancy").length,
+        missing_document: rows.filter((item) => item.exception_type === "missing_document").length,
+        unextractable_document: 0,
+        audit_pending: 0,
+      },
+      blocked: rows.filter((item) => item.blocked).length,
+      tier_a: rows.filter((item) => item.customer_tier === "A").length,
+      with_recommendation: rows.filter((item) => item.recommended_action).length,
+      unpriced: rows.filter((item) => item.money_at_risk_unpriced).length,
+      priced_rows: rows.filter((item) => item.money_at_risk).length,
+      exposure: { currency: "KES", amount: "201000.00" },
     },
-    generated_at: "2026-12-27T09:00:00Z",
+    sort: "money_at_risk",
+    filters: {
+      min_money_at_risk: null,
+      max_free_days: null,
+      blocked_only: false,
+      customer_tier: null,
+    },
+    generated_at: "2026-12-29T09:00:00Z",
   };
 }
 
-function renderQueue() {
-  render(
+function bulkResponse(keys: string[], status: "accepted" | "skipped" = "accepted"): BulkAcceptResponse {
+  return {
+    results: keys.map((key) => ({
+      exception_key: key,
+      status,
+      message: status === "accepted" ? "Accepted commercial_invoice" : "No recommendation",
+      resolution_id: status === "accepted" ? 1 : null,
+    })),
+    accepted: status === "accepted" ? keys.length : 0,
+    skipped: status === "accepted" ? 0 : keys.length,
+    failed: 0,
+    threshold: "0.80",
+  };
+}
+
+function renderQueue(rows: ExceptionRow[]) {
+  api.getExceptionQueue.mockResolvedValue(response(rows));
+  return render(
     <MemoryRouter initialEntries={["/queue"]}>
-      <PageMetaProvider>
-        <QueueProvider>
-          <Routes>
-            <Route element={<QueuePage />} path="/queue" />
-            <Route element={<p>Shipment workbench</p>} path="/shipments/:id/verify" />
-          </Routes>
-        </QueueProvider>
-      </PageMetaProvider>
+      <QueueProvider>
+        <QueuePage />
+      </QueueProvider>
     </MemoryRouter>,
   );
 }
 
-describe("QueuePage", () => {
+const twoRows = () => [
+  row(),
+  row({
+    exception_key: "key-missing",
+    exception_type: "missing_document",
+    exception_label: "Missing document",
+    detail: "Packing list has not been filed.",
+    field_name: null,
+    documents: ["packing_list"],
+    values: {},
+    resolvable: false,
+    money_at_risk: null,
+    money_at_risk_currency: null,
+    money_at_risk_unpriced: true,
+    duty_at_risk: null,
+    demurrage_at_risk: null,
+    customer_tier: null,
+    recommended_action: null,
+    recommendation_confidence: null,
+    shipment_ref: "SHP-2026-0002",
+  }),
+];
+
+describe("the exception queue screen", () => {
   beforeEach(() => {
-    apiMocks.getQueue.mockResolvedValue(payload());
+    api.getExceptionQueue.mockReset();
+    api.bulkAcceptQueue.mockReset();
+    api.getShipment.mockResolvedValue({
+      id: 7,
+      documents: [
+        { id: 11, document_type: "commercial_invoice" },
+        { id: 12, document_type: "packing_list" },
+      ],
+    });
+    api.resolveDiscrepancy.mockResolvedValue({ resolution: {} });
+    api.reviewField.mockResolvedValue({ verification: {} });
   });
 
-  it("shows the ranked rows with their free time, blocking reasons, and score", async () => {
-    renderQueue();
+  it("renders one row per exception with money, free days and tier", async () => {
+    renderQueue(twoRows());
 
-    expect(await screen.findByText("SHP-2026-0007")).toBeInTheDocument();
-    expect(screen.getByText("−3d")).toBeInTheDocument();
-    expect(screen.getByText("KES 3750.00")).toBeInTheDocument();
-    expect(screen.getByText("148")).toBeInTheDocument();
-    expect(screen.getByText("1 finding")).toBeInTheDocument();
-    // The band label appears on the filter button too; assert on the row itself.
-    const tableRow = screen.getByText("SHP-2026-0007").closest("tr");
-    expect(tableRow).not.toBeNull();
-    expect(within(tableRow as HTMLElement).getByText("Past free time")).toBeInTheDocument();
-    expect(apiMocks.getQueue).toHaveBeenCalledTimes(1);
+    const first = (await screen.findByText("Cross-document conflict")).closest("tr")!;
+    expect(within(first).getByText("SHP-2026-0001")).toBeInTheDocument();
+    expect(within(first).getByText("KES 201000.00")).toBeInTheDocument();
+    expect(within(first).getByText("−2d overdue")).toBeInTheDocument();
+    expect(within(first).getByText("A")).toBeInTheDocument();
+    expect(within(first).getByText("Accept 0.95")).toBeInTheDocument();
+
+    const second = screen.getByText("Missing document").closest("tr")!;
+    // An unpriced exposure says so instead of printing 0.00.
+    expect(within(second).getByText("Not priced")).toBeInTheDocument();
+    expect(within(second).getByText("Resolve")).toBeInTheDocument();
   });
 
-  it("says the queue is clear instead of showing an empty table", async () => {
-    apiMocks.getQueue.mockResolvedValue(payload([]));
-    renderQueue();
+  it("shows the loading state, then the empty state when nothing is open", async () => {
+    let resolveQueue: (value: QueueResponse) => void = () => {};
+    api.getExceptionQueue.mockReturnValue(
+      new Promise<QueueResponse>((resolve) => {
+        resolveQueue = resolve;
+      }),
+    );
+    render(
+      <MemoryRouter initialEntries={["/queue"]}>
+        <QueueProvider>
+          <QueuePage />
+        </QueueProvider>
+      </MemoryRouter>,
+    );
 
-    expect(await screen.findByText("Queue is clear — 0 active files.")).toBeInTheDocument();
-    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Loading the exception queue…");
+    resolveQueue(response([]));
+    expect(await screen.findByText("No exceptions — everything is clear")).toBeInTheDocument();
   });
 
-  it("surfaces a failed read with a working retry", async () => {
+  it("shows the error state with the server's message", async () => {
+    api.getExceptionQueue.mockRejectedValue(new Error("queue is down"));
+    render(
+      <MemoryRouter initialEntries={["/queue"]}>
+        <QueueProvider>
+          <QueuePage />
+        </QueueProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("queue is down")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Retry request/ })).toBeInTheDocument();
+  });
+
+  it("asks the server for the priority filters and the sort order", async () => {
     const user = userEvent.setup();
-    apiMocks.getQueue.mockRejectedValueOnce(new Error("Queue service unavailable."));
-    renderQueue();
+    renderQueue(twoRows());
+    await screen.findByText("Cross-document conflict");
 
-    expect(await screen.findByText("Queue service unavailable.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /Retry request/i }));
+    await user.click(screen.getByRole("button", { name: "Money at risk > KES 500k" }));
+    await waitFor(() =>
+      expect(api.getExceptionQueue).toHaveBeenLastCalledWith(
+        expect.objectContaining({ min_money_at_risk: "500000" }),
+        expect.anything(),
+      ),
+    );
 
-    expect(await screen.findByText("SHP-2026-0007")).toBeInTheDocument();
-  });
-
-  it("bands the same rows it counted", async () => {
-    const user = userEvent.setup();
-    apiMocks.getQueue.mockResolvedValue(
-      payload([
-        row(),
-        row({
-          shipment_id: 8,
-          reference: "SHP-2026-0008",
-          urgency: "ready",
-          urgency_label: "Ready to lodge",
-          ready_to_lodge: true,
-          days_overdue: 0,
-          free_days_remaining: 3,
-          demurrage_amount: null,
-          daily_demurrage_rate: null,
-          score: 30,
+    await user.click(screen.getByRole("button", { name: "Free days ≤ 2" }));
+    await user.click(screen.getByRole("button", { name: "Blocked submissions" }));
+    await user.click(screen.getByRole("button", { name: "Customer tier A" }));
+    await waitFor(() =>
+      expect(api.getExceptionQueue).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          min_money_at_risk: "500000",
+          max_free_days: "2",
+          blocked_only: "true",
+          customer_tier: "A",
         }),
-      ]),
+        expect.anything(),
+      ),
     );
-    renderQueue();
 
-    await screen.findByText("SHP-2026-0007");
-    expect(screen.getByText("SHP-2026-0008")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() =>
+      expect(api.getExceptionQueue).toHaveBeenLastCalledWith(
+        expect.objectContaining({ min_money_at_risk: "", max_free_days: "" }),
+        expect.anything(),
+      ),
+    );
 
-    await user.click(screen.getByRole("button", { name: /Ready to lodge/i }));
-
-    expect(screen.queryByText("SHP-2026-0007")).not.toBeInTheDocument();
-    expect(screen.getByText("SHP-2026-0008")).toBeInTheDocument();
-    // Banding is local: no second request, so the counts cannot drift.
-    expect(apiMocks.getQueue).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "By free-day expiry" }));
+    await waitFor(() =>
+      expect(api.getExceptionQueue).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sort: "free_days" }),
+        expect.anything(),
+      ),
+    );
   });
 
-  it("moves with J and K, opens the row on Enter, and opens the file on O", async () => {
+  it("moves with J/K, accepts with Enter and opens the drawer with O", async () => {
     const user = userEvent.setup();
-    apiMocks.getQueue.mockResolvedValue(
-      payload([row(), row({ shipment_id: 9, reference: "SHP-2026-0009", score: 120 })]),
-    );
-    renderQueue();
-    await screen.findByText("SHP-2026-0007");
+    api.bulkAcceptQueue.mockResolvedValue(bulkResponse(["key-quantity"]));
+    renderQueue(twoRows());
+    await screen.findByText("Cross-document conflict");
+
+    const rows = screen.getAllByRole("row").slice(1);
+    expect(rows[0]).toHaveAttribute("data-selected", "true");
 
     await user.keyboard("j");
+    expect(rows[1]).toHaveAttribute("data-selected", "true");
+    await user.keyboard("k");
+    expect(rows[0]).toHaveAttribute("data-selected", "true");
+
+    // Enter on a recommendation applies it without opening anything.
     await user.keyboard("{Enter}");
+    await waitFor(() => expect(api.bulkAcceptQueue).toHaveBeenCalledWith(["key-quantity"]));
+    expect(await screen.findByText(/1 accepted/)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
 
-    const drawer = await screen.findByRole("dialog");
-    expect(within(drawer).getByText(/3 day\(s\) past free time/)).toBeInTheDocument();
-    expect(within(drawer).getByText("KES 3750.00")).toBeInTheDocument();
-
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-
+    // O opens the drawer on the override control.
     await user.keyboard("o");
-    expect(await screen.findByText("Shipment workbench")).toBeInTheDocument();
-  });
-
-  it("runs the audit from the keyboard and refreshes the ranking", async () => {
-    const user = userEvent.setup();
-    apiMocks.runComplianceCheck.mockResolvedValue({});
-    renderQueue();
-    await screen.findByText("SHP-2026-0007");
-
-    await user.keyboard("j");
-    await user.keyboard("p");
-
-    await waitFor(() => expect(apiMocks.runComplianceCheck).toHaveBeenCalledWith(7));
-    await waitFor(() => expect(apiMocks.getQueue).toHaveBeenCalledTimes(2));
-  });
-
-  it("shows the export pack's own refusal instead of a generic failure", async () => {
-    const user = userEvent.setup();
-    apiMocks.downloadExportPack.mockRejectedValue(
-      new Error("Unresolved discrepancies must be cleared before the pack is exported."),
-    );
-    renderQueue();
-    await screen.findByText("SHP-2026-0007");
-
-    await user.keyboard("j");
-    await user.keyboard("e");
-
-    expect(
-      await screen.findByText(/Unresolved discrepancies must be cleared/),
-    ).toBeInTheDocument();
-  });
-
-  it("prices nothing when no rate is on file, and says so", async () => {
-    const user = userEvent.setup();
-    apiMocks.getQueue.mockResolvedValue(
-      payload([
-        row({
-          demurrage_amount: null,
-          demurrage_currency: null,
-          daily_demurrage_rate: null,
-        }),
-      ]),
-    );
-    renderQueue();
-    await screen.findByText("SHP-2026-0007");
-
-    expect(screen.getByText("1 overdue with no daily rate on file")).toBeInTheDocument();
-    expect(screen.queryByText(/KES 3750.00/)).not.toBeInTheDocument();
-
-    await user.keyboard("j");
-    await user.keyboard("{Enter}");
     const drawer = await screen.findByRole("dialog");
-    expect(
-      within(drawer).getByText("No daily rate on file — exposure not priced"),
-    ).toBeInTheDocument();
+    expect(within(drawer).getByLabelText("Override with a reason")).toBeInTheDocument();
+    expect(within(drawer).getByText("Apply recommendation")).toBeInTheDocument();
+
+    // Focus sits in the reason box, so the key map yields to typing there.
+    // Moving the caret out of the field is what a clerk does next.
+    await user.click(within(drawer).getByText("Evidence"));
+    await user.keyboard("e");
+    expect(await screen.findByLabelText("Corrected value")).toBeInTheDocument();
+
+    // Esc closes it.
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("opens the drawer with Enter when there is no recommendation", async () => {
+    const user = userEvent.setup();
+    renderQueue([twoRows()[1]!]);
+    await screen.findByText("Missing document");
+
+    await user.keyboard("{Enter}");
+
+    const drawer = await screen.findByRole("dialog");
+    expect(within(drawer).getByText("Upload the missing document")).toBeInTheDocument();
+    expect(within(drawer).queryByText("Apply recommendation")).toBeNull();
+  });
+
+  it("bulk accepts only the checked rows that clear the confidence bar", async () => {
+    const user = userEvent.setup();
+    api.bulkAcceptQueue.mockResolvedValue(
+      bulkResponse(["key-quantity", "key-weak"]),
+    );
+    renderQueue([
+      row(),
+      row({
+        exception_key: "key-weak",
+        shipment_ref: "SHP-2026-0003",
+        recommendation_confidence: "0.75",
+        recommended_action: {
+          kind: "accept_source",
+          document: "commercial_invoice",
+          reason: "Values differ only in casing",
+          confidence: "0.75",
+        },
+      }),
+    ]);
+    await screen.findAllByText("Cross-document conflict");
+
+    const bulkButton = screen.getByRole("button", { name: /Bulk accept recommended/ });
+    expect(bulkButton).toBeDisabled();
+
+    await user.click(screen.getByLabelText("Select Cross-document conflict on SHP-2026-0001"));
+    await waitFor(() => expect(bulkButton).toBeEnabled());
+
+    // The 0.75 row is selectable but must not travel in the batch.
+    await user.click(screen.getByLabelText("Select Cross-document conflict on SHP-2026-0003"));
+    expect(bulkButton).toHaveTextContent("1/2");
+
+    await user.click(bulkButton);
+    await waitFor(() => expect(api.bulkAcceptQueue).toHaveBeenCalledWith(["key-quantity"]));
   });
 });
