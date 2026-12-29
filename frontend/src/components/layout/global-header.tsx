@@ -4,6 +4,7 @@ import {
   ChevronRight,
   FileSearch,
   FileStack,
+  Inbox,
   Loader2,
   Plus,
   Search,
@@ -14,12 +15,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { getShipmentPage } from "../../lib/api";
+import { useInbox } from "../../lib/inbox-store";
 import { exceptionCount, useTriageSummary } from "../../lib/summary-store";
 import type { Session, Shipment } from "../../lib/types";
 import { clearanceStageLabels, cn } from "../../lib/utils";
 import { useClientFilter } from "../../lib/workspace-store";
 import { PortalNotifications } from "./portal-notifications";
 import { StatusPill } from "../data/status-pill";
+import { buttonVariants } from "../ui/button";
 import { Input } from "../ui/input";
 import { ShimmerButton } from "../ui/shimmer-button";
 import { SidebarTrigger } from "../ui/sidebar";
@@ -234,8 +237,11 @@ function isActive(pathname: string, href: string): boolean {
 /** 48px global header: breadcrumb + scope pill, primary nav, omni-search. The one profile menu lives in the rail (AccountMenu), never duplicated here. */
 export function GlobalHeader({ breadcrumbs, onNewPacket, session }: GlobalHeaderProps) {
   const { clientFilter, setClientFilter } = useClientFilter();
+  const { counts: inboxCounts } = useInbox();
   const { counts } = useTriageSummary();
   const pathname = useLocation().pathname;
+  const inboxActive = isActive(pathname, "/inbox");
+  const inboxWaiting = inboxCounts.waiting;
   const openExceptions = exceptionCount(counts);
   const pin = session.active_workspace?.kra_pin ?? "";
   const pinIsValid = /^[A-Z][0-9]{9}[A-Z]$/.test(pin);
@@ -323,6 +329,34 @@ export function GlobalHeader({ breadcrumbs, onNewPacket, session }: GlobalHeader
 
       <div className="ml-auto flex shrink-0 items-center gap-2 md:ml-3">
         <OmniSearch className="hidden sm:block" />
+        <Link
+          aria-current={inboxActive ? "page" : undefined}
+          aria-label={
+            inboxWaiting > 0 ? `Inbox, ${inboxWaiting} messages waiting` : "Inbox"
+          }
+          className={buttonVariants({
+            className: "h-8 px-2 sm:px-3",
+            size: "small",
+            variant: inboxActive ? "primary" : "outline",
+          })}
+          to="/inbox"
+        >
+          <Inbox aria-hidden="true" />
+          <span>Inbox</span>
+          {inboxWaiting > 0 ? (
+            <span
+              aria-hidden="true"
+              className={cn(
+                "ml-0.5 rounded-full px-1.5 font-mono text-[10px] tabular-nums",
+                inboxActive
+                  ? "bg-white/20 text-white"
+                  : "bg-indigo-100 text-indigo-800",
+              )}
+            >
+              {inboxWaiting}
+            </span>
+          ) : null}
+        </Link>
         <PortalNotifications />
         <div className="hidden items-center gap-1.5 rounded-md border border-stone-200 px-2 py-1 lg:flex">
           <span className="max-w-36 truncate text-[11px] font-semibold tracking-tight text-stone-700">
