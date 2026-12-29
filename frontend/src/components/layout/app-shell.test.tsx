@@ -269,6 +269,30 @@ describe("AppShell", () => {
     );
   });
 
+  it("shows a persistent Inbox button in the header and navigates from it", async () => {
+    const user = userEvent.setup();
+    apiMocks.getInbox.mockResolvedValue({
+      results: [],
+      counts: { unprocessed: 2, waiting: 2, attachments: 5 },
+    });
+    renderShellWithLayout();
+    await screen.findByText("Register body");
+
+    const header = screen.getByRole("banner");
+    const inboxButton = within(header).getByRole("link", { name: /Inbox/ });
+    expect(inboxButton).toHaveAttribute("href", "/inbox");
+    expect(inboxButton).toHaveTextContent("Inbox");
+    expect(inboxButton).toHaveTextContent("2");
+
+    await user.click(inboxButton);
+
+    expect(await screen.findByText("Inbox screen")).toBeInTheDocument();
+    expect(within(header).getByRole("link", { name: /Inbox/ })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
   it("closes the mobile rail sheet when the Inbox button is chosen", async () => {
     const user = userEvent.setup();
     vi.stubGlobal(
