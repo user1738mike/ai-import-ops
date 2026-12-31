@@ -89,6 +89,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers,
     credentials: "include",
+    cache: init?.cache ?? "no-store",
   });
   const contentType = response.headers.get("content-type") ?? "";
   const body: unknown = contentType.includes("application/json")

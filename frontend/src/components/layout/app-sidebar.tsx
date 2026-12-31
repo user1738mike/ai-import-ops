@@ -258,7 +258,7 @@ export function AppSidebar({
                       <SidebarMenuButton asChild isActive={active} tooltip={item.label}>
                         <Link aria-current={active ? "page" : undefined} to={item.href}>
                           <item.icon aria-hidden="true" />
-                          <span className="truncate group-data-[collapsible=icon]:hidden">
+                          <span className="min-w-0 truncate group-data-[collapsible=icon]:hidden">
                             {item.label}
                           </span>
                           {item.key === "inbox" && inboxWaiting > 0 ? (
@@ -298,7 +298,7 @@ export function AppSidebar({
                       <SidebarMenuButton asChild isActive={active} tooltip={item.label}>
                         <Link aria-current={active ? "page" : undefined} to={item.href}>
                           <item.icon aria-hidden="true" />
-                          <span className="truncate group-data-[collapsible=icon]:hidden">
+                          <span className="min-w-0 truncate group-data-[collapsible=icon]:hidden">
                             {item.label}
                           </span>
                         </Link>
@@ -327,7 +327,7 @@ export function AppSidebar({
                     "group-data-[collapsible=icon]:rotate-0",
                   )}
                 />
-                <span className="truncate group-data-[collapsible=icon]:hidden">
+                <span className="min-w-0 truncate group-data-[collapsible=icon]:hidden">
                   {open ? "Collapse" : "Expand"}
                 </span>
               </SidebarMenuButton>

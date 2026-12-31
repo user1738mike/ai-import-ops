@@ -400,10 +400,10 @@ export function VerifyPage() {
         title: "Document deleted",
         description: `${removedLabel} has been removed. The audit is being re-run against the documents that remain.`,
       });
-      refresh();
+      await refresh();
       try {
         await runComplianceCheck(shipment.id);
-        refresh();
+        await refresh();
       } catch {
         pushToast({
           description:

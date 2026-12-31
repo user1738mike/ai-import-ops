@@ -1,5 +1,5 @@
 import { FilePlus2, Loader2, PackageCheck, RefreshCw, ShieldCheck } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, useNavigate, useParams } from "react-router-dom";
 
 import { CopyButton } from "../../components/data/copy-button";
@@ -41,7 +41,7 @@ export interface ShipmentFileContext {
   shipment: Shipment;
   status: ComplianceStatus | null;
   valuation: LandedCostValuation | null;
-  refresh: () => void;
+  refresh: () => Promise<void>;
   openUpload: (documentType?: DocumentType) => void;
   preflightFocus: PreflightFocus | null;
 }
@@ -79,13 +79,29 @@ export function ShipmentFileShell() {
   const [preflightFocus, setPreflightFocus] = useState<PreflightFocus | null>(null);
   const navigate = useNavigate();
 
-  const refresh = useCallback(() => setNonce((value) => value + 1), []);
+  const refreshWaitersRef = useRef(new Map<number, Array<() => void>>());
+  const nonceRef = useRef(0);
+  const refresh = useCallback(() => {
+    const next = ++nonceRef.current;
+    const promise = new Promise<void>((resolve) => {
+      const waiters = refreshWaitersRef.current.get(next) ?? [];
+      waiters.push(resolve);
+      refreshWaitersRef.current.set(next, waiters);
+    });
+    setNonce(next);
+    return promise;
+  }, []);
 
   useRegisterPageMeta({ reference: shipment?.reference });
 
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
+    const settleWaiters = () => {
+      const waiters = refreshWaitersRef.current.get(nonce) ?? [];
+      refreshWaitersRef.current.delete(nonce);
+      waiters.forEach((resolve) => resolve());
+    };
     Promise.all([
       getShipment(id, controller.signal),
       getComplianceStatus(id, controller.signal),
@@ -98,6 +114,7 @@ export function ShipmentFileShell() {
         setValuation(valuationResult.valuation);
         setPreflight(preflightResult);
         setError(null);
+        settleWaiters();
       })
       .catch((requestError: unknown) => {
         if (controller.signal.aborted) return;
@@ -106,6 +123,7 @@ export function ShipmentFileShell() {
             ? requestError.message
             : "Could not load this shipment file.",
         );
+        settleWaiters();
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);

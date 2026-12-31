@@ -117,7 +117,7 @@ function ShellFrame({
 
   return (
     <ShellActionsProvider value={{ openIntake: () => setIntakeOpen(true) }}>
-      <SidebarProvider>
+      <SidebarProvider className="h-svh">
         <AppSidebar
           activePath={location.pathname}
           onSignOut={() => void handleSignOut()}
