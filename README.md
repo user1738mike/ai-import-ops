@@ -154,6 +154,50 @@ field and is persisted with its check-run record.
 
 <!-- TODO: pytest commands and coverage notes. -->
 
+## Testing the ACD Logic
+
+The checked-in good packet lives in
+`apps/documents/tests/fixtures/acd_test_pack/` and agrees on HS
+`8471500000`, product `ETIMS INCOTEX 171`, value `15000.00 USD`, and gross
+weight `1200.00 KG`. The current ACD v1 checker also requires a packing list,
+so the seed files the existing known-good packing-list fixture alongside the
+four ACD documents. The mismatch packet in
+`apps/documents/tests/fixtures/acd_mismatch_pack/` intentionally states
+`1300.00 KG` on the commercial invoice and the nine-digit HS code
+`847150000` on the export declaration.
+
+```bash
+python manage.py seed_acd_test_shipment
+python manage.py seed_acd_test_shipment --mismatch
+python manage.py seed_acd_test_shipment --user=person@example.com
+python manage.py seed_acd_test_shipment --delete
+```
+
+The good seed (`TEST-ACD-GOOD`) passes with zero discrepancies. The mismatch
+seed (`TEST-ACD-MISMATCH`) fails with a weight mismatch (`WEIGHT MISMATCH`:
+commercial invoice `1300.00 KG` against `1200.00 KG` elsewhere) and an
+HS-length mismatch (`HS_CODE_LENGTH`: `847150000` is nine digits against the
+ten-digit `8471500000`).
+
+In Verify, use a document tab's hover/focus trash button, the Field Inspector
+header trash button, or focus a document tab and press `D`. Deletion uses an
+AlertDialog, removes the stored file and extracted data, marks dependent check
+runs stale, and re-runs the audit so the deleted type reports as missing. A
+`409` keeps the dialog open until Cancel; a `403` shows the permission toast.
+When a required type is missing, the shipment header shows an amber missing
+count and an **Upload missing** action pre-selected for that type.
+
+`POST /api/dev/seed-acd/` and the React `/dev/seed` screen are development
+only (`DEBUG=True` / dev build). They seed or delete the same test shipments.
+
+To remove files left in `media/documents/` with no `Document` row, preview
+first and then run the cleanup for real:
+
+```bash
+python manage.py cleanup_orphan_media --dry-run
+python manage.py cleanup_orphan_media
+```
+
 ## Docker
 
 <!-- TODO: docker compose up / down workflow and volume notes. -->

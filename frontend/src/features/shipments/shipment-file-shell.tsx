@@ -175,6 +175,11 @@ export function ShipmentFileShell() {
 
   const checklist = status?.missing_document_checklist ?? [];
   const checklistUploaded = checklist.filter((item) => item.uploaded).length;
+  const missingDocumentTypes = (
+    checklist.length
+      ? checklist.filter((item) => item.missing).map((item) => item.document_type)
+      : (shipment?.audit_status.missing_document_types ?? [])
+  ) as DocumentType[];
 
   if (!Number.isInteger(id) || id < 1) {
     return <p className="p-6 text-[13px] text-stone-600">Invalid shipment ID.</p>;
@@ -232,10 +237,18 @@ export function ShipmentFileShell() {
       to: `/shipments/${id}/verify`,
       label: "Document audit",
       badge: auditBadge ? (
-        <span className="font-mono text-[10px] tabular-nums">
-          {auditBadge.unresolved} open · {auditBadge.unconfirmed} field
-          {auditBadge.unconfirmed === 1 ? "" : "s"}
-        </span>
+        <>
+          {missingDocumentTypes.length ? (
+            <StatusPill tone="amber">
+              <span className="font-mono tabular-nums">{missingDocumentTypes.length}</span>{" "}
+              missing
+            </StatusPill>
+          ) : null}
+          <span className="font-mono text-[10px] tabular-nums">
+            {auditBadge.unresolved} open · {auditBadge.unconfirmed} field
+            {auditBadge.unconfirmed === 1 ? "" : "s"}
+          </span>
+        </>
       ) : null,
     },
     {
@@ -284,6 +297,22 @@ export function ShipmentFileShell() {
           </StatusPill>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2">
+          {missingDocumentTypes.length ? (
+            <>
+              <StatusPill tone="amber">
+                <span className="font-mono tabular-nums">{missingDocumentTypes.length}</span>{" "}
+                missing document{missingDocumentTypes.length === 1 ? "" : "s"}
+              </StatusPill>
+              <Button
+                className="hidden border-amber-200 bg-amber-50 text-amber-900 shadow-none hover:bg-amber-100 hover:text-amber-950 md:inline-flex"
+                onClick={() => openUpload(missingDocumentTypes[0])}
+                size="small"
+                variant="outline"
+              >
+                Upload missing
+              </Button>
+            </>
+          ) : null}
           <StatusPill tone={readinessTone}>
             {ready ? "Ready to lodge" : "Audit blocked"}
           </StatusPill>

@@ -22,7 +22,20 @@ const api = vi.hoisted(() => ({
   runComplianceCheck: vi.fn(),
 }));
 
-vi.mock("../../lib/api", () => ({ ...api, ApiError: class ApiError extends Error {} }));
+vi.mock("../../lib/api", () => ({
+  ...api,
+  ApiError: class ApiError extends Error {
+    status: number;
+
+    constructor(message: string, status: number) {
+      super(message);
+      this.name = "ApiError";
+      this.status = status;
+    }
+  },
+}));
+
+import { ApiError } from "../../lib/api";
 
 /**
  * The source pane is the only part of the workbench that can fail on its own.
@@ -414,7 +427,7 @@ describe("deleting the document on screen", () => {
     viewer.throwOnMounts = 0;
     api.deleteDocument.mockReset();
     api.runComplianceCheck.mockReset();
-    api.deleteDocument.mockResolvedValue(deletion);
+    api.deleteDocument.mockResolvedValue(undefined);
     api.runComplianceCheck.mockResolvedValue(undefined);
   });
 
@@ -425,14 +438,20 @@ describe("deleting the document on screen", () => {
 
     await user.click(screen.getByRole("button", { name: "Delete Commercial invoice" }));
 
-    expect(await screen.findByText("Delete the commercial invoice?")).toBeInTheDocument();
-    expect(screen.getByText("invoice.pdf")).toBeInTheDocument();
+    expect(await screen.findByText("Delete this document?")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("alertdialog")).getByText("invoice.pdf"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/extracted data will be permanently removed/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/cannot be undone/i)).toBeInTheDocument();
     expect(api.deleteDocument).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole("button", { name: "Keep document" }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
 
     await waitFor(() =>
-      expect(screen.queryByText("Delete the commercial invoice?")).toBeNull(),
+      expect(screen.queryByText("Delete this document?")).toBeNull(),
     );
     expect(api.deleteDocument).not.toHaveBeenCalled();
     expect(refresh).not.toHaveBeenCalled();
@@ -450,13 +469,7 @@ describe("deleting the document on screen", () => {
       ...shipment,
       documents: [shipment.documents[0], secondDocument],
     } as unknown as Shipment;
-    api.deleteDocument.mockResolvedValue({
-      ...deletion,
-      document_id: 12,
-      document_type: "packing_list",
-      document_type_label: "Packing list",
-      original_filename: "packing.pdf",
-    });
+    api.deleteDocument.mockResolvedValue(undefined);
     await renderWorkbench({ shipment: twoDocumentShipment });
 
     const invoiceTab = screen.getByRole("button", { name: "Commercial invoice" });
@@ -466,16 +479,16 @@ describe("deleting the document on screen", () => {
       screen.getByRole("button", { name: "Delete Packing list document packing.pdf" }),
     );
 
-    expect(await screen.findByText("Delete the packing list?")).toBeInTheDocument();
+    expect(await screen.findByText("Delete this document?")).toBeInTheDocument();
     expect(screen.getByText("packing.pdf")).toBeInTheDocument();
     expect(api.deleteDocument).not.toHaveBeenCalled();
     expect(invoiceTab).toHaveAttribute("aria-pressed", "true");
 
-    await user.click(await screen.findByRole("button", { name: "Delete document" }));
+    await user.click(await screen.findByRole("button", { name: "Delete Document" }));
 
     await waitFor(() => expect(api.deleteDocument).toHaveBeenCalledWith(12));
     await waitFor(() => expect(api.runComplianceCheck).toHaveBeenCalledWith(7));
-    expect(await screen.findByText("Packing list deleted")).toBeInTheDocument();
+    expect(await screen.findByText("Document deleted")).toBeInTheDocument();
     // Deleting a background document must not yank the reviewer off the
     // document they were reading.
     expect(invoiceTab).toHaveAttribute("aria-pressed", "true");
@@ -487,32 +500,79 @@ describe("deleting the document on screen", () => {
     await renderWorkbench({ refresh });
 
     await user.click(screen.getByRole("button", { name: "Delete Commercial invoice" }));
-    await user.click(await screen.findByRole("button", { name: "Delete document" }));
+    await user.click(await screen.findByRole("button", { name: "Delete Document" }));
 
     await waitFor(() => expect(api.deleteDocument).toHaveBeenCalledWith(11));
     await waitFor(() => expect(api.runComplianceCheck).toHaveBeenCalledWith(7));
     expect(refresh).toHaveBeenCalled();
-    expect(await screen.findByText("Commercial invoice deleted")).toBeInTheDocument();
+    expect(await screen.findByText("Document deleted")).toBeInTheDocument();
   });
 
   it("keeps the document and explains itself when the server refuses", async () => {
     const user = userEvent.setup();
     const refresh = vi.fn();
     api.deleteDocument.mockRejectedValue(
-      new Error(
+      new ApiError(
         "This shipment is already at \u201cEntry lodged\u201d, so its source documents stay on file. Upload the corrected document instead.",
+        409,
       ),
     );
     await renderWorkbench({ refresh });
 
     await user.click(screen.getByRole("button", { name: "Delete Commercial invoice" }));
-    await user.click(await screen.findByRole("button", { name: "Delete document" }));
+    await user.click(await screen.findByRole("button", { name: "Delete Document" }));
 
+    expect(await screen.findByText("Document locked")).toBeInTheDocument();
     expect(await screen.findByRole("alert")).toHaveTextContent("Entry lodged");
     // Nothing downstream ran: the audit still describes the document that is still here.
     expect(api.runComplianceCheck).not.toHaveBeenCalled();
     expect(refresh).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Delete document" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Delete Document" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByText("Delete this document?")).toBeNull());
+  });
+
+  it("shows the permission toast when deletion is forbidden", async () => {
+    const user = userEvent.setup();
+    api.deleteDocument.mockRejectedValue(
+      new ApiError("You do not have permission to delete this document.", 403),
+    );
+    await renderWorkbench();
+
+    await user.click(screen.getByRole("button", { name: "Delete Commercial invoice" }));
+    await user.click(await screen.findByRole("button", { name: "Delete Document" }));
+
+    expect(
+      await screen.findByText("You do not have permission to delete this document"),
+    ).toBeInTheDocument();
+    expect(api.runComplianceCheck).not.toHaveBeenCalled();
+  });
+
+  it("opens the same confirmation from the Field Inspector header", async () => {
+    const user = userEvent.setup();
+    await renderWorkbench();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Delete Commercial invoice from Field Inspector",
+      }),
+    );
+
+    expect(await screen.findByText("Delete this document?")).toBeInTheDocument();
+    expect(api.deleteDocument).not.toHaveBeenCalled();
+  });
+
+  it("opens deletion with D while a document tab is focused", async () => {
+    const user = userEvent.setup();
+    await renderWorkbench();
+
+    const tab = screen.getByRole("button", { name: "Commercial invoice" });
+    tab.focus();
+    await user.keyboard("d");
+
+    expect(await screen.findByText("Delete this document?")).toBeInTheDocument();
+    expect(api.deleteDocument).not.toHaveBeenCalled();
   });
 
   it("is not offered once the entry is lodged", async () => {

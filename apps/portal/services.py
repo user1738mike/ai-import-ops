@@ -66,7 +66,11 @@ def document_label(document_type: str) -> str:
 
 
 def latest_check_run(shipment: Shipment) -> CheckRun | None:
-    return CheckRun.objects.filter(shipment=shipment).order_by("-checked_at", "-pk").first()
+    return (
+        CheckRun.objects.filter(shipment=shipment, stale=False)
+        .order_by("-checked_at", "-pk")
+        .first()
+    )
 
 
 def stage_payload(shipment: Shipment) -> dict[str, Any]:

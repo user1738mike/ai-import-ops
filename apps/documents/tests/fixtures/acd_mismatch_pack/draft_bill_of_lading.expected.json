@@ -1,0 +1,10 @@
+{
+  "document_type": "bill_of_lading",
+  "fields": {
+    "product_name": "ETIMS INCOTEX 171",
+    "weight": "1200.00",
+    "weight_unit": "KG",
+    "shipper_name": "ACME TRADERS LTD",
+    "consignee_name": "NAIROBI RETAIL LTD"
+  }
+}

@@ -192,7 +192,7 @@ class CheckRunView(APIView):
         # A re-audited file has several runs; the newest is the one that speaks
         # for it. Ordering by pk as well keeps two runs from the same instant
         # deterministic instead of raising MultipleObjectsReturned.
-        check_run = shipment.check_runs.order_by("-checked_at", "-pk").first()
+        check_run = shipment.check_runs.filter(stale=False).order_by("-checked_at", "-pk").first()
         if check_run is None:
             raise NotFound("No audit has run for this shipment yet.")
         return Response(CheckRunSerializer(check_run).data)

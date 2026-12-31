@@ -64,7 +64,9 @@ def resolve_discrepancy(
 
     if check_run is None:
         check_run = (
-            CheckRun.objects.filter(shipment=shipment).order_by("-checked_at", "-pk").first()
+            CheckRun.objects.filter(shipment=shipment, stale=False)
+            .order_by("-checked_at", "-pk")
+            .first()
         )
     if check_run is None:
         raise UnknownFinding("Run a compliance check before resolving a discrepancy.")

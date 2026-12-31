@@ -269,6 +269,7 @@ export interface CheckRun {
   id: number;
   rules_version: string;
   passed: boolean;
+  stale: boolean;
   result: CheckResult;
   created_at: string;
 }

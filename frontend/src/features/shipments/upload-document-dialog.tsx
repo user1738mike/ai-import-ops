@@ -1,5 +1,5 @@
 import { Loader2, UploadCloud } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { Alert } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
@@ -44,6 +44,12 @@ export function UploadDocumentDialog({
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+
+  // The shell can pre-select a missing type when it opens the dialog; keep the
+  // control in step with that request instead of only honouring the first one.
+  useEffect(() => {
+    if (open) setDocumentType(defaultDocumentType);
+  }, [defaultDocumentType, open]);
 
   function reset() {
     setFile(null);

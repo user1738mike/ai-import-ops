@@ -41,6 +41,13 @@
 - [[discrepancy-resolution-and-readiness]]: stable finding keys, resolvable-versus-repairable findings, who is allowed to decide (checkable facts, the 0.75 equivocal band, the copilot's evidence and its 5-sample gate, and repairs that are never offered as decisions), and how an audited resolution unblocks lodgement without rewriting the check result.
 - [[blank-page-prevention]]: why React leaves an empty document (an uncaught render throw unmounts the root) and the layers that now stop it — the static boot panel in `index.html`, `TerminalBoundary` above `<App />`, the per-screen `RouteBoundary`, the pane-level `PdfViewerBoundary`, the stale-bundle detector that reloads once instead of looping, and the `Promise.withResolvers` polyfill pdf.js needs on pre-2024 browsers.
 
+## Operations
+
+- `DELETE /api/documents/{id}/`: owner/workspace-admin document deletion; removes the stored file and row, cascades extraction data, preserves dependent check runs as `stale`, retains the deletion audit identity, and returns `204`/`403`/`404`/`409` as applicable.
+- `POST /api/dev/seed-acd/`: DEBUG-only ACD fixture seeding with `{mode: "good"|"mismatch"}` or `{delete: true}`; returns `404` outside debug.
+- `cleanup_orphan_media`: management command that deletes files under `media/documents/` with no Document row; supports `--dry-run`.
+- `seed_acd_test_shipment`: management command for `TEST-ACD-GOOD` / `TEST-ACD-MISMATCH` (`--mismatch`, `--user=<email>`, `--delete`), using the checked-in ACD fixture packs through the normal upload/extraction/check pipeline.
+
 ## Answers
 
 (none yet)

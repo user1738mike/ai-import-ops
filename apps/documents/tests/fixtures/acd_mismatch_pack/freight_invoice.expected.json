@@ -1,0 +1,7 @@
+{
+  "document_type": "freight_invoice",
+  "fields": {
+    "freight_amount": "500.00",
+    "currency": "USD"
+  }
+}

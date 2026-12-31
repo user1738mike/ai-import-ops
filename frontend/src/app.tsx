@@ -121,6 +121,15 @@ const SupplierLayoutsPage = lazy(() =>
     "supplier layouts",
   ),
 );
+const DevSeedPage = lazy(() =>
+  loadRoute(
+    () =>
+      import("./features/dev/dev-seed-page").then((module) => ({
+        default: module.DevSeedPage,
+      })),
+    "ACD test fixtures",
+  ),
+);
 
 function FullScreenStatus({ label }: { label: string }) {
   return (
@@ -248,6 +257,20 @@ export function App() {
   // The exception queue is where a clerk's day starts: it is the list of things
   // that are already costing money or blocking a lodgement.
   const landing = activeSession.authenticated ? "/inbox" : "/login";
+  const devSeedRoute = import.meta.env.DEV ? (
+    <Route
+      path="/dev/seed"
+      element={
+        <ShellRoute
+          onSessionChange={setSession}
+          screen="ACD test fixtures"
+          session={activeSession}
+        >
+          <DevSeedPage />
+        </ShellRoute>
+      }
+    />
+  ) : null;
 
   return (
     <RouteBoundary screen="terminal">
@@ -431,6 +454,7 @@ export function App() {
         }
       />
 
+      {devSeedRoute}
       <Route path="/" element={<Navigate replace to={landing} />} />
       <Route path="*" element={<Navigate replace to={landing} />} />
       </Routes>

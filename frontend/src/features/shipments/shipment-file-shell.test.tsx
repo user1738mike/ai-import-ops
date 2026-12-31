@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   getLatestPreflight: vi.fn(),
   runPreflight: vi.fn(),
   runComplianceCheck: vi.fn(),
+  uploadDocument: vi.fn(),
   getExportPack: vi.fn(),
   downloadExportPack: vi.fn(),
   downloadPreflightReport: vi.fn(),
@@ -209,6 +210,49 @@ describe("the KRA pre-flight in the shipment header", () => {
     await waitFor(() => expect(button).toBeDisabled());
     release(report());
     await waitFor(() => expect(button).not.toBeDisabled());
+  });
+});
+
+describe("a missing required document in the shipment header", () => {
+  beforeEach(() => {
+    api.getShipment.mockResolvedValue({
+      ...shipment,
+      audit_status: {
+        ...shipment.audit_status,
+        missing_document_types: ["packing_list"],
+        ready_to_lodge: false,
+      },
+    });
+    api.getComplianceStatus.mockResolvedValue({
+      ...status,
+      missing_document_checklist: [
+        { document_type: "commercial_invoice", uploaded: true, missing: false },
+        { document_type: "packing_list", uploaded: false, missing: true },
+      ],
+      ready_for_lodgement: false,
+    });
+    api.getLandedCost.mockResolvedValue({ valuation: null });
+    api.getLatestPreflight.mockResolvedValue(null);
+  });
+
+  it("shows the missing count and opens upload with that type selected", async () => {
+    const user = userEvent.setup();
+    await renderShell();
+
+    expect(
+      screen.getByRole("link", { name: /Document audit/ }),
+    ).toHaveTextContent("1 missing");
+    expect(await screen.findByText("missing document")).toBeInTheDocument();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Upload missing" }),
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Add document")).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Document type")).toHaveTextContent(
+      "Packing list",
+    );
   });
 });
 

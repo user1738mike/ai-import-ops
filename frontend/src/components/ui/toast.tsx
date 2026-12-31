@@ -18,7 +18,7 @@ import {
  */
 export interface ToastInput {
   title: string;
-  description?: string;
+  description?: ReactNode;
   tone?: "success" | "error";
 }
 

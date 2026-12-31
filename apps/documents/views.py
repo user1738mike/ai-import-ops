@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import logging
 
+from django.conf import settings
 from django.db import transaction
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.utils.http import content_disposition_header
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
-from rest_framework.exceptions import APIException, NotFound, ValidationError
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.models import WorkspaceMembership
 from apps.compliance.rules.weights import WEIGHT_KG_FACTORS
 from apps.documents.extractors.errors import ExtractionError
 from apps.documents.models import (
@@ -25,7 +27,6 @@ from apps.documents.models import (
     VerificationStatus,
 )
 from apps.documents.serializers import (
-    DocumentDeletionSerializer,
     DocumentFieldVerificationSerializer,
     DocumentSerializer,
     DocumentUploadSerializer,
@@ -128,14 +129,32 @@ class DocumentFileView(APIView):
         return response
 
 
+def _can_delete_document(user, shipment) -> bool:
+    """Only the shipment owner or an owner/admin of its agency workspace may delete."""
+
+    if user.is_superuser or shipment.created_by_id == user.pk:
+        return True
+    workspace = shipment.workspace
+    if workspace is None:
+        return False
+    if workspace.created_by_id == user.pk:
+        return True
+    role = (
+        WorkspaceMembership.objects.filter(workspace=workspace, user=user)
+        .values_list("role", flat=True)
+        .first()
+    )
+    return role in (WorkspaceMembership.Role.OWNER, WorkspaceMembership.Role.ADMIN)
+
+
 class DocumentDeleteView(APIView):
     """Remove one source document from a shipment that is still being prepared.
 
-    The row, the stored bytes and everything extracted from the file go: a clerk
-    who filed the wrong invoice needs it gone from the checklist, the workbench
-    and the next audit. An append-only :class:`DocumentDeletion` keeps the
-    identity of what was removed and by whom, so the shipment file can still
-    answer for it later.
+    Django does not remove a ``FileField``'s bytes when the row goes, so the
+    stored file is deleted explicitly before the row. Extraction runs cascade
+    with the document; dependent check runs are kept as audit snapshots and
+    marked stale. The append-only :class:`DocumentDeletion` identity record is
+    also retained by the existing shipment audit trail.
     """
 
     permission_classes = (IsAuthenticated,)
@@ -143,18 +162,22 @@ class DocumentDeleteView(APIView):
     @extend_schema(
         request=None,
         responses={
-            status.HTTP_200_OK: DocumentDeletionSerializer,
+            status.HTTP_204_NO_CONTENT: None,
+            status.HTTP_403_FORBIDDEN: None,
+            status.HTTP_404_NOT_FOUND: None,
             status.HTTP_409_CONFLICT: None,
         },
         tags=["Documents"],
     )
     def delete(self, request, document_id: int):
         document = get_object_or_404(
-            Document.objects.select_related("shipment"),
+            Document.objects.select_related("shipment", "shipment__workspace"),
             pk=document_id,
             shipment__in=shipments_for_request(request),
         )
         shipment = document.shipment
+        if not _can_delete_document(request.user, shipment):
+            raise PermissionDenied("You do not have permission to delete this document.")
         if shipment.clearance_stage not in DELETABLE_STAGES:
             raise EvidenceLocked(
                 "This shipment is already at "
@@ -176,23 +199,54 @@ class DocumentDeleteView(APIView):
                 deleted_by=request.user,
                 reason=reason,
             )
+            # Preserve dependent audits as history, but stop them representing
+            # the packet in its new, smaller state.
+            shipment.check_runs.filter(documents=document).update(stale=True)
+
             stored_file = document.file
+            if stored_file:
+                try:
+                    stored_file.delete(save=False)
+                except OSError:
+                    logger.warning(
+                        "Document %s is being deleted but its file %s could not be removed",
+                        deletion.document_id,
+                        stored_file.name,
+                        exc_info=True,
+                    )
             document.delete()
 
-        # The record is what survives, so the bytes go last: a storage failure
-        # must not leave a file nobody can find through the API.
-        if stored_file:
-            try:
-                stored_file.delete(save=False)
-            except OSError:
-                logger.warning(
-                    "Document %s was deleted but its file %s could not be removed",
-                    deletion.document_id,
-                    stored_file.name,
-                    exc_info=True,
-                )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
-        return Response(DocumentDeletionSerializer(deletion).data)
+
+class DevSeedAcdView(APIView):
+    """DEBUG-only endpoint behind the local-only ACD seed screen."""
+
+    permission_classes = (IsAuthenticated,)
+
+    @extend_schema(
+        request=None, responses={status.HTTP_200_OK: dict, status.HTTP_201_CREATED: dict}
+    )
+    def post(self, request):
+        if not settings.DEBUG:
+            raise NotFound("Development seeding is unavailable in this environment.")
+
+        from apps.documents.services.acd_fixtures import (
+            acd_seed_result,
+            delete_acd_test_shipments,
+            seed_acd_test_shipment,
+        )
+
+        data = request.data or {}
+        if data.get("delete") is True:
+            return Response({"deleted": delete_acd_test_shipments()})
+
+        mode = data.get("mode", "good")
+        if mode not in ("good", "mismatch"):
+            raise ValidationError({"mode": "mode must be 'good' or 'mismatch'."})
+
+        shipment, check_run = seed_acd_test_shipment(request.user, mismatch=mode == "mismatch")
+        return Response(acd_seed_result(shipment, check_run), status=status.HTTP_201_CREATED)
 
 
 WEIGHT_UNIT_FIELD = "weight"
@@ -307,7 +361,7 @@ class FieldReviewView(APIView):
     @staticmethod
     def _has_current_mismatch(document: Document, field_name: str) -> bool:
         check_run = (
-            CheckRun.objects.filter(shipment=document.shipment)
+            CheckRun.objects.filter(shipment=document.shipment, stale=False)
             .order_by("-checked_at", "-pk")
             .first()
         )

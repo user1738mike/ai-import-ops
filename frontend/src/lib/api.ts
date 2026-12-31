@@ -7,7 +7,6 @@ import type {
   PortalUploadResult,
   ComplianceStatus,
   DocumentType,
-  DocumentDeletionRecord,
   CreateShipmentInput,
   DemurragePayload,
   ExportPack,
@@ -261,9 +260,40 @@ export function archiveImporterClient(id: number): Promise<void> {
  * The server answers 409 once the entry has been lodged: a filed declaration
  * keeps its evidence, and a correction goes in as a new upload instead.
  */
-export function deleteDocument(documentId: number): Promise<DocumentDeletionRecord> {
-  return request<DocumentDeletionRecord>(`/api/documents/${documentId}/`, {
+export function deleteDocument(documentId: number): Promise<void> {
+  return request<void>(`/api/documents/${documentId}/`, {
     method: "DELETE",
+  });
+}
+
+export interface DevAcdSeedResult {
+  id: number;
+  reference: string;
+  passed: boolean;
+  stale: boolean;
+  missing_documents: string[];
+  discrepancies: {
+    code: string | null;
+    field_name: string | null;
+    message: string | null;
+    documents: string[];
+    values: Record<string, unknown>;
+  }[];
+}
+
+export function seedAcdTestShipment(mode: "good" | "mismatch"): Promise<DevAcdSeedResult> {
+  return request<DevAcdSeedResult>("/api/dev/seed-acd/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode }),
+  });
+}
+
+export function deleteAcdTestShipments(): Promise<{ deleted: string[] }> {
+  return request<{ deleted: string[] }>("/api/dev/seed-acd/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ delete: true }),
   });
 }
 

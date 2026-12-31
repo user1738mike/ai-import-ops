@@ -31,12 +31,22 @@ import {
   AccordionTrigger,
 } from "../../components/ui/accordion";
 import { Alert } from "../../components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "../../components/ui/alert-dialog";
 import { BorderBeam } from "../../components/ui/border-beam";
 import { Button } from "../../components/ui/button";
-import { Dialog, DialogContent } from "../../components/ui/dialog";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import {
+  ApiError,
   addManualField,
   deleteDocument,
   flagDiscrepancyPattern,
@@ -376,7 +386,7 @@ export function VerifyPage() {
     setDeleting(true);
     setDeleteError(null);
     try {
-      const record = await deleteDocument(removedId);
+      await deleteDocument(removedId);
       setDocumentToDelete(null);
       if (removedSelected) {
         const remaining = shipment.documents.filter((document) => document.id !== removedId);
@@ -387,8 +397,8 @@ export function VerifyPage() {
         setViewerFailure(null);
       }
       pushToast({
-        title: `${record.document_type_label} deleted`,
-        description: "The audit is being re-run against the documents that remain.",
+        title: "Document deleted",
+        description: `${removedLabel} has been removed. The audit is being re-run against the documents that remain.`,
       });
       refresh();
       try {
@@ -403,11 +413,26 @@ export function VerifyPage() {
         });
       }
     } catch (requestError) {
-      setDeleteError(
+      const message =
         requestError instanceof Error
           ? requestError.message
-          : `Could not delete the ${removedLabel.toLowerCase()}.`,
-      );
+          : `Could not delete the ${removedLabel.toLowerCase()}.`;
+      const status = requestError instanceof ApiError ? requestError.status : null;
+      if (status === 403) {
+        pushToast({
+          title: "You do not have permission to delete this document",
+          tone: "error",
+        });
+      } else if (status === 409) {
+        pushToast({
+          description: message,
+          title: "Document locked",
+          tone: "error",
+        });
+        setDeleteError(message);
+      } else {
+        setDeleteError(message);
+      }
     } finally {
       setDeleting(false);
     }
@@ -697,7 +722,7 @@ export function VerifyPage() {
             return (
               <div
                 className={[
-                  "inline-flex shrink-0 items-center rounded-md transition-colors",
+                  "group inline-flex shrink-0 items-center rounded-md transition-colors",
                   active
                     ? "bg-white text-stone-900 shadow-[0_1px_2px_rgba(28,25,23,0.06)] ring-1 ring-stone-200"
                     : "text-stone-600 hover:bg-white/70 hover:text-stone-900",
@@ -712,6 +737,21 @@ export function VerifyPage() {
                     setPage(1);
                     setPinned(null);
                   }}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key.toLowerCase() === "d" &&
+                      !event.metaKey &&
+                      !event.ctrlKey &&
+                      !event.altKey &&
+                      canDelete &&
+                      !deleting
+                    ) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setDeleteError(null);
+                      setDocumentToDelete(document);
+                    }
+                  }}
                   title={`${documentTypeLabel(document.document_type)} · ${document.original_filename}`}
                   type="button"
                 >
@@ -721,10 +761,10 @@ export function VerifyPage() {
                 <button
                   aria-label={`Delete ${documentTypeLabel(document.document_type)} document ${document.original_filename}`}
                   className={[
-                    "inline-flex items-center gap-1 rounded-r-md py-1 pl-1 pr-2 text-[10px] font-semibold transition-colors",
+                    "mr-1 inline-flex size-6 items-center justify-center rounded-md transition-all focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 group-focus-within:opacity-100 group-hover:opacity-100",
                     canDelete
-                      ? "text-stone-400 hover:bg-red-50 hover:text-red-700"
-                      : "cursor-not-allowed text-stone-300",
+                      ? "text-stone-400 opacity-0 hover:bg-red-50 hover:text-red-700"
+                      : "cursor-not-allowed text-stone-300 opacity-0",
                   ].join(" ")}
                   disabled={!canDelete || deleting}
                   onClick={(event) => {
@@ -740,7 +780,6 @@ export function VerifyPage() {
                   type="button"
                 >
                   <Trash2 aria-hidden="true" className="size-3.5" />
-                  Delete
                 </button>
               </div>
             );
@@ -1446,6 +1485,43 @@ export function VerifyPage() {
 
           {/* Block 2 — extracted and manual fields. */}
           <div className="rounded-md border border-stone-200 bg-white">
+            {selectedDocument ? (
+              <div className="group flex items-center gap-2 border-b border-stone-200 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-stone-500">
+                    Field Inspector
+                  </p>
+                  <p className="truncate text-[12px] text-stone-700">
+                    {documentTypeLabel(selectedDocument.document_type)} ·{" "}
+                    <Mono className="text-[11px] text-stone-500">
+                      {selectedDocument.original_filename}
+                    </Mono>
+                  </p>
+                </div>
+                <button
+                  aria-label={`Delete ${documentTypeLabel(selectedDocument.document_type)} from Field Inspector`}
+                  className={[
+                    "ml-auto inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-all focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 group-focus-within:opacity-100 group-hover:opacity-100",
+                    canDelete
+                      ? "text-stone-400 opacity-0 hover:bg-red-50 hover:text-red-700"
+                      : "cursor-not-allowed text-stone-300 opacity-0",
+                  ].join(" ")}
+                  disabled={!canDelete || deleting}
+                  onClick={() => {
+                    setDeleteError(null);
+                    setDocumentToDelete(selectedDocument);
+                  }}
+                  title={
+                    canDelete
+                      ? "Delete this document"
+                      : "A lodged entry keeps its source documents"
+                  }
+                  type="button"
+                >
+                  <Trash2 aria-hidden="true" className="size-3.5" />
+                </button>
+              </div>
+            ) : null}
             <div className="flex flex-wrap items-center gap-1 border-b border-stone-200 px-2 py-1.5">
               {(
                 [
@@ -1750,65 +1826,51 @@ export function VerifyPage() {
         </div>
       </section>
 
-      <Dialog
+      <AlertDialog
         onOpenChange={(open) => {
-          if (!open) {
+          if (!open && !deleting) {
             setDeleteError(null);
-            if (!deleting) setDocumentToDelete(null);
+            setDocumentToDelete(null);
           }
         }}
         open={documentToDelete !== null}
       >
-        <DialogContent
-          description="Deleting evidence changes the packet the audit ran against, so the audit is re-run straight after."
-          title={
-            documentToDelete
-              ? `Delete the ${documentTypeLabel(documentToDelete.document_type).toLowerCase()}?`
-              : "Delete this document?"
-          }
-        >
-          <div className="space-y-3 px-4 py-4">
-            <p className="text-[13px] leading-[1.5] text-stone-600">
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this document?</AlertDialogTitle>
+            <AlertDialogDescription>
               <Mono className="text-[12px] text-stone-800">
                 {documentToDelete?.original_filename ?? "This document"}
               </Mono>{" "}
-              and everything extracted from it leave this shipment. The file is removed and
-              the checklist treats the document as unfiled again.
+              and its extracted data will be permanently removed from this shipment. Dependent
+              audit results will be marked stale, and the compliance check will be re-run. This
+              action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {deleteError ? (
+            <p
+              className="rounded border border-red-200 bg-red-50 px-2 py-1.5 text-[12px] text-red-800"
+              role="alert"
+            >
+              {deleteError}
             </p>
-            <p className="text-[12px] leading-[1.5] text-stone-500">
-              The removal stays in the audit trail with your name and the time — a shipment
-              has to be able to answer for what it used to hold.
-            </p>
-            {deleteError ? (
-              <p
-                className="rounded border border-red-200 bg-red-50 px-2 py-1.5 text-[12px] text-red-800"
-                role="alert"
-              >
-                {deleteError}
-              </p>
-            ) : null}
-            <div className="flex justify-end gap-2 border-t border-stone-100 pt-3">
-              <Button
-                disabled={deleting}
-                onClick={() => setDocumentToDelete(null)}
-                size="small"
-                variant="ghost"
-              >
-                Keep document
-              </Button>
-              <Button
-                disabled={deleting}
-                onClick={() => void removeDocument()}
-                size="small"
-                variant="destructive"
-              >
-                {deleting ? <Loader2 aria-hidden="true" className="animate-spin" /> : null}
-                Delete document
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+          ) : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-red-600 text-white hover:bg-red-700 disabled:pointer-events-none disabled:opacity-50"
+              disabled={deleting}
+              onClick={(event) => {
+                event.preventDefault();
+                void removeDocument();
+              }}
+            >
+              {deleting ? <Loader2 aria-hidden="true" className="animate-spin" /> : null}
+              Delete Document
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

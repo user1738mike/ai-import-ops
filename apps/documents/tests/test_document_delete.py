@@ -19,7 +19,8 @@ from apps.documents.models import (
     ExtractionRun,
 )
 from apps.documents.tests.support import build_bundle
-from apps.shipments.models import ClearanceStage, Shipment
+from apps.shipments.models import CheckRun, ClearanceStage, Shipment
+from apps.shipments.services.orchestration import run_check_for_shipment
 
 
 @pytest.fixture
@@ -85,7 +86,7 @@ def test_delete_removes_the_document_everything_extracted_from_it_and_its_bytes(
 
     response = client_for.delete(_url(document.pk))
 
-    assert response.status_code == 200
+    assert response.status_code == 204
     assert not Document.objects.filter(pk=document.pk).exists()
     # Nothing describes a file that no longer exists.
     assert not ExtractionRun.objects.filter(document_id=document.pk).exists()
@@ -97,16 +98,15 @@ def test_the_deletion_carries_the_identity_of_what_was_removed(client_for, revie
     shipment = _shipment(reviewer)
     document = _filed_document(shipment, filename="wrong-invoice.pdf")
 
-    body = client_for.delete(_url(document.pk)).json()
+    response = client_for.delete(_url(document.pk))
 
-    assert body["document_id"] == document.pk
-    assert body["document_type"] == "commercial_invoice"
-    assert body["document_type_label"] == "Commercial invoice"
-    assert body["original_filename"] == "wrong-invoice.pdf"
-    assert body["file_hash"] == "a" * 64
-    assert body["deleted_by_username"] == reviewer.username
-
+    assert response.status_code == 204
+    assert getattr(response, "content", b"") == b""
     record = DocumentDeletion.objects.get(shipment=shipment)
+    assert record.document_id == document.pk
+    assert record.document_type == "commercial_invoice"
+    assert record.original_filename == "wrong-invoice.pdf"
+    assert record.file_hash == "a" * 64
     assert record.document_id == document.pk
     assert record.uploaded_by == reviewer
     assert record.deleted_by == reviewer
@@ -143,6 +143,7 @@ def test_a_lodged_entry_keeps_its_evidence(client_for, reviewer):
     assert "Entry lodged" in response.json()["detail"]
     assert "Upload the corrected document instead" in response.json()["detail"]
     assert Document.objects.filter(pk=document.pk).exists()
+    assert document.file.storage.exists(document.file.name)
     assert not DocumentDeletion.objects.filter(shipment=shipment).exists()
 
 
@@ -162,7 +163,7 @@ def test_a_verified_packet_can_still_be_corrected(client_for, reviewer):
     shipment = _shipment(reviewer, clearance_stage=ClearanceStage.VERIFIED)
     document = _filed_document(shipment)
 
-    assert client_for.delete(_url(document.pk)).status_code == 200
+    assert client_for.delete(_url(document.pk)).status_code == 204
     assert not Document.objects.filter(pk=document.pk).exists()
 
 
@@ -170,25 +171,81 @@ def test_deleting_twice_answers_404_rather_than_500(client_for, reviewer):
     shipment = _shipment(reviewer)
     document = _filed_document(shipment)
 
-    assert client_for.delete(_url(document.pk)).status_code == 200
+    assert client_for.delete(_url(document.pk)).status_code == 204
     assert client_for.delete(_url(document.pk)).status_code == 404
 
 
-def test_another_clerks_document_is_not_reachable(client_for, reviewer):
-    other = get_user_model().objects.create_user(username="someone-else", password="x")
-    shipment = _shipment(other, reference="SHP-DELETE-OTHER")
+def test_a_non_owner_member_gets_403_and_the_file_survives(client_for, reviewer):
+    from apps.accounts.models import Workspace, WorkspaceMembership
+
+    owner = get_user_model().objects.create_user(username="shipment-owner", password="x")
+    workspace = Workspace.objects.create(name="Forbidden agency", created_by=owner)
+    WorkspaceMembership.objects.create(
+        workspace=workspace,
+        user=reviewer,
+        role=WorkspaceMembership.Role.MEMBER,
+    )
+    shipment = _shipment(owner, reference="SHP-DELETE-FORBIDDEN", workspace=workspace)
     document = _filed_document(shipment)
+    storage, stored_name = document.file.storage, document.file.name
 
     response = client_for.delete(_url(document.pk))
 
-    assert response.status_code == 404
+    assert response.status_code == 403
+    assert storage.exists(stored_name)
     assert Document.objects.filter(pk=document.pk).exists()
     assert not DocumentDeletion.objects.filter(shipment=shipment).exists()
+
+
+def test_a_workspace_admin_can_delete_another_clerks_document(reviewer):
+    from apps.accounts.models import Workspace, WorkspaceMembership
+
+    workspace = Workspace.objects.create(name="Delete agency", created_by=reviewer)
+    admin = get_user_model().objects.create_user(username="agency-admin", password="x")
+    WorkspaceMembership.objects.create(
+        workspace=workspace,
+        user=admin,
+        role=WorkspaceMembership.Role.ADMIN,
+    )
+    shipment = _shipment(reviewer, reference="SHP-DELETE-ADMIN", workspace=workspace)
+    document = _filed_document(shipment)
+    client = APIClient()
+    client.force_authenticate(user=admin)
+
+    assert client.delete(_url(document.pk)).status_code == 204
+    assert not Document.objects.filter(pk=document.pk).exists()
 
 
 def test_an_anonymous_caller_cannot_delete(db):
     """The route is closed before the document is even looked up."""
     assert APIClient().delete(_url(9999)).status_code in (401, 403)
+
+
+def test_a_dependent_check_run_is_preserved_but_marked_stale(client_for, reviewer):
+    shipment = _shipment(reviewer, reference="SHP-DELETE-STALE")
+    packet = build_bundle(shipment)
+    check_run = run_check_for_shipment(shipment)
+    invoice = packet["commercial_invoice"]
+
+    assert client_for.delete(_url(invoice.pk)).status_code == 204
+
+    check_run.refresh_from_db()
+    assert check_run.stale is True
+    assert CheckRun.objects.filter(shipment=shipment, pk=check_run.pk).exists()
+    assert not check_run.documents.filter(pk=invoice.pk).exists()
+
+
+def test_the_next_check_reports_the_deleted_type_missing(client_for, reviewer):
+    shipment = _shipment(reviewer, reference="SHP-DELETE-MISSING")
+    packet = build_bundle(shipment)
+    run_check_for_shipment(shipment)
+
+    assert client_for.delete(_url(packet["commercial_invoice"].pk)).status_code == 204
+
+    next_run = run_check_for_shipment(shipment)
+    assert next_run.stale is False
+    assert "commercial_invoice" in next_run.result["missing_documents"]
+    assert any(failure["code"] == "missing_document" for failure in next_run.result["failures"])
 
 
 def test_a_packet_loses_only_the_document_it_asked_for(client_for, reviewer):
@@ -204,7 +261,7 @@ def test_a_packet_loses_only_the_document_it_asked_for(client_for, reviewer):
         message="quantity x unit price matches the total",
     )
 
-    assert client_for.delete(_url(invoice.pk)).status_code == 200
+    assert client_for.delete(_url(invoice.pk)).status_code == 204
 
     assert Document.objects.filter(shipment=shipment).count() == len(packet) - 1
     # The verdict described the removed file, so it went with it.

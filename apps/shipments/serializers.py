@@ -134,7 +134,7 @@ class ShipmentSerializer(serializers.ModelSerializer):
         ).data
 
     def get_latest_check(self, obj: Shipment) -> dict | None:
-        check_run = obj.check_runs.first()
+        check_run = obj.check_runs.filter(stale=False).first()
         if check_run is None:
             return None
         return CheckRunSerializer(check_run).data
@@ -171,7 +171,7 @@ class CheckRunSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = CheckRun
-        fields = ("id", "rules_version", "passed", "result", "created_at")
+        fields = ("id", "rules_version", "passed", "stale", "result", "created_at")
         read_only_fields = fields
 
 
