@@ -106,6 +106,7 @@ def run_check_for_shipment(
             shipment=shipment,
             rules_version=check_result.rules_version,
             document_set_hash=document_set_hash,
+            stale=False,
         ).first()
         if existing_check is not None:
             return existing_check

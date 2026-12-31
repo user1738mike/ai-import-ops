@@ -30,7 +30,8 @@ export interface ShortcutBinding {
  * What the overlay documents — and only what is wired.
  *
  * The queue implements J/K/Enter/E/O/Esc (see `features/queue/queue-page.tsx`);
- * the workbench implements J/K/Enter over the field list. A binding is listed
+ * the workbench implements J/K/Enter over the field list and D on a focused
+ * document tab. A binding is listed
  * here only once a real keypress does something, which is why there is no "U"
  * for sharing a client link: the portal endpoint it needs does not exist yet.
  */
@@ -44,6 +45,7 @@ export const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
   { keys: "E", action: "Correct the value on the source document", scope: "queue" },
   { keys: "O", action: "Override the conflict with a reason", scope: "queue" },
   { keys: "Esc", action: "Close the drawer", scope: "queue" },
+  { keys: "D", action: "Delete the focused document", scope: "verify" },
   { keys: "Ctrl / ⌘ + K", action: "Search shipments", scope: "everywhere" },
   { keys: "?", action: "Show this list", scope: "everywhere" },
 ];

@@ -109,7 +109,7 @@ class ShipmentTriage:
 
 
 def _latest_check_run(shipment: Shipment) -> CheckRun | None:
-    check_runs = list(shipment.check_runs.all())
+    check_runs = [run for run in shipment.check_runs.all() if not run.stale]
     if not check_runs:
         return None
     return max(check_runs, key=lambda run: (run.checked_at, run.pk))

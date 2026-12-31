@@ -190,6 +190,11 @@ class CheckRun(models.Model):
         related_name="check_runs",
     )
     rules_version = models.CharField(max_length=32)
+    # A run stays as the historical audit snapshot when one of its source
+    # documents is deleted. It is marked stale rather than removed, and current
+    # status helpers ignore it in favour of the next run against the packet as
+    # it now stands.
+    stale = models.BooleanField(default=False, db_index=True)
     document_set_hash = models.CharField(max_length=64, db_index=True)
     checked_at = models.DateTimeField(default=timezone.now)
     passed = models.BooleanField()

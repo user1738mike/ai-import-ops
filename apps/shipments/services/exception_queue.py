@@ -426,8 +426,8 @@ def rows_for_shipment(
 
 
 def latest_check_run(shipment: Shipment) -> Any:
-    """The newest check run, using the prefetched relation when it is there."""
-    runs = list(shipment.check_runs.all())
+    """The newest current check run, using the prefetched relation when it is there."""
+    runs = [run for run in shipment.check_runs.all() if not run.stale]
     if not runs:
         return None
     return max(runs, key=lambda run: (run.checked_at, run.pk))

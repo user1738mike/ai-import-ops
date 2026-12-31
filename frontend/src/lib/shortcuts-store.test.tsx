@@ -2,7 +2,11 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import { ShortcutsProvider, useShortcuts } from "./shortcuts-store";
+import {
+  SHORTCUT_BINDINGS,
+  ShortcutsProvider,
+  useShortcuts,
+} from "./shortcuts-store";
 
 function Probe() {
   const { open } = useShortcuts();
@@ -47,6 +51,12 @@ describe("shortcuts store", () => {
     await user.click(screen.getByLabelText("Notes"));
     await user.keyboard("?");
     expect(screen.getByTestId("state")).toHaveTextContent("closed");
+  });
+
+  it("lists the Verify delete shortcut", () => {
+    expect(SHORTCUT_BINDINGS).toContainEqual(
+      expect.objectContaining({ keys: "D", action: "Delete the focused document" }),
+    );
   });
 
   it("ignores ? held with a modifier, which belongs to the browser", async () => {

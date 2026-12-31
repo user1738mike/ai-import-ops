@@ -5,6 +5,8 @@ from django.contrib import admin
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
+from apps.documents.views import DevSeedAcdView
+
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
@@ -18,6 +20,7 @@ urlpatterns = [
     path("api/queue/", include("apps.shipments.queue_urls")),
     path("api/check-runs/", include("apps.shipments.check_runs_urls")),
     path("api/documents/", include("apps.documents.urls")),
+    path("api/dev/seed-acd/", DevSeedAcdView.as_view(), name="dev-seed-acd"),
     path("api/settings/layouts/", include("apps.documents.layout_urls")),
     path("api/compliance/", include("apps.compliance.urls")),
     path("api/tariffs/", include("apps.landed_cost.urls")),

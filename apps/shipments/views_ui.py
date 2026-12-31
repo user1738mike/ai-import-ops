@@ -63,7 +63,10 @@ def shipment_dashboard_data(request):
     today = timezone.localdate()
     required_documents = {document_type for document_type, _ in EXTRACTABLE_DOCUMENT_TYPE_CHOICES}
     for shipment in shipments:
-        check_run = shipment.ordered_check_runs[0] if shipment.ordered_check_runs else None
+        check_run = next(
+            (run for run in shipment.ordered_check_runs if not run.stale),
+            None,
+        )
         result = check_run.result if check_run is not None else {}
         uploaded_types = {document.document_type for document in shipment.dashboard_documents}
         extracted_search_values = []
@@ -323,7 +326,7 @@ class ShipmentDetailView(LoginRequiredMixin, DetailView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         check_runs = self.object.ordered_check_runs
-        check_run = check_runs[0] if check_runs else None
+        check_run = next((run for run in check_runs if not run.stale), None)
         documents = list(self.object.documents.all())
         for document in documents:
             extraction = document.extraction_runs.first()

@@ -38,7 +38,11 @@ from apps.shipments.services.orchestration import run_check_for_shipment
 
 
 def _latest_check_run(shipment: Shipment) -> CheckRun | None:
-    return CheckRun.objects.filter(shipment=shipment).order_by("-checked_at", "-pk").first()
+    return (
+        CheckRun.objects.filter(shipment=shipment, stale=False)
+        .order_by("-checked_at", "-pk")
+        .first()
+    )
 
 
 def _finding_for(shipment: Shipment, finding_key: str) -> tuple[dict, CheckRun]:
