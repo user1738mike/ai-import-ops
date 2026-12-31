@@ -2,10 +2,11 @@
 
 from django.conf import settings
 from django.contrib import admin
-from django.urls import include, path
+from django.urls import include, path, re_path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 from apps.documents.views import DevSeedAcdView
+from config.views import frontend_asset, frontend_index, frontend_spa_fallback
 
 urlpatterns = [
     path("admin/", admin.site.urls),
@@ -30,8 +31,21 @@ urlpatterns = [
     path("api/portal/", include("apps.portal.portal_urls")),
     path("api/notifications/", include("apps.portal.notification_urls")),
     path("accounts/", include("apps.accounts.urls")),
+    path("assets/<path:asset_path>", frontend_asset, name="frontend-asset"),
+    path("", frontend_index, name="frontend-home"),
     path("", include("apps.shipments.urls_ui")),
 ]
 
 if settings.DEBUG:
     urlpatterns.append(path("__debug__/", include("debug_toolbar.urls")))
+
+# SPA deep links (for example /shipments/<id>/verify) are not Django routes;
+# serve the built index for anything that is not API/admin/accounts/media or
+# a Django-served static/template path handled above.
+urlpatterns.append(
+    re_path(
+        r"^(?!api/|admin/|accounts/|media/|static/|assets/).*$",
+        frontend_spa_fallback,
+        name="frontend-spa-fallback",
+    )
+)

@@ -139,8 +139,14 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = "static/"
-STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
+FRONTEND_DIST = BASE_DIR / "frontend" / "dist"
+STATICFILES_DIRS = [BASE_DIR / "static"]
+if FRONTEND_DIST.is_dir():
+    # `npm run build` output is collected with Django's other static files so
+    # a Django-served deployment and `collectstatic` cannot drift apart: the
+    # hashed assets referenced by the served index.html live in STATIC_ROOT.
+    STATICFILES_DIRS.append(FRONTEND_DIST)
 MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
