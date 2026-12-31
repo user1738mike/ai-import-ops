@@ -438,6 +438,49 @@ describe("deleting the document on screen", () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
+  it("deletes a document that is not on screen from its own row", async () => {
+    const user = userEvent.setup();
+    const secondDocument = {
+      ...shipment.documents[0],
+      id: 12,
+      document_type: "packing_list",
+      original_filename: "packing.pdf",
+    };
+    const twoDocumentShipment = {
+      ...shipment,
+      documents: [shipment.documents[0], secondDocument],
+    } as unknown as Shipment;
+    api.deleteDocument.mockResolvedValue({
+      ...deletion,
+      document_id: 12,
+      document_type: "packing_list",
+      document_type_label: "Packing list",
+      original_filename: "packing.pdf",
+    });
+    await renderWorkbench({ shipment: twoDocumentShipment });
+
+    const invoiceTab = screen.getByRole("button", { name: "Commercial invoice" });
+    expect(invoiceTab).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(
+      screen.getByRole("button", { name: "Delete Packing list document packing.pdf" }),
+    );
+
+    expect(await screen.findByText("Delete the packing list?")).toBeInTheDocument();
+    expect(screen.getByText("packing.pdf")).toBeInTheDocument();
+    expect(api.deleteDocument).not.toHaveBeenCalled();
+    expect(invoiceTab).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(await screen.findByRole("button", { name: "Delete document" }));
+
+    await waitFor(() => expect(api.deleteDocument).toHaveBeenCalledWith(12));
+    await waitFor(() => expect(api.runComplianceCheck).toHaveBeenCalledWith(7));
+    expect(await screen.findByText("Packing list deleted")).toBeInTheDocument();
+    // Deleting a background document must not yank the reviewer off the
+    // document they were reading.
+    expect(invoiceTab).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("removes the file, re-runs the audit and refreshes the packet", async () => {
     const user = userEvent.setup();
     const refresh = vi.fn();

@@ -208,7 +208,7 @@ export function VerifyPage() {
   const [flagDocument, setFlagDocument] = useState("");
   const [flagNote, setFlagNote] = useState("");
   const { pushToast } = useToast();
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [documentToDelete, setDocumentToDelete] = useState<ShipmentDocument | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [markingLayout, setMarkingLayout] = useState(false);
@@ -331,7 +331,7 @@ export function VerifyPage() {
   }
 
   /**
-   * Remove the document on screen.
+   * Remove the document chosen for deletion, whether it is on screen or not.
    *
    * Deleting evidence changes the packet the audit was run against, so the
    * report is re-run afterwards: a workbench that still cites a file the clerk
@@ -369,20 +369,23 @@ export function VerifyPage() {
   }
 
   async function removeDocument() {
-    if (!selectedDocument) return;
-    const removedId = selectedDocument.id;
-    const removedLabel = documentTypeLabel(selectedDocument.document_type);
+    if (!documentToDelete) return;
+    const removedId = documentToDelete.id;
+    const removedLabel = documentTypeLabel(documentToDelete.document_type);
+    const removedSelected = selectedDocument?.id === removedId;
     setDeleting(true);
     setDeleteError(null);
     try {
       const record = await deleteDocument(removedId);
-      setDeleteOpen(false);
-      const remaining = shipment.documents.filter((document) => document.id !== removedId);
-      setSelectedDocumentId(remaining[0]?.id ?? null);
-      setPage(1);
-      setPageCount(0);
-      setPinned(null);
-      setViewerFailure(null);
+      setDocumentToDelete(null);
+      if (removedSelected) {
+        const remaining = shipment.documents.filter((document) => document.id !== removedId);
+        setSelectedDocumentId(remaining[0]?.id ?? null);
+        setPage(1);
+        setPageCount(0);
+        setPinned(null);
+        setViewerFailure(null);
+      }
       pushToast({
         title: `${record.document_type_label} deleted`,
         description: "The audit is being re-run against the documents that remain.",
@@ -692,26 +695,54 @@ export function VerifyPage() {
                 ? "bg-amber-500"
                 : "bg-emerald-500";
             return (
-              <button
-                aria-pressed={active}
+              <div
                 className={[
-                  "inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
+                  "inline-flex shrink-0 items-center rounded-md transition-colors",
                   active
                     ? "bg-white text-stone-900 shadow-[0_1px_2px_rgba(28,25,23,0.06)] ring-1 ring-stone-200"
                     : "text-stone-600 hover:bg-white/70 hover:text-stone-900",
                 ].join(" ")}
                 key={document.id}
-                onClick={() => {
-                  setSelectedDocumentId(document.id);
-                  setPage(1);
-                  setPinned(null);
-                }}
-                title={`${documentTypeLabel(document.document_type)} · ${document.original_filename}`}
-                type="button"
               >
-                <span aria-hidden="true" className={["size-1.5 rounded-full", dot].join(" ")} />
-                {documentTypeLabel(document.document_type)}
-              </button>
+                <button
+                  aria-pressed={active}
+                  className="inline-flex items-center gap-1.5 rounded-l-md py-1 pl-2 pr-1 text-[11px] font-medium"
+                  onClick={() => {
+                    setSelectedDocumentId(document.id);
+                    setPage(1);
+                    setPinned(null);
+                  }}
+                  title={`${documentTypeLabel(document.document_type)} · ${document.original_filename}`}
+                  type="button"
+                >
+                  <span aria-hidden="true" className={["size-1.5 rounded-full", dot].join(" ")} />
+                  {documentTypeLabel(document.document_type)}
+                </button>
+                <button
+                  aria-label={`Delete ${documentTypeLabel(document.document_type)} document ${document.original_filename}`}
+                  className={[
+                    "inline-flex items-center gap-1 rounded-r-md py-1 pl-1 pr-2 text-[10px] font-semibold transition-colors",
+                    canDelete
+                      ? "text-stone-400 hover:bg-red-50 hover:text-red-700"
+                      : "cursor-not-allowed text-stone-300",
+                  ].join(" ")}
+                  disabled={!canDelete || deleting}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setDeleteError(null);
+                    setDocumentToDelete(document);
+                  }}
+                  title={
+                    canDelete
+                      ? `Delete ${document.original_filename}`
+                      : "A lodged entry keeps its source documents"
+                  }
+                  type="button"
+                >
+                  <Trash2 aria-hidden="true" className="size-3.5" />
+                  Delete
+                </button>
+              </div>
             );
           })}
           {shipment.documents.length === 0 ? (
@@ -851,7 +882,7 @@ export function VerifyPage() {
                 disabled={!canDelete}
                 onClick={() => {
                   setDeleteError(null);
-                  setDeleteOpen(true);
+                  setDocumentToDelete(selectedDocument);
                 }}
                 size="icon-xs"
                 title={
@@ -1723,23 +1754,23 @@ export function VerifyPage() {
         onOpenChange={(open) => {
           if (!open) {
             setDeleteError(null);
-            if (!deleting) setDeleteOpen(false);
+            if (!deleting) setDocumentToDelete(null);
           }
         }}
-        open={deleteOpen}
+        open={documentToDelete !== null}
       >
         <DialogContent
           description="Deleting evidence changes the packet the audit ran against, so the audit is re-run straight after."
           title={
-            selectedDocument
-              ? `Delete the ${documentTypeLabel(selectedDocument.document_type).toLowerCase()}?`
+            documentToDelete
+              ? `Delete the ${documentTypeLabel(documentToDelete.document_type).toLowerCase()}?`
               : "Delete this document?"
           }
         >
           <div className="space-y-3 px-4 py-4">
             <p className="text-[13px] leading-[1.5] text-stone-600">
               <Mono className="text-[12px] text-stone-800">
-                {selectedDocument?.original_filename ?? "This document"}
+                {documentToDelete?.original_filename ?? "This document"}
               </Mono>{" "}
               and everything extracted from it leave this shipment. The file is removed and
               the checklist treats the document as unfiled again.
@@ -1759,7 +1790,7 @@ export function VerifyPage() {
             <div className="flex justify-end gap-2 border-t border-stone-100 pt-3">
               <Button
                 disabled={deleting}
-                onClick={() => setDeleteOpen(false)}
+                onClick={() => setDocumentToDelete(null)}
                 size="small"
                 variant="ghost"
               >
