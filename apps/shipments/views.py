@@ -78,13 +78,6 @@ class ShipmentViewSet(
 ):
     """Create and retrieve shipments without mutating audit-linked records."""
 
-    queryset = Shipment.objects.prefetch_related(
-        "documents__extraction_runs",
-        "check_runs__documents",
-        "discrepancy_resolutions",
-        "document_deletions",
-        "client_links",
-    )
     serializer_class = ShipmentSerializer
     permission_classes = (IsAuthenticated,)
 
@@ -118,7 +111,11 @@ class ShipmentViewSet(
         page_request = PageRequest.parse(request.query_params)
         payload, rows = list_payload(self.get_queryset(), filters, page_request)
         payload["results"] = self.get_serializer(rows, many=True).data
-        return Response(payload)
+        response = Response(payload)
+        # The register changes as clerks file and remove documents; a cached
+        # list response would keep a deleted document on screen.
+        response["Cache-Control"] = "no-store"
+        return response
 
     def perform_create(self, serializer):
         from apps.accounts.services import active_workspace_for_request
