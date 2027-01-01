@@ -116,7 +116,7 @@ export function SidebarProvider({
     <SidebarContext.Provider value={value}>
       <TooltipPrimitive.Provider delayDuration={200}>
         <div
-          className={cn("flex min-h-svh w-full bg-stone-50", className)}
+          className={cn("flex h-svh w-full bg-stone-50", className)}
           data-sidebar-state={state}
           style={
             {
@@ -232,7 +232,7 @@ export function Sidebar({
 export function SidebarInset({ className, ...props }: ComponentProps<"main">) {
   return (
     <main
-      className={cn("relative flex min-h-svh min-w-0 flex-1 flex-col bg-stone-50", className)}
+      className={cn("relative flex h-svh min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-stone-50", className)}
       {...props}
     />
   );
@@ -265,7 +265,7 @@ export function SidebarTrigger({
 export function SidebarHeader({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
-      className={cn("flex flex-col gap-2 p-2 group-data-[collapsible=icon]:items-center", className)}
+      className={cn("flex shrink-0 flex-col gap-2 p-2 group-data-[collapsible=icon]:items-center", className)}
       data-sidebar="header"
       {...props}
     />
@@ -275,7 +275,7 @@ export function SidebarHeader({ className, ...props }: ComponentProps<"div">) {
 export function SidebarFooter({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
-      className={cn("flex flex-col gap-1 p-2 group-data-[collapsible=icon]:items-center", className)}
+      className={cn("flex shrink-0 flex-col gap-1 p-2 group-data-[collapsible=icon]:items-center", className)}
       data-sidebar="footer"
       {...props}
     />

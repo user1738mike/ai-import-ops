@@ -20,7 +20,7 @@ import {
   Truck,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { CopyButton } from "../../components/data/copy-button";
@@ -34,6 +34,7 @@ import { NumberTicker } from "../../components/ui/number-ticker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { exportShipmentsCsv, getShipmentFacets, getShipmentPage } from "../../lib/api";
+import { getShipmentListVersion, subscribeShipmentList } from "../../lib/shipment-list-store";
 import { useTriageSummary } from "../../lib/summary-store";
 import type {
   ClearanceStage,
@@ -207,6 +208,7 @@ export function ControlTowerPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const shipmentListVersion = useSyncExternalStore(subscribeShipmentList, getShipmentListVersion);
   const [sorting, setSorting] = useState<SortingState>([]);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -280,7 +282,7 @@ export function ControlTowerPage() {
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
-  }, [load, refreshNonce]);
+  }, [load, refreshNonce, shipmentListVersion]);
 
   const counts = data?.summary ?? summary.counts;
 
