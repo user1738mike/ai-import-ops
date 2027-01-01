@@ -124,6 +124,29 @@ def test_the_shipment_payload_exposes_the_removal_for_the_audit_trail(client_for
     assert payload["documents"] == []
 
 
+def test_the_shipment_list_no_longer_includes_a_deleted_document(client_for, reviewer):
+    shipment = _shipment(reviewer, reference="SHP-DELETE-LIST")
+    invoice = _filed_document(shipment)
+    packing = _filed_document(
+        shipment, document_type="packing_list", filename="packing.pdf"
+    )
+
+    before = client_for.get(reverse("shipment-list")).json()
+    row_before = next(row for row in before["results"] if row["id"] == shipment.pk)
+    assert {item["id"] for item in row_before["documents"]} == {invoice.pk, packing.pk}
+
+    assert client_for.delete(_url(invoice.pk)).status_code == 204
+
+    after_response = client_for.get(reverse("shipment-list"))
+    assert after_response.headers.get("Cache-Control") == "no-store"
+    after = after_response.json()
+    row_after = next(row for row in after["results"] if row["id"] == shipment.pk)
+    assert [item["id"] for item in row_after["documents"]] == [packing.pk]
+    assert list(
+        Shipment.objects.get(pk=shipment.pk).documents.values_list("id", flat=True)
+    ) == [packing.pk]
+
+
 def test_a_reason_is_kept_when_the_caller_gives_one(client_for, reviewer):
     shipment = _shipment(reviewer)
     document = _filed_document(shipment)
