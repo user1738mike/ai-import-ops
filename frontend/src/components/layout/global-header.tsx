@@ -118,7 +118,7 @@ export function OmniSearch({ className }: { className?: string }) {
       <Input
         aria-label="Search shipments"
         autoComplete="off"
-        className="h-8 w-[380px] border-stone-200 bg-stone-50 pl-8 pr-14 text-xs focus:bg-white"
+        className="h-8 w-full min-w-0 border-stone-200 bg-stone-50 pl-8 pr-14 text-xs focus:bg-white"
         onChange={(event) => {
           setTerm(event.currentTarget.value);
           setOpen(true);
@@ -152,7 +152,7 @@ export function OmniSearch({ className }: { className?: string }) {
 
       {showResults ? (
         <div
-          className="absolute left-0 top-9 z-40 w-[440px] overflow-hidden rounded-md border border-stone-200 bg-white shadow-[0_10px_30px_rgba(28,25,23,0.08)]"
+          className="absolute left-0 top-9 z-40 w-full max-w-[440px] overflow-hidden rounded-md border border-stone-200 bg-white shadow-[0_10px_30px_rgba(28,25,23,0.08)]"
           id="omni-search-results"
           role="listbox"
         >
@@ -247,10 +247,10 @@ export function GlobalHeader({ breadcrumbs, onNewPacket, session }: GlobalHeader
   const pinIsValid = /^[A-Z][0-9]{9}[A-Z]$/.test(pin);
 
   return (
-    <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center gap-3 border-b border-stone-200 bg-white px-3">
+    <header className="sticky top-0 z-30 flex h-12 min-w-0 shrink-0 items-center gap-3 border-b border-stone-200 bg-white px-3">
       <SidebarTrigger className="md:hidden" />
 
-      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2">
+      <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-2">
         <ol className="flex min-w-0 items-center gap-1 text-[12px]">
           {breadcrumbs.map((crumb, index) => {
             const last = index === breadcrumbs.length - 1;
@@ -327,8 +327,8 @@ export function GlobalHeader({ breadcrumbs, onNewPacket, session }: GlobalHeader
         })}
       </nav>
 
-      <div className="ml-auto flex shrink-0 items-center gap-2 md:ml-3">
-        <OmniSearch className="hidden sm:block" />
+      <div className="ml-auto flex min-w-0 items-center gap-2 md:ml-3">
+        <OmniSearch className="hidden min-w-0 max-w-[380px] flex-1 md:block" />
         <Link
           aria-current={inboxActive ? "page" : undefined}
           aria-label={
@@ -368,7 +368,7 @@ export function GlobalHeader({ breadcrumbs, onNewPacket, session }: GlobalHeader
             <span className="text-[10px] font-medium text-amber-700">PIN not set</span>
           )}
         </div>
-        <ShimmerButton className="h-8 px-2 sm:px-3" onClick={onNewPacket}>
+        <ShimmerButton className="h-8 shrink-0 px-2 sm:px-3" onClick={onNewPacket}>
           <Plus aria-hidden="true" />
           <span className="hidden sm:inline">New Shipment Packet</span>
         </ShimmerButton>

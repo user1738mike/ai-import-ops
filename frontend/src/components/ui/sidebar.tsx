@@ -157,7 +157,7 @@ export function Sidebar({
     return (
       <div
         className={cn(
-          "flex h-full w-[var(--sidebar-width)] flex-col border-r border-stone-200 bg-white",
+          "flex h-full w-[var(--sidebar-width)] flex-col overflow-hidden border-r border-stone-200 bg-white",
           className,
         )}
         data-sidebar="sidebar"
@@ -216,7 +216,7 @@ export function Sidebar({
       >
         <div
           className={cn(
-            "flex h-full w-full flex-col border-r border-stone-200 bg-white",
+            "flex h-full w-full flex-col overflow-hidden border-r border-stone-200 bg-white",
             className,
           )}
           data-sidebar="sidebar"
