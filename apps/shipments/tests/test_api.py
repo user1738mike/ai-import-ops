@@ -245,15 +245,17 @@ def test_check_run_persists_rules_documents_values_and_result(
     assert response.data["result"]["extraction_run_ids"]["commercial_invoice"] == (
         uploaded[0]["latest_extraction"]["id"]
     )
+    # The packing list is not part of the ACD input set, so the checker does
+    # not consume its extraction run even though it is filed on the shipment.
     assert set(response.data["result"]["input_documents"].values()) == {
-        str(item["id"]) for item in uploaded
+        str(item["id"]) for item in uploaded if item["document_type"] != "packing_list"
     }
     assert response.data["result"]["field_values"]["commercial_invoice"]["hs_code"] == "8471500000"
     assert response.data["result"]["field_results"]
     assert "field_results" not in response.data
     check_run = CheckRun.objects.get(pk=response.data["id"])
     assert check_run.shipment_id == shipment["id"]
-    assert check_run.documents.count() == 5
+    assert check_run.documents.count() == 4  # ACD input set excludes the packing list
     assert Document.objects.filter(shipment_id=shipment["id"]).count() == 5
     assert ExtractionRun.objects.filter(document__shipment_id=shipment["id"]).count() == 6
     assert len(check_run.document_set_hash) == 64

@@ -203,14 +203,14 @@ def test_unitless_weight_conflict_is_resolvable_only_by_override(client_for, rev
     shipment = _checked_shipment(
         client_for,
         reviewer,
-        {"packing_list": {"weight_unit": None}},
+        {"bill_of_lading": {"weight_unit": None}},
     )
     payload = _discrepancies(client_for, shipment)
     finding = next(
         item for item in payload["discrepancies"] if item["code"] == "missing_weight_unit"
     )
     assert finding["resolvable"] is True
-    assert finding["documents"] == ["packing_list"]
+    assert finding["documents"] == ["bill_of_lading"]
 
     refused = _resolve(
         client_for,

@@ -69,12 +69,12 @@ def test_hs_code_mismatch_returns_field_level_failure():
     result = run_check(documents)
 
     assert result.passed is False
-    # HS codes are compared across the invoice, packing list, export
-    # declaration, and certificate of origin: the odd document is reported
-    # against each document it disagrees with.
+    # HS codes are compared across the invoice and export declaration (the
+    # packing list is a KRA document, not part of the ACD set): the odd
+    # document is reported against each document it disagrees with.
     assert {finding.code for finding in result.failures} == {FindingCode.MISMATCH.value}
     hs_failures = [finding for finding in result.failures if "hs_code" in finding.message]
-    assert len(hs_failures) == 2
+    assert len(hs_failures) == 1
     assert all("export_declaration" in finding.documents for finding in hs_failures)
     first = hs_failures[0]
     assert first.values["export_declaration"] == "847150000"

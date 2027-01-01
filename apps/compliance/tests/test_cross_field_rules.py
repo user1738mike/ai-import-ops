@@ -102,12 +102,12 @@ class TestCrossFieldEvaluation:
         assert report.findings == []
 
     def test_hs_code_mismatch_is_flagged(self):
-        document_set = _document_set(packing_list=_doc(hs_code="8471400000"))
+        document_set = _document_set(export_declaration=_doc(hs_code="8471400000"))
         report = reconcile_document_dicts(document_set)
         assert FindingCode.FIELD_MISMATCH in report.codes()
         mismatch = next(f for f in report.findings if f.code is FindingCode.FIELD_MISMATCH)
         assert "HS code" in mismatch.message
-        assert mismatch.documents == ["packing_list"]
+        assert mismatch.documents == ["export_declaration"]
 
     def test_product_name_ignores_case_and_whitespace(self):
         document_set = _document_set(packing_list=_doc(product_name="  etims   Incotex 171 "))
@@ -126,11 +126,11 @@ class TestCrossFieldEvaluation:
         assert FindingCode.FIELD_MISMATCH in report.codes()
 
     def test_quantity_any_difference_fails(self):
-        document_set = _document_set(packing_list=_doc(quantity="11"))
+        document_set = _document_set(export_declaration=_doc(quantity="11"))
         report = reconcile_document_dicts(document_set)
         assert FindingCode.FIELD_MISMATCH in report.codes()
         mismatch = next(f for f in report.findings if f.code is FindingCode.FIELD_MISMATCH)
-        assert mismatch.documents == ["packing_list"]
+        assert mismatch.documents == ["export_declaration"]
 
     def test_weight_must_match_once_normalized(self):
         matching = _document_set(bill_of_lading=_doc(weight="110.000"))
@@ -215,7 +215,7 @@ class TestWeightUnits:
         assert finding.documents == ["bill_of_lading"]
 
     def test_unknown_unit_is_flagged(self):
-        document_set = _document_set(packing_list=_doc(weight="110", weight_unit="STONE"))
+        document_set = _document_set(bill_of_lading=_doc(weight="110", weight_unit="STONE"))
         report = reconcile_document_dicts(document_set)
         assert FindingCode.MISSING_WEIGHT_UNIT in report.codes()
 
@@ -285,11 +285,10 @@ class TestDocumentTaxonomy:
         assert canonical_document_type("packing_list") == "packing_list"
         assert canonical_document_type("export_declaration") == "export_declaration"
 
-        # A packing list and an export declaration are compared as two
+        # An invoice and an export declaration are compared as two
         # documents, so a disagreement between them is reported, not merged.
         document_set = {
-            "commercial_invoice": _doc(),
-            "packing_list": _doc(weight="90", weight_unit="KG"),
+            "commercial_invoice": _doc(weight="90", weight_unit="KG"),
             "export_declaration": _doc(weight="110", weight_unit="KG"),
         }
         report = reconcile_document_dicts(document_set)

@@ -77,11 +77,11 @@ def bulk(client, keys):
 
 
 def conflicting_hs_code(workspace, user, client):
-    """One valid ten-digit code against two eight-digit ones: a 0.95 call."""
+    """One valid ten-digit code against an eight-digit one: a 0.95 call."""
     shipment = make_shipment(workspace, user)
     build_bundle(
         shipment,
-        {"packing_list": {"hs_code": "84715000"}, "export_declaration": {"hs_code": "84715000"}},
+        {"export_declaration": {"hs_code": "84715000"}},
     )
     checked(client, shipment)
     return shipment
@@ -94,26 +94,23 @@ def test_bulk_accept_applies_what_it_can_and_skips_the_rest(workspace_owner, api
 
     rows = queue(api_client)["rows"]
     strong = [row for row in rows if row["recommendation_confidence"] == "0.9500"]
-    weak = [row for row in rows if row["recommendation_confidence"] == "0.7500"]
-    assert len(strong) == 2, rows
-    assert len(weak) == 1, rows
+    assert len(strong) == 1, rows
 
     response = bulk(api_client, [row["exception_key"] for row in rows])
 
     assert response.status_code == 200, response.data
     payload = response.data
-    assert payload["accepted"] == 2
-    assert payload["skipped"] == 1
+    assert payload["accepted"] == 1
+    assert payload["skipped"] == 0
     assert payload["failed"] == 0
     assert payload["threshold"] == "0.80"
     statuses = {result["exception_key"]: result["status"] for result in payload["results"]}
     assert all(statuses[row["exception_key"]] == "accepted" for row in strong)
-    assert statuses[weak[0]["exception_key"]] == "skipped"
-    assert DiscrepancyResolution.objects.filter(shipment=shipment).count() == 2
+    assert DiscrepancyResolution.objects.filter(shipment=shipment).count() == 1
 
-    # What was accepted has left the queue; what was skipped is still open.
+    # What was accepted has left the queue.
     remaining = queue(api_client)["rows"]
-    assert [row["exception_key"] for row in remaining] == [weak[0]["exception_key"]]
+    assert remaining == []
 
 
 @pytest.mark.django_db
@@ -145,7 +142,7 @@ def test_rows_without_a_recommendation_and_unknown_keys_are_reported_per_item(
     workspace, user = workspace_owner
     shipment = make_shipment(workspace, user)
     # Both codes are well formed, so no side can be recommended.
-    build_bundle(shipment, {"packing_list": {"hs_code": "8471300000"}})
+    build_bundle(shipment, {"export_declaration": {"hs_code": "8471300000"}})
     checked(api_client, shipment)
 
     undecidable = [row for row in queue(api_client)["rows"] if row["recommended_action"] is None]
@@ -168,7 +165,7 @@ def test_rows_without_a_recommendation_and_unknown_keys_are_reported_per_item(
 def test_missing_paperwork_is_skipped_with_the_reason(workspace_owner, api_client):
     workspace, user = workspace_owner
     shipment = make_shipment(workspace, user)
-    build_bundle(shipment, {"packing_list": None})
+    build_bundle(shipment, {"export_declaration": None})
     checked(api_client, shipment)
 
     rows = queue(api_client)["rows"]
