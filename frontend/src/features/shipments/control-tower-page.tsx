@@ -12,6 +12,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FileSearch,
+  FileStack,
   Loader2,
   Plane,
   RefreshCw,
@@ -34,6 +35,7 @@ import { NumberTicker } from "../../components/ui/number-ticker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { exportShipmentsCsv, getShipmentFacets, getShipmentPage } from "../../lib/api";
+import { ManageDocumentsDialog } from "./manage-documents-dialog";
 import { getShipmentListVersion, subscribeShipmentList } from "../../lib/shipment-list-store";
 import { useTriageSummary } from "../../lib/summary-store";
 import type {
@@ -209,6 +211,7 @@ export function ControlTowerPage() {
   const [error, setError] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const shipmentListVersion = useSyncExternalStore(subscribeShipmentList, getShipmentListVersion);
+  const [documentsShipment, setDocumentsShipment] = useState<Shipment | null>(null);
   const [sorting, setSorting] = useState<SortingState>([]);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -394,14 +397,25 @@ export function ControlTowerPage() {
         cell: ({ row }) => {
           const flagged = !row.original.audit_status.ready_to_lodge;
           return (
-            <Button
-              onClick={() => navigate(`/shipments/${row.original.id}/verify`)}
-              size="xs"
-              variant={flagged ? "primary" : "outline"}
-            >
-              <FileSearch aria-hidden="true" />
-              {flagged ? "Verify Docs" : "Open File"}
-            </Button>
+            <span className="flex items-center gap-1">
+              <Button
+                onClick={() => navigate(`/shipments/${row.original.id}/verify`)}
+                size="xs"
+                variant={flagged ? "primary" : "outline"}
+              >
+                <FileSearch aria-hidden="true" />
+                {flagged ? "Verify Docs" : "Open File"}
+              </Button>
+              <Button
+                aria-label={`Manage documents for ${row.original.reference}`}
+                onClick={() => setDocumentsShipment(row.original)}
+                size="xs"
+                variant="outline"
+              >
+                <FileStack aria-hidden="true" />
+                Documents
+              </Button>
+            </span>
           );
         },
       },
@@ -787,6 +801,18 @@ export function ControlTowerPage() {
         A packet needs a commercial invoice, a packing list, and the transport document for its
         mode: bill of lading by sea, airway bill by air.
       </p>
+
+      <ManageDocumentsDialog
+        onDeleted={async () => {
+          await load(new AbortController().signal);
+          summary.refresh();
+        }}
+        onOpenChange={(next) => {
+          if (!next) setDocumentsShipment(null);
+        }}
+        open={documentsShipment !== null}
+        shipment={documentsShipment}
+      />
     </div>
   );
 }
