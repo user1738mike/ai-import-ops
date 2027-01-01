@@ -152,22 +152,22 @@ def test_manual_entry_rejects_fields_that_do_not_belong_to_the_document(client_f
 @pytest.mark.django_db
 def test_manual_weight_with_a_unit_is_compared_in_kilograms(client_for, reviewer):
     shipment = _shipment(reviewer)
-    documents = build_bundle(shipment, {"packing_list": {"weight": None}})
+    documents = build_bundle(shipment, {"bill_of_lading": {"weight": None}})
     before = _check(client_for, shipment)
     assert any(
         failure["code"] == "missing_field"
         for failure in before["result"]["failures"]
-        if "packing_list" in failure["documents"]
+        if "bill_of_lading" in failure["documents"]
     )
 
     # 220.462 LB is 99.9999... kg, inside the one-gram reconciliation tolerance.
     response = _manual(
         client_for,
-        documents["packing_list"],
+        documents["bill_of_lading"],
         field_name="weight",
         verified_value="220.462",
         unit="lb",
-        reason="Packing list states pounds; converted for comparison.",
+        reason="Bill of lading states pounds; converted for comparison.",
     )
     assert response.status_code == 201, response.data
     assert response.data["verification"]["unit"] == "LB"
@@ -177,12 +177,12 @@ def test_manual_weight_with_a_unit_is_compared_in_kilograms(client_for, reviewer
 @pytest.mark.django_db
 def test_manual_weight_without_a_unit_still_cannot_be_compared(client_for, reviewer):
     shipment = _shipment(reviewer)
-    documents = build_bundle(shipment, {"packing_list": {"weight": None, "weight_unit": None}})
+    documents = build_bundle(shipment, {"bill_of_lading": {"weight": None, "weight_unit": None}})
     _check(client_for, shipment)
 
     response = _manual(
         client_for,
-        documents["packing_list"],
+        documents["bill_of_lading"],
         field_name="weight",
         verified_value="100",
         reason="Read the figure but not the unit.",
@@ -196,12 +196,12 @@ def test_manual_weight_without_a_unit_still_cannot_be_compared(client_for, revie
 @pytest.mark.django_db
 def test_manual_weight_rejects_a_unit_the_engine_cannot_convert(client_for, reviewer):
     shipment = _shipment(reviewer)
-    documents = build_bundle(shipment, {"packing_list": {"weight": None}})
+    documents = build_bundle(shipment, {"bill_of_lading": {"weight": None}})
     _check(client_for, shipment)
 
     response = _manual(
         client_for,
-        documents["packing_list"],
+        documents["bill_of_lading"],
         field_name="weight",
         verified_value="15",
         unit="stone",

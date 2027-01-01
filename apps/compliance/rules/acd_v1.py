@@ -42,7 +42,6 @@ ACD_V1_RULE_SET = RuleSet(
             comparison="exact",
             required_in=(
                 "commercial_invoice",
-                "packing_list",
                 "export_declaration",
             ),
             error_template="HS codes must agree exactly across every document "
@@ -53,7 +52,6 @@ ACD_V1_RULE_SET = RuleSet(
             comparison="normalized",
             required_in=(
                 "commercial_invoice",
-                "packing_list",
                 "bill_of_lading",
                 "airway_bill",
                 "export_declaration",
@@ -64,9 +62,9 @@ ACD_V1_RULE_SET = RuleSet(
         FieldRule(
             field_name="quantity",
             comparison="numeric_exact",
-            required_in=("commercial_invoice", "packing_list", "export_declaration"),
+            required_in=("commercial_invoice", "export_declaration"),
             error_template="Declared quantities must agree exactly across the "
-            "invoice, packing list, and export declaration.",
+            "invoice and export declaration.",
         ),
         FieldRule(
             field_name="value",
@@ -90,7 +88,6 @@ ACD_V1_RULE_SET = RuleSet(
             comparison="numeric_exact",
             required_in=(
                 "commercial_invoice",
-                "packing_list",
                 "bill_of_lading",
                 "airway_bill",
                 "export_declaration",

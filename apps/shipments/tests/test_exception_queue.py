@@ -81,21 +81,22 @@ def keys(payload) -> list[str]:
 def test_a_conflict_is_one_row_with_the_contract_fields(workspace_owner, api_client):
     workspace, user = workspace_owner
     shipment = make_shipment(workspace, user)
-    build_bundle(shipment, {"packing_list": {"quantity": "12"}})
+    build_bundle(shipment, {"export_declaration": {"quantity": "12"}})
     check(api_client, shipment)
 
     payload = queue(api_client)
 
     # The checker reports the odd document against each carrier it disagrees
-    # with, so one wrong value is two addressable findings.
-    assert len(payload["rows"]) == 2, payload["rows"]
+    # with; quantity is carried by the invoice and the export declaration in
+    # the ACD set, so one wrong value is one addressable finding.
+    assert len(payload["rows"]) == 1, payload["rows"]
     assert {row["field_name"] for row in payload["rows"]} == {"quantity"}
     row = payload["rows"][0]
     assert row["exception_type"] == "discrepancy"
     assert row["shipment_ref"] == "SHP-2026-0800"
     assert row["importer"] == "Nairobi Retail Ltd"
     assert row["field_name"] == "quantity"
-    assert sorted(row["documents"]) == ["commercial_invoice", "packing_list"]
+    assert sorted(row["documents"]) == ["commercial_invoice", "export_declaration"]
     assert row["detail"]
     assert row["blocked"] is True
     assert row["free_days_remaining"] == 4
@@ -104,9 +105,9 @@ def test_a_conflict_is_one_row_with_the_contract_fields(workspace_owner, api_cli
     assert row["money_at_risk"] is None
     # No valuation on file, so the duty exposure is unknown — never 0.00.
     assert row["money_at_risk_unpriced"] is True
-    assert payload["summary"]["total"] == 2
-    assert payload["summary"]["by_type"]["discrepancy"] == 2
-    assert payload["summary"]["unpriced"] == 2
+    assert payload["summary"]["total"] == 1
+    assert payload["summary"]["by_type"]["discrepancy"] == 1
+    assert payload["summary"]["unpriced"] == 1
     assert payload["sort"] == "money_at_risk"
     assert payload["generated_at"]
 
@@ -115,14 +116,14 @@ def test_a_conflict_is_one_row_with_the_contract_fields(workspace_owner, api_cli
 def test_missing_paperwork_lists_one_row_per_document(workspace_owner, api_client):
     workspace, user = workspace_owner
     shipment = make_shipment(workspace, user)
-    build_bundle(shipment, {"packing_list": None, "export_declaration": None})
+    build_bundle(shipment, {"freight_invoice": None, "export_declaration": None})
     check(api_client, shipment)
 
     payload = queue(api_client)
 
     missing = [row for row in payload["rows"] if row["exception_type"] == "missing_document"]
     assert {row["exception_key"] for row in missing} == {
-        "missing_document:packing_list",
+        "missing_document:freight_invoice",
         "missing_document:export_declaration",
     }
     assert all(row["resolvable"] is False for row in missing)
@@ -150,7 +151,7 @@ def test_money_at_risk_multiplies_duty_by_conflicts_and_adds_demurrage(workspace
         ata_date=TODAY - timedelta(days=6),
         daily_demurrage_rate=Decimal("500.00"),
     )
-    build_bundle(shipment, {"packing_list": {"quantity": "12"}})
+    build_bundle(shipment, {"export_declaration": {"quantity": "12"}})
     LandedCostValuation.objects.create(
         shipment=shipment,
         workspace=workspace,
@@ -162,10 +163,10 @@ def test_money_at_risk_multiplies_duty_by_conflicts_and_adds_demurrage(workspace
     row = queue(api_client)["rows"][0]
 
     assert row["days_overdue"] == 2
-    # 100,000 KES of duty x 2 unresolved findings + 2 days x 500.
-    assert row["duty_at_risk"] == "200000.00"
+    # 100,000 KES of duty x 1 unresolved finding + 2 days x 500.
+    assert row["duty_at_risk"] == "100000.00"
     assert row["demurrage_at_risk"] == "1000.00"
-    assert row["money_at_risk"] == "201000.00"
+    assert row["money_at_risk"] == "101000.00"
     assert row["money_at_risk_currency"] == "KES"
     assert row["money_at_risk_unpriced"] is False
 
@@ -176,7 +177,7 @@ def test_a_usd_valuation_without_fx_reports_parts_and_no_total(workspace_owner, 
     shipment = make_shipment(
         workspace, user, ata_date=TODAY - timedelta(days=5), daily_demurrage_rate=Decimal("200.00")
     )
-    build_bundle(shipment, {"packing_list": {"quantity": "12"}})
+    build_bundle(shipment, {"export_declaration": {"quantity": "12"}})
     LandedCostValuation.objects.create(
         shipment=shipment, workspace=workspace, currency="USD", totals={"total": "800.00"}
     )
@@ -185,7 +186,7 @@ def test_a_usd_valuation_without_fx_reports_parts_and_no_total(workspace_owner, 
     row = queue(api_client)["rows"][0]
 
     # 800 USD and 200 KES do not add up: both parts are reported, the total is not.
-    assert row["duty_at_risk"] == "1600.00"
+    assert row["duty_at_risk"] == "800.00"
     assert row["demurrage_at_risk"] == "200.00"
     assert row["money_at_risk"] is None
     assert row["money_at_risk_currency"] is None
@@ -196,10 +197,10 @@ def test_a_usd_valuation_without_fx_reports_parts_and_no_total(workspace_owner, 
 def test_resolved_conflicts_leave_the_queue(workspace_owner, api_client):
     workspace, user = workspace_owner
     shipment = make_shipment(workspace, user)
-    build_bundle(shipment, {"packing_list": {"quantity": "12"}})
+    build_bundle(shipment, {"export_declaration": {"quantity": "12"}})
     check(api_client, shipment)
     open_keys = keys(queue(api_client))
-    assert len(open_keys) == 2
+    assert len(open_keys) == 1
 
     for key in open_keys:
         response = api_client.post(
@@ -233,16 +234,16 @@ def test_sorting_by_free_days_and_customer_tier(workspace_owner, api_client):
     )
     fresh = make_shipment(workspace, user, reference="SHP-2026-0802")
     for shipment in (late, fresh):
-        build_bundle(shipment, {"packing_list": {"quantity": "12"}})
+        build_bundle(shipment, {"export_declaration": {"quantity": "12"}})
         check(api_client, shipment)
 
     by_free_days = queue(api_client, sort="free_days")
     assert by_free_days["sort"] == "free_days"
-    assert {row["shipment_ref"] for row in by_free_days["rows"][:2]} == {"SHP-2026-0801"}
-    assert {row["shipment_ref"] for row in by_free_days["rows"][2:]} == {"SHP-2026-0802"}
+    assert {row["shipment_ref"] for row in by_free_days["rows"][:1]} == {"SHP-2026-0801"}
+    assert {row["shipment_ref"] for row in by_free_days["rows"][1:]} == {"SHP-2026-0802"}
 
     by_tier = queue(api_client, sort="customer_tier")
-    assert [row["customer_tier"] for row in by_tier["rows"]] == ["A", "A", None, None]
+    assert [row["customer_tier"] for row in by_tier["rows"]] == ["A", None]
 
 
 @pytest.mark.django_db
@@ -259,7 +260,7 @@ def test_filters_narrow_the_queue_and_echo_themselves(workspace_owner, api_clien
         ata_date=TODAY - timedelta(days=6),
         daily_demurrage_rate=Decimal("500.00"),
     )
-    build_bundle(shipment, {"packing_list": {"quantity": "12"}})
+    build_bundle(shipment, {"export_declaration": {"quantity": "12"}})
     LandedCostValuation.objects.create(
         shipment=shipment,
         workspace=workspace,
@@ -268,18 +269,18 @@ def test_filters_narrow_the_queue_and_echo_themselves(workspace_owner, api_clien
     )
     check(api_client, shipment)
 
-    assert queue(api_client, customer_tier="A")["summary"]["total"] == 2
-    assert queue(api_client)["summary"]["total"] == 2
+    assert queue(api_client, customer_tier="A")["summary"]["total"] == 1
+    assert queue(api_client)["summary"]["total"] == 1
     assert queue(api_client, customer_tier="B")["summary"]["total"] == 0
-    # 600,000 KES x 2 findings + 2 days x 500 = 1,201,000.
-    assert queue(api_client, min_money_at_risk="1201000")["summary"]["total"] == 2
-    assert queue(api_client, min_money_at_risk="1201001")["summary"]["total"] == 0
+    # 600,000 KES x 1 finding + 2 days x 500 = 601,000.
+    assert queue(api_client, min_money_at_risk="601000")["summary"]["total"] == 1
+    assert queue(api_client, min_money_at_risk="601001")["summary"]["total"] == 0
     # Two days past free time: remaining is -2, so a ceiling of -3 excludes it
     # and every ceiling at or above -2 keeps it (overdue is the urgent case).
     assert queue(api_client, max_free_days=-3)["summary"]["total"] == 0
-    assert queue(api_client, max_free_days=-2)["summary"]["total"] == 2
-    assert queue(api_client, max_free_days=2)["summary"]["total"] == 2
-    assert queue(api_client, blocked_only=True)["summary"]["total"] == 2
+    assert queue(api_client, max_free_days=-2)["summary"]["total"] == 1
+    assert queue(api_client, max_free_days=2)["summary"]["total"] == 1
+    assert queue(api_client, blocked_only=True)["summary"]["total"] == 1
 
     echoed = queue(api_client, customer_tier="A", max_free_days=2, blocked_only=True)
     assert echoed["filters"] == {

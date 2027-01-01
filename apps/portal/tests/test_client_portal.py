@@ -232,20 +232,20 @@ def test_the_portal_payload_carries_only_client_safe_fields(agency, importer):
 
 
 def test_the_portal_says_what_is_blocking_clearance_in_plain_english(agency, importer):
-    shipment = _checked_shipment(agency, omissions=("packing_list",))
+    shipment = _checked_shipment(agency, omissions=("export_declaration",))
     token = _link_for(shipment).token
 
     body = importer.get(reverse("portal-detail", args=[token])).json()
 
     sentences = [blocker["sentence"] for blocker in body["blockers"]]
-    assert any("packing list" in sentence.lower() for sentence in sentences)
-    assert [item["label"] for item in body["missing_documents"]] == ["Packing list"]
+    assert any("export declaration" in sentence.lower() for sentence in sentences)
+    assert [item["label"] for item in body["missing_documents"]] == ["Export declaration"]
     assert body["stage"]["label"] == "Packet received"
     assert [step["value"] for step in body["stage"]["steps"]][0] == "packet_received"
     assert len(body["stage"]["steps"]) == 6
     assert body["stage"]["steps"][0]["state"] == "current"
     # The CTA offers the missing type first.
-    assert body["upload_options"][0]["document_type"] == "packing_list"
+    assert body["upload_options"][0]["document_type"] == "export_declaration"
 
 
 def test_disagreements_are_one_grouped_sentence_not_one_per_finding(agency, importer):
@@ -551,22 +551,22 @@ def test_a_question_needs_some_text(agency, importer):
 
 def test_the_check_run_behind_the_blockers_is_the_latest_one(agency, importer):
     """A newer audit replaces the missing list the portal reads."""
-    shipment = _checked_shipment(agency, omissions=("packing_list",))
+    shipment = _checked_shipment(agency, omissions=("export_declaration",))
     token = _link_for(shipment).token
     assert importer.get(reverse("portal-detail", args=[token])).json()["blockers"]
 
     Document.objects.create(
         shipment=shipment,
-        document_type="packing_list",
-        file="documents/tests/packing_list.pdf",
-        original_filename="packing_list.pdf",
+        document_type="export_declaration",
+        file="documents/tests/export_declaration.pdf",
+        original_filename="export_declaration.pdf",
         file_hash="0" * 64,
     )
     from apps.documents.models import ExtractionRun
     from apps.documents.tests.support import field
 
     ExtractionRun.objects.create(
-        document=Document.objects.filter(shipment=shipment, document_type="packing_list").first(),
+        document=Document.objects.filter(shipment=shipment, document_type="export_declaration").first(),
         extractor_used="fallback",
         fields={
             name: field(value)
@@ -585,7 +585,7 @@ def test_the_check_run_behind_the_blockers_is_the_latest_one(agency, importer):
     body = importer.get(reverse("portal-detail", args=[token])).json()
 
     assert body["missing_documents"] == []
-    assert all(blocker["code"] != "missing:packing_list" for blocker in body["blockers"])
+    assert all(blocker["code"] != "missing:export_declaration" for blocker in body["blockers"])
 
 
 def test_the_shipment_payload_keeps_the_link_out_of_other_workspace_files(db, agency):
