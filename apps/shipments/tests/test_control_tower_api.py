@@ -347,6 +347,31 @@ def test_ingest_creates_a_shipment_uploads_the_packet_and_audits_it(client_for, 
 
 
 @pytest.mark.django_db
+def test_ingest_with_defer_check_returns_extraction_without_running_the_audit(
+    client_for, broker
+):
+    payload = {
+        "importer_name": "Nairobi Retail Ltd",
+        "document_types": ["commercial_invoice"],
+        "files": [
+            SimpleUploadedFile(
+                "invoice.pdf",
+                (FIXTURE_DIR / "commercial_invoice_good.pdf").read_bytes(),
+                content_type="application/pdf",
+            )
+        ],
+    }
+    response = client_for.post(
+        reverse("shipment-ingest") + "?defer_check=true", payload, format="multipart"
+    )
+    assert response.status_code == 201, response.data
+    assert response.data["check_run"] is None
+    assert response.data["documents_uploaded"] == 1
+    assert response.data["shipment"]["audit_status"]["has_check"] is False
+    assert response.data["shipment"]["documents"][0]["latest_extraction"] is not None
+
+
+@pytest.mark.django_db
 def test_ingest_matches_every_file_with_its_document_type(client_for, broker):
     payload = {
         "importer_name": "Nairobi Retail Ltd",

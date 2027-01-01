@@ -428,6 +428,15 @@ class ShipmentIngestView(APIView):
         tags=["Shipments"],
     )
     def post(self, request):
+        # ?defer_check=true files the packet and returns the extracted fields
+        # without running the audit yet; the intake review approves first and
+        # POST /api/shipments/{id}/check/ runs the check on approval. The
+        # default (no flag) keeps the historical create-and-audit behaviour.
+        defer_check = (
+            str(request.query_params.get("defer_check", "")).lower()
+            in ("true", "1", "yes")
+            or str(request.data.get("defer_check", "")).lower() in ("true", "1", "yes")
+        )
         payload = {
             "importer_name": request.data.get("importer_name", ""),
             "files": request.data.getlist("files"),
@@ -487,14 +496,18 @@ class ShipmentIngestView(APIView):
                         uploaded_file,
                         uploaded_by=request.user,
                     )
-                check_run = run_check_for_shipment(shipment)
+                check_run = (
+                    None if defer_check else run_check_for_shipment(shipment)
+                )
         except ExtractionError as exc:
             raise ValidationError({"files": str(exc)}) from exc
 
         return Response(
             {
                 "shipment": self._shipment_payload(request, shipment),
-                "check_run": CheckRunSerializer(check_run).data,
+                "check_run": (
+                    CheckRunSerializer(check_run).data if check_run is not None else None
+                ),
                 "documents_uploaded": len(data["files"]),
             },
             status=status.HTTP_201_CREATED,

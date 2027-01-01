@@ -1,4 +1,4 @@
-import { FileText, Loader2, Plus, Trash2, UploadCloud } from "lucide-react";
+import { Check, FileText, Loader2, Pencil, Plus, Trash2, UploadCloud } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
 import { Mono } from "../../components/data/mono";
@@ -10,8 +10,27 @@ import { NumberInput } from "../../components/ui/number-input";
 import { Label } from "../../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Sheet } from "../../components/ui/sheet";
-import { getImporterClients, getShipmentPage, ingestShipment, uploadDocument } from "../../lib/api";
-import type { DocumentType, ImporterClient, Shipment, TransportMode } from "../../lib/types";
+import {
+  addManualField,
+  getImporterClients,
+  getShipment,
+  getShipmentPage,
+  ingestShipment,
+  reviewField,
+  runShipmentCheck,
+  updateShipment,
+  uploadDocument,
+} from "../../lib/api";
+import { useToast } from "../../components/ui/toast";
+import type {
+  DocumentType,
+  ExtractedField,
+  ImporterClient,
+  Shipment,
+  ShipmentDocument,
+  ShipmentPatchInput,
+  TransportMode,
+} from "../../lib/types";
 import { documentTypeLabel } from "../../lib/utils";
 
 const DOCUMENT_TYPES: DocumentType[] = [
@@ -46,6 +65,75 @@ function guessDocumentType(filename: string): DocumentType {
 }
 
 const MAX_DOCUMENTS = 12;
+
+/** Mirror of the server's DOCUMENT_FIELD_MAP (apps/compliance/rules/base.py):
+ * the fields each canonical document type can carry into Step 2, including
+ * the ones the extractor could not read. */
+const FIELD_MAP: Record<DocumentType, string[]> = {
+  commercial_invoice: [
+    "hs_code", "product_name", "quantity", "unit_price", "value", "currency",
+    "weight", "weight_unit", "freight_amount", "shipper_name", "consignee_name",
+  ],
+  packing_list: ["hs_code", "product_name", "quantity", "weight", "weight_unit", "package_count"],
+  bill_of_lading: ["product_name", "weight", "weight_unit", "container_number", "shipper_name", "consignee_name"],
+  airway_bill: ["product_name", "weight", "weight_unit", "shipper_name", "consignee_name"],
+  export_declaration: ["hs_code", "product_name", "quantity", "weight", "weight_unit", "value", "currency"],
+  certificate_of_origin: ["hs_code", "product_name", "origin_country"],
+  insurance_certificate: ["insured_value", "currency"],
+  idf_permit: ["idf_number", "importer_name"],
+  freight_invoice: ["freight_amount", "currency", "prepaid_or_collect"],
+};
+
+const FIELD_LABELS: Record<string, string> = {
+  hs_code: "HS Code",
+  product_name: "Product Name",
+  quantity: "Quantity",
+  unit_price: "Unit Price",
+  value: "Value",
+  currency: "Currency",
+  weight: "Weight",
+  weight_unit: "Weight Unit",
+  freight_amount: "Freight Amount",
+  shipper_name: "Shipper Name",
+  consignee_name: "Consignee Name",
+  package_count: "Package Count",
+  container_number: "Container Number",
+  origin_country: "Origin Country",
+  insured_value: "Insured Value",
+  idf_number: "IDF Number",
+  importer_name: "Importer Name",
+  prepaid_or_collect: "Prepaid / Collect",
+};
+
+const NUMERIC_FIELDS = new Set([
+  "quantity", "unit_price", "value", "weight", "freight_amount", "insured_value", "package_count",
+]);
+
+/** Fields more than one document in a packet can carry. */
+const SHARED_FIELDS = ["hs_code", "product_name", "value", "currency", "weight"];
+const REQUIRED_FIELDS = SHARED_FIELDS;
+
+function fieldLabel(field: string): string {
+  return (
+    FIELD_LABELS[field] ??
+    field.replace(/_/g, " ").replace(/^./, (character) => character.toUpperCase())
+  );
+}
+
+function parseFieldValue(field: string, raw: string): unknown {
+  const trimmed = raw.trim();
+  if (NUMERIC_FIELDS.has(field)) {
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : trimmed;
+  }
+  return trimmed;
+}
+
+function confidenceClass(confidence: number): string {
+  if (confidence > 0.8) return "border-emerald-200 bg-emerald-50 text-emerald-700";
+  if (confidence >= 0.5) return "border-amber-200 bg-amber-50 text-amber-700";
+  return "border-red-200 bg-red-50 text-red-700";
+}
 
 interface QueuedFile {
   key: string;
@@ -85,6 +173,59 @@ export function IntakeSheet({ open, onOpenChange, onIngested }: IntakeSheetProps
   const [matchesLoading, setMatchesLoading] = useState(false);
   const [matchesError, setMatchesError] = useState<string | null>(null);
   const [attachTarget, setAttachTarget] = useState<number | null>(null);
+  // Step 2 (autofill review): the shipment the Step 1 upload already filed
+  // (deferred check), the clerk's edits per "documentId:field", and which
+  // queue files have already been uploaded to it (so Back + re-upload does
+  // not create a second shipment or duplicate documents).
+  const [step, setStep] = useState<1 | 2>(1);
+  const [ingested, setIngested] = useState<Shipment | null>(null);
+  const [uploadedKeys, setUploadedKeys] = useState<string[]>([]);
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [approving, setApproving] = useState(false);
+  const { pushToast } = useToast();
+
+  const documents = ingested?.documents ?? [];
+
+  function extractedField(document: ShipmentDocument, field: string): ExtractedField | undefined {
+    return document.latest_extraction?.fields?.[field];
+  }
+
+  function documentFields(document: ShipmentDocument): string[] {
+    const known = FIELD_MAP[document.document_type] ?? [];
+    const present = Object.keys(document.latest_extraction?.fields ?? {});
+    return Array.from(new Set([...known, ...present]));
+  }
+
+  function extractedText(document: ShipmentDocument, field: string): string {
+    const value = extractedField(document, field)?.value;
+    return value === null || value === undefined ? "" : String(value);
+  }
+
+  function effectiveText(document: ShipmentDocument, field: string): string {
+    return edits[`${document.id}:${field}`] ?? extractedText(document, field);
+  }
+
+  function isEdited(document: ShipmentDocument, field: string): boolean {
+    const edited = edits[`${document.id}:${field}`];
+    return edited !== undefined && edited.trim() !== extractedText(document, field);
+  }
+
+  function applySharedValue(field: string, text: string) {
+    setEdits((current) => {
+      const next = { ...current };
+      for (const document of documents) {
+        if (documentFields(document).includes(field)) {
+          next[`${document.id}:${field}`] = text;
+        }
+      }
+      return next;
+    });
+  }
+
+  function openPreview(documentId: number, page: number) {
+    window.open(`/api/documents/${documentId}/file/#page=${page}`, "_blank", "noopener,noreferrer");
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -176,6 +317,12 @@ export function IntakeSheet({ open, onOpenChange, onIngested }: IntakeSheetProps
     setQueue([]);
     setError(null);
     setSubmitting(false);
+    setStep(1);
+    setIngested(null);
+    setUploadedKeys([]);
+    setEdits({});
+    setEditingKey(null);
+    setApproving(false);
   }
 
   function addFiles(fileList: FileList | null) {
@@ -209,11 +356,30 @@ export function IntakeSheet({ open, onOpenChange, onIngested }: IntakeSheetProps
     }
     setSubmitting(true);
     try {
+      // Back from Step 2 then re-uploading must not file a second packet:
+      // upload only the not-yet-uploaded queue files to the shipment the
+      // first upload created, refresh it, and reopen the review.
+      if (ingested) {
+        const pending = queue.filter((item) => !uploadedKeys.includes(item.key));
+        for (const item of pending) {
+          await uploadDocument(ingested.id, {
+            document_type: item.documentType,
+            file: item.file,
+          });
+        }
+        if (pending.length) {
+          setUploadedKeys((current) => [...current, ...pending.map((item) => item.key)]);
+        }
+        setIngested(await getShipment(ingested.id));
+        setStep(2);
+        return;
+      }
       const response = await ingestShipment({
         importer_name: meta.importerName.trim(),
         importer_client: meta.importerClient ? Number(meta.importerClient) : null,
         reference: meta.reference.trim() || undefined,
         bill_or_awb_number: meta.billOrAwb.trim() || undefined,
+        defer_check: true,
         transport_mode: meta.transportMode || undefined,
         incoterm: meta.incoterm.trim().toUpperCase() || undefined,
         port_of_loading: meta.portOfLoading.trim().toUpperCase() || undefined,
@@ -225,9 +391,14 @@ export function IntakeSheet({ open, onOpenChange, onIngested }: IntakeSheetProps
           file: item.file,
         })),
       });
-      reset();
-      onOpenChange(false);
-      onIngested(response.shipment);
+      // Filed, extracted, but not audited yet: Step 2 reviews the autofill
+      // and approval runs the check. The queue and edits stay in state so
+      // Back returns to Step 1 without losing anything.
+      setIngested(response.shipment);
+      setUploadedKeys(queue.map((item) => item.key));
+      setEdits({});
+      setEditingKey(null);
+      setStep(2);
     } catch (requestError) {
       setError(
         requestError instanceof Error
@@ -239,32 +410,184 @@ export function IntakeSheet({ open, onOpenChange, onIngested }: IntakeSheetProps
     }
   }
 
+  /**
+   * Approve the autofill: save shipment-metadata corrections (PATCH
+   * /api/shipments/{id}/), then per-document field corrections, then run the
+   * deferred ACD check (POST /api/shipments/{id}/check/) and hand over to
+   * Verify exactly as the old one-shot flow did.
+   *
+   * Edited extracted values are recorded through the field "correct" review
+   * (/api/documents/{id}/fields/{field}/correct/) and values the extractor
+   * missed through manual entry (/api/documents/{id}/fields/manual/). The
+   * ".../override/" endpoint only resolves an existing cross-document
+   * mismatch, so it cannot record a pre-approval correction where every
+   * document agrees; "correct" is the audited override here.
+   */
+  async function approve(skipReview: boolean) {
+    if (!ingested) return;
+    setApproving(true);
+    setError(null);
+    try {
+      if (!skipReview) {
+        const patch: ShipmentPatchInput = {};
+        const importerName = meta.importerName.trim();
+        if (importerName && importerName !== ingested.importer_name) {
+          patch.importer_name = importerName;
+        }
+        if (meta.importerClient && Number(meta.importerClient) !== ingested.importer_client) {
+          patch.importer_client = Number(meta.importerClient);
+        }
+        if (meta.billOrAwb.trim() !== (ingested.bill_or_awb_number ?? "")) {
+          patch.bill_or_awb_number = meta.billOrAwb.trim();
+        }
+        if (meta.transportMode && meta.transportMode !== ingested.transport_mode) {
+          patch.transport_mode = meta.transportMode;
+        }
+        const incoterm = meta.incoterm.trim().toUpperCase();
+        if (incoterm && incoterm !== (ingested.incoterm ?? "").toUpperCase()) {
+          patch.incoterm = incoterm;
+        }
+        const portOfLoading = meta.portOfLoading.trim().toUpperCase();
+        if (portOfLoading && portOfLoading !== (ingested.port_of_loading ?? "").toUpperCase()) {
+          patch.port_of_loading = portOfLoading;
+        }
+        const portOfDischarge = meta.portOfDischarge.trim().toUpperCase();
+        if (
+          portOfDischarge &&
+          portOfDischarge !== (ingested.port_of_discharge ?? "").toUpperCase()
+        ) {
+          patch.port_of_discharge = portOfDischarge;
+        }
+        if (meta.ataDate && meta.ataDate !== (ingested.ata_date ?? "")) {
+          patch.ata_date = meta.ataDate;
+        }
+        if (meta.freeDays && Number(meta.freeDays) !== ingested.free_days_allowed) {
+          patch.free_days_allowed = Number(meta.freeDays);
+        }
+        if (Object.keys(patch).length) {
+          await updateShipment(ingested.id, patch);
+        }
+
+        for (const document of documents) {
+          for (const field of documentFields(document)) {
+            const raw = edits[`${document.id}:${field}`];
+            if (raw === undefined || raw.trim() === "" || raw.trim() === extractedText(document, field)) {
+              continue;
+            }
+            const verifiedValue = parseFieldValue(field, raw);
+            const extracted = extractedField(document, field);
+            if (extracted && extracted.value !== null && extracted.value !== undefined) {
+              await reviewField(document.id, field, "correct", {
+                verified_value: verifiedValue,
+                reason: "Autofill review at intake",
+              });
+            } else {
+              await addManualField(document.id, {
+                field_name: field,
+                verified_value: verifiedValue,
+                reason: "Autofill review at intake",
+                source_page_number: extracted?.page_number ?? undefined,
+                source_snippet: extracted?.source_snippet ?? undefined,
+              });
+            }
+          }
+        }
+      }
+      await runShipmentCheck(ingested.id);
+      pushToast({ title: "Shipment created and audit started." });
+      const shipment = ingested;
+      reset();
+      onOpenChange(false);
+      onIngested(shipment);
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Could not approve the extracted fields.",
+      );
+    } finally {
+      setApproving(false);
+    }
+  }
+
+  const missingRequiredCount = documents.reduce((count, document) => {
+    let next = count;
+    for (const field of documentFields(document)) {
+      if (REQUIRED_FIELDS.includes(field) && effectiveText(document, field).trim() === "") {
+        next += 1;
+      }
+    }
+    return next;
+  }, 0);
+
+  const sharedRows = SHARED_FIELDS.flatMap((field) => {
+    const docs = documents.filter((document) => documentFields(document).includes(field));
+    if (docs.length < 2) return [];
+    const values = docs.map((document) => ({
+      document,
+      text: effectiveText(document, field),
+    }));
+    const distinct = Array.from(
+      new Set(values.map((entry) => entry.text.trim()).filter(Boolean)),
+    );
+    return [{ field, docs, values, distinct }];
+  });
+
   return (
     <Sheet
-      description="Every file is filed under its canonical document type and audited as one packet."
+      description={
+        step === 2
+          ? "These values were extracted from the uploaded documents. Review and edit before approving. Approving will create the shipment and run the ACD check."
+          : "Every file is filed under its canonical document type and audited as one packet."
+      }
       footer={
-        <>
-          <Button onClick={() => onOpenChange(false)} variant="ghost">
-            Cancel
-          </Button>
-          <Button disabled={submitting} onClick={() => void submit()}>
-            {submitting ? (
-              <>
-                <Loader2 aria-hidden="true" className="animate-spin" />
-                Creating packet…
-              </>
-            ) : (
-              "Create packet and audit"
-            )}
-          </Button>
-        </>
+        step === 2 ? (
+          <>
+            <Button disabled={approving} onClick={() => setStep(1)} variant="outline">
+              Back
+            </Button>
+            <Button disabled={approving} onClick={() => void approve(true)} variant="link">
+              Skip review
+            </Button>
+            <Button
+              className="bg-indigo-600"
+              disabled={approving}
+              onClick={() => void approve(false)}
+            >
+              {approving ? (
+                <>
+                  <Loader2 aria-hidden="true" className="animate-spin" />
+                  Approving…
+                </>
+              ) : (
+                "Approve & Create Shipment"
+              )}
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button onClick={() => onOpenChange(false)} variant="ghost">
+              Cancel
+            </Button>
+            <Button disabled={submitting} onClick={() => void submit()}>
+              {submitting ? (
+                <>
+                  <Loader2 aria-hidden="true" className="animate-spin" />
+                  Uploading & extracting…
+                </>
+              ) : (
+                "Upload & Extract"
+              )}
+            </Button>
+          </>
+        )
       }
       onOpenChange={(next) => {
         if (!next) reset();
         onOpenChange(next);
       }}
       open={open}
-      title="New shipment packet"
+      title={step === 2 ? "Autofill — review extracted fields" : "New shipment packet"}
       width="wide"
     >
       <div className="space-y-4">
@@ -282,6 +605,186 @@ export function IntakeSheet({ open, onOpenChange, onIngested }: IntakeSheetProps
           </Alert>
         ) : null}
 
+        {step === 2 ? (
+          <section aria-label="Autofill review" className="space-y-4">
+            <div
+              className={
+                missingRequiredCount === 0
+                  ? "rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-[12px] text-emerald-800"
+                  : "rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-800"
+              }
+              role="status"
+            >
+              {missingRequiredCount === 0
+                ? "All required fields extracted. Review and approve."
+                : `${missingRequiredCount} fields could not be extracted. Fill them in or approve with gaps and fix later in Verify.`}
+            </div>
+
+            {sharedRows.length ? (
+              <section className="space-y-2">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                  Shared across documents
+                </h3>
+                <ul className="space-y-1.5">
+                  {sharedRows.map((row) => (
+                    <li
+                      className="rounded-md border border-stone-200 bg-stone-50/60 px-2 py-1.5"
+                      key={row.field}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[12px] font-medium text-stone-700">
+                          {fieldLabel(row.field)}
+                        </span>
+                        {row.distinct.length === 1 ? (
+                          <span className="text-[11px] text-stone-500">
+                            Matched across {row.docs.length} documents
+                          </span>
+                        ) : row.distinct.length > 1 ? (
+                          <span className="text-[11px] text-amber-700">Values differ by document</span>
+                        ) : null}
+                      </div>
+                      {row.distinct.length === 1 ? (
+                        <Mono className="mt-1 block font-mono text-[12px] tabular-nums text-stone-900">
+                          {row.distinct[0]}
+                        </Mono>
+                      ) : row.distinct.length > 1 ? (
+                        <ul className="mt-1.5 space-y-1">
+                          {row.values.map((entry) => (
+                            <li className="flex items-center gap-2" key={entry.document.id}>
+                              <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-stone-600">
+                                {entry.document.original_filename}
+                              </span>
+                              <Mono className="font-mono text-[12px] tabular-nums text-stone-900">
+                                {entry.text.trim() || "—"}
+                              </Mono>
+                              <Button
+                                disabled={!entry.text.trim()}
+                                onClick={() => applySharedValue(row.field, entry.text)}
+                                size="xs"
+                                variant="outline"
+                              >
+                                Use this value
+                              </Button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="mt-1 text-[11px] text-stone-500">
+                          No document extracted this field yet.
+                        </p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+
+            {documents.map((document) => (
+              <section className="space-y-2" key={document.id}>
+                <h3 className="flex flex-wrap items-baseline gap-2 text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                  {documentTypeLabel(document.document_type)}
+                  <Mono className="font-mono text-[11px] normal-case tracking-normal text-stone-700">
+                    {document.original_filename}
+                  </Mono>
+                </h3>
+                {document.latest_extraction?.extractor_used === "none" || !document.latest_extraction ? (
+                  <div
+                    className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-800"
+                    role="status"
+                  >
+                    Could not extract fields from {document.original_filename}. Enter values
+                    manually or proceed and fix in Verify.
+                  </div>
+                ) : null}
+                <ul className="space-y-1">
+                  {documentFields(document).map((field) => {
+                    const key = `${document.id}:${field}`;
+                    const extracted = extractedField(document, field);
+                    const extractedValue = extractedText(document, field);
+                    const hasValue = extractedValue !== "";
+                    const value = effectiveText(document, field);
+                    const editing = editingKey === key || !hasValue;
+                    return (
+                      <li
+                        className="flex flex-wrap items-center gap-2 rounded-md border border-stone-200 bg-stone-50/60 px-2 py-1.5"
+                        key={field}
+                      >
+                        <span className="w-36 shrink-0 text-[12px] font-medium text-stone-700">
+                          {fieldLabel(field)}
+                        </span>
+                        {editing ? (
+                          <>
+                            <Input
+                              aria-label={`${fieldLabel(field)} for ${document.original_filename}`}
+                              className="min-w-0 flex-1 font-mono text-[12px] tabular-nums"
+                              onChange={(event) => {
+                                const value = event.currentTarget.value;
+                                setEdits((current) => ({ ...current, [key]: value }));
+                              }}
+                              placeholder={
+                                hasValue ? extractedValue : "Not extracted — enter value"
+                              }
+                              value={value}
+                            />
+                            {editingKey === key ? (
+                              <Button
+                                aria-label={`Done editing ${fieldLabel(field)}`}
+                                onClick={() => setEditingKey(null)}
+                                size="icon-sm"
+                                variant="outline"
+                              >
+                                <Check aria-hidden="true" />
+                              </Button>
+                            ) : null}
+                          </>
+                        ) : (
+                          <>
+                            <span className="min-w-0 flex-1 truncate font-mono text-[12px] tabular-nums text-stone-900">
+                              {value}
+                            </span>
+                            <Button
+                              aria-label={`Edit ${fieldLabel(field)}`}
+                              onClick={() => setEditingKey(key)}
+                              size="icon-sm"
+                              variant="ghost"
+                            >
+                              <Pencil aria-hidden="true" />
+                            </Button>
+                          </>
+                        )}
+                        {isEdited(document, field) ? (
+                          <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                            Edited
+                          </span>
+                        ) : null}
+                        {hasValue && extracted ? (
+                          <span
+                            className={`rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${confidenceClass(extracted.confidence)}`}
+                          >
+                            {Math.round(extracted.confidence * 100)}%
+                          </span>
+                        ) : null}
+                        {extracted?.page_number ? (
+                          <button
+                            aria-label={`Preview ${document.original_filename} page ${extracted.page_number}`}
+                            className="rounded border border-stone-200 bg-white px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-stone-600 hover:border-indigo-300 hover:text-indigo-700"
+                            onClick={() =>
+                              openPreview(document.id, extracted.page_number as number)
+                            }
+                            type="button"
+                          >
+                            p.{extracted.page_number}
+                          </button>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+          </section>
+        ) : (
+          <>
         <section className="space-y-2">
           <h3 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
             Shipment
@@ -569,6 +1072,8 @@ export function IntakeSheet({ open, onOpenChange, onIngested }: IntakeSheetProps
             </p>
           )}
         </section>
+          </>
+        )}
       </div>
     </Sheet>
   );
