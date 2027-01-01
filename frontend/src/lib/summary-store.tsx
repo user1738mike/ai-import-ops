@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { getShipmentSummary } from "./api";
 import type { TriageCounts } from "./types";
@@ -17,6 +17,7 @@ interface SummaryState {
   loading: boolean;
   error: string | null;
   refresh: () => void;
+  invalidateSummary: () => Promise<void>;
 }
 
 const SummaryContext = createContext<SummaryState | null>(null);
@@ -32,21 +33,44 @@ export function SummaryProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
 
-  const refresh = useCallback(() => setNonce((value) => value + 1), []);
+  const refreshWaitersRef = useRef(new Map<number, Array<() => void>>());
+  const nonceRef = useRef(0);
+
+  const invalidateSummary = useCallback(() => {
+    const next = ++nonceRef.current;
+    const promise = new Promise<void>((resolve) => {
+      const waiters = refreshWaitersRef.current.get(next) ?? [];
+      waiters.push(resolve);
+      refreshWaitersRef.current.set(next, waiters);
+    });
+    setNonce(next);
+    return promise;
+  }, []);
+
+  const refresh = useCallback(() => {
+    void invalidateSummary();
+  }, [invalidateSummary]);
 
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
+    const settleWaiters = () => {
+      const waiters = refreshWaitersRef.current.get(nonce) ?? [];
+      refreshWaitersRef.current.delete(nonce);
+      waiters.forEach((resolve) => resolve());
+    };
     getShipmentSummary({ importer_client: clientFilter?.id ?? null }, controller.signal)
       .then((response) => {
         setCounts(response.counts);
         setError(null);
+        settleWaiters();
       })
       .catch((requestError: unknown) => {
         if (controller.signal.aborted) return;
         setError(
           requestError instanceof Error ? requestError.message : "Could not load the triage summary.",
         );
+        settleWaiters();
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -55,8 +79,8 @@ export function SummaryProvider({ children }: { children: ReactNode }) {
   }, [clientFilter?.id, nonce]);
 
   const value = useMemo<SummaryState>(
-    () => ({ counts, loading, error, refresh }),
-    [counts, error, loading, refresh],
+    () => ({ counts, loading, error, refresh, invalidateSummary }),
+    [counts, error, invalidateSummary, loading, refresh],
   );
 
   return <SummaryContext.Provider value={value}>{children}</SummaryContext.Provider>;
@@ -68,6 +92,11 @@ export function useTriageSummary(): SummaryState {
     throw new Error("useTriageSummary must be used inside SummaryProvider.");
   }
   return value;
+}
+
+/** Summary access for screens that can render outside SummaryProvider (tests, isolated embeds). */
+export function useOptionalTriageSummary(): SummaryState | null {
+  return useContext(SummaryContext);
 }
 
 /** The rail badge counts unresolved mismatches and missing paperwork, nothing else. */

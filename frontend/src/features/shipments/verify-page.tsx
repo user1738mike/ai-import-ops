@@ -57,6 +57,8 @@ import {
   runComplianceCheck,
 } from "../../lib/api";
 import { useToast } from "../../components/ui/toast";
+import { invalidateShipmentList } from "../../lib/shipment-list-store";
+import { useOptionalTriageSummary } from "../../lib/summary-store";
 import type {
   Discrepancy,
   DiscrepancyRecommendation,
@@ -172,6 +174,7 @@ function statusLabel(status: string): string {
 export function VerifyPage() {
   const { shipment, status, refresh, openUpload, preflightFocus } =
     useOutletContext<ShipmentFileContext>();
+  const summary = useOptionalTriageSummary();
   const [selectedDocumentId, setSelectedDocumentId] = useState<number | null>(
     shipment.documents[0]?.id ?? null,
   );
@@ -412,6 +415,8 @@ export function VerifyPage() {
           tone: "error",
         });
       }
+      await summary?.invalidateSummary();
+      await invalidateShipmentList();
     } catch (requestError) {
       const message =
         requestError instanceof Error
