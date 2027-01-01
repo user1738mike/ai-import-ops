@@ -1005,7 +1005,7 @@ export default function ProfileDropdown({
             >
               <div
                 className={cn(
-                  "max-h-[70vh] shrink-0 overflow-y-auto p-1.5 transition-opacity duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]",
+                  "shrink-0 p-1.5 transition-opacity duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]",
                   page !== "main" && "opacity-0"
                 )}
                 inert={page !== "main"}
@@ -1109,7 +1109,7 @@ export default function ProfileDropdown({
 
               <div
                 className={cn(
-                  "max-h-[70vh] shrink-0 overflow-y-auto p-1.5 transition-opacity duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]",
+                  "shrink-0 p-1.5 transition-opacity duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]",
                   page !== "accounts" && "opacity-0"
                 )}
                 inert={page !== "accounts"}
@@ -1137,13 +1137,12 @@ export default function ProfileDropdown({
                     Switch account
                   </button>
                   <Separator />
-                  <div className="max-h-64 overflow-y-auto pr-1">
-                    {accounts.map((entry, index) => {
+                  {accounts.map((entry, index) => {
                     const checked = entry.id === account.id;
                     return (
                       <button
                         aria-checked={checked}
-                        className={ITEM_CLASS}
+                        className={cn(ITEM_CLASS, "py-1.5")}
                         data-menu-item=""
                         data-row={`account-${entry.id}`}
                         key={entry.id}
@@ -1160,7 +1159,7 @@ export default function ProfileDropdown({
                       >
                         <Avatar
                           account={entry}
-                          className="size-7"
+                          className="size-6"
                           status={checked ? status : undefined}
                           tone={index}
                         />
@@ -1183,8 +1182,7 @@ export default function ProfileDropdown({
                         ) : null}
                       </button>
                     );
-                    })}
-                  </div>
+                  })}
                   <Separator />
                   <button
                     className={ITEM_CLASS}
