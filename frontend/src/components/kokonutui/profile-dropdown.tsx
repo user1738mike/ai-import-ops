@@ -44,6 +44,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
+
 import { cn } from "@/lib/utils";
 
 /**
@@ -652,6 +654,7 @@ export default function ProfileDropdown({
   const [instant, setInstant] = useState(false);
   const [page, setPage] = useState<Page>("main");
   const [openSeq, setOpenSeq] = useState(0);
+  const [panelPos, setPanelPos] = useState<{ left: number; top: number } | null>(null);
   const [accountId, setAccountId] = useState(
     defaultAccountId ?? accounts[0]?.id
   );
@@ -668,6 +671,7 @@ export default function ProfileDropdown({
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
   const accountsRef = useRef<HTMLDivElement>(null);
   const phaseRef = useRef<Phase>("closed");
@@ -705,6 +709,16 @@ export default function ProfileDropdown({
   const openMenu = (via: Via, focus: "first" | "last" | "menu") => {
     if (phaseRef.current === "open") {
       return;
+    }
+    // Portal placement: keep the panel inside the viewport (8px collision
+    // padding) instead of letting it grow past the sidebar's left edge or
+    // be clipped by the sidebar's overflow-hidden wrapper.
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (rect) {
+      setPanelPos({
+        left: Math.max(8, Math.min(rect.right - PANEL_W, window.innerWidth - PANEL_W - 8)),
+        top: Math.max(8, rect.top),
+      });
     }
     openIntent.current = { focus, resume: phaseRef.current === "closing" };
     closeSeq.current += 1;
@@ -847,7 +861,10 @@ export default function ProfileDropdown({
       return;
     }
     const onDown = (event: globalThis.PointerEvent) => {
-      if (!wrapperRef.current?.contains(event.target as Node)) {
+      if (
+        !wrapperRef.current?.contains(event.target as Node) &&
+        !panelRef.current?.contains(event.target as Node)
+      ) {
         closeMenu("pointer", false);
       }
     };
@@ -912,7 +929,7 @@ export default function ProfileDropdown({
         aria-controls={sharedInPanel ? menuId : undefined}
         aria-expanded={sharedInPanel}
         aria-haspopup="menu"
-        className="flex w-60 items-center gap-2.5 rounded-2xl border border-zinc-200 bg-white p-2 pr-3 text-left outline-none transition-colors duration-150 hover:border-zinc-300 hover:bg-zinc-50 focus-visible:ring-2 focus-visible:ring-zinc-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:border-zinc-800 dark:bg-zinc-900 dark:focus-visible:ring-zinc-500 dark:focus-visible:ring-offset-zinc-950 dark:hover:border-zinc-700 dark:hover:bg-zinc-800/60"
+        className="flex w-full min-w-0 max-w-60 items-center gap-2.5 rounded-2xl border border-zinc-200 bg-white p-2 pr-3 text-left outline-none transition-colors duration-150 hover:border-zinc-300 hover:bg-zinc-50 focus-visible:ring-2 focus-visible:ring-zinc-400 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:border-zinc-800 dark:bg-zinc-900 dark:focus-visible:ring-zinc-500 dark:focus-visible:ring-offset-zinc-950 dark:hover:border-zinc-700 dark:hover:bg-zinc-800/60"
         onClick={(event) => {
           const via = viaOf(event);
           openMenu(via, via === "keyboard" ? "first" : "menu");
@@ -951,11 +968,18 @@ export default function ProfileDropdown({
         />
       </button>
 
-      {phase === "closed" ? null : (
-        <div
-          className="pointer-events-none absolute top-0 right-0 z-10"
-          style={{ width: PANEL_W }}
-        >
+      {phase === "closed"
+        ? null
+        : createPortal(
+            <div
+              className="pointer-events-none fixed z-50"
+              ref={panelRef}
+              style={{
+                left: panelPos?.left ?? 8,
+                top: panelPos?.top ?? 8,
+                width: PANEL_W,
+              }}
+            >
           <div
             aria-hidden="true"
             className="absolute inset-0 [filter:drop-shadow(0_12px_24px_rgb(0_0_0/0.08))_drop-shadow(0_2px_4px_rgb(0_0_0/0.04))] dark:[filter:drop-shadow(0_12px_28px_rgb(0_0_0/0.5))]"
@@ -1118,7 +1142,7 @@ export default function ProfileDropdown({
                     return (
                       <button
                         aria-checked={checked}
-                        className={ITEM_CLASS}
+                        className={cn(ITEM_CLASS, "py-1.5")}
                         data-menu-item=""
                         data-row={`account-${entry.id}`}
                         key={entry.id}
@@ -1135,7 +1159,7 @@ export default function ProfileDropdown({
                       >
                         <Avatar
                           account={entry}
-                          className="size-7"
+                          className="size-6"
                           status={checked ? status : undefined}
                           tone={index}
                         />
@@ -1178,8 +1202,9 @@ export default function ProfileDropdown({
               </div>
             </motion.div>
           </motion.div>
-        </div>
-      )}
+            </div>,
+            document.body,
+          )}
     </div>
   );
 }
