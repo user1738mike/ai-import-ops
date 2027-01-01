@@ -2,14 +2,19 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Shipment } from "../../lib/types";
+import type { Shipment, ShipmentDocument } from "../../lib/types";
 import { IntakeSheet } from "./intake-sheet";
 
 const apiMocks = vi.hoisted(() => ({
   ingestShipment: vi.fn(),
   getImporterClients: vi.fn(),
+  getShipment: vi.fn(),
   getShipmentPage: vi.fn(),
   uploadDocument: vi.fn(),
+  reviewField: vi.fn(),
+  addManualField: vi.fn(),
+  runShipmentCheck: vi.fn(),
+  updateShipment: vi.fn(),
 }));
 
 vi.mock("../../lib/api", () => ({
@@ -100,6 +105,11 @@ describe("IntakeSheet", () => {
       documents_uploaded: 2,
     });
     apiMocks.getShipmentPage.mockResolvedValue(registerPage([shipment()]));
+    apiMocks.getShipment.mockResolvedValue(createdShipment);
+    apiMocks.reviewField.mockResolvedValue({ verification: {} });
+    apiMocks.addManualField.mockResolvedValue({ verification: {} });
+    apiMocks.runShipmentCheck.mockResolvedValue({ id: 1 });
+    apiMocks.updateShipment.mockResolvedValue(createdShipment);
   });
 
   it("files every queued file under its own canonical document type", async () => {
@@ -120,7 +130,7 @@ describe("IntakeSheet", () => {
     expect(screen.getByText("packing_list_good.pdf")).toBeInTheDocument();
     expect(screen.getByText("2/12")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Create packet and audit" }));
+    await user.click(screen.getByRole("button", { name: "Upload & Extract" }));
 
     await waitFor(() => expect(apiMocks.ingestShipment).toHaveBeenCalledTimes(1));
     expect(apiMocks.ingestShipment).toHaveBeenCalledWith(
@@ -132,8 +142,107 @@ describe("IntakeSheet", () => {
         ],
       }),
     );
+    // Upload & Extract files the packet and opens the autofill review;
+    // nothing is handed to Verify until the clerk approves.
+    expect(await screen.findByText("All required fields extracted. Review and approve.")).toBeInTheDocument();
+    expect(onIngested).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Approve & Create Shipment" }));
+
+    await waitFor(() => expect(apiMocks.runShipmentCheck).toHaveBeenCalledWith(createdShipment.id));
     expect(onIngested).toHaveBeenCalledWith(createdShipment);
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("reviews extracted fields, records edits, and approves into Verify", async () => {
+    const user = userEvent.setup();
+    const invoice: ShipmentDocument = {
+      id: 11,
+      shipment: 41,
+      document_type: "commercial_invoice",
+      original_filename: "commercial_invoice_good.pdf",
+      file_hash: "abc",
+      uploaded_at: "2026-12-18T09:12:00+03:00",
+      latest_extraction: {
+        id: 5,
+        extractor_used: "llm",
+        fields: {
+          weight: {
+            value: 1200,
+            confidence: 0.92,
+            source_snippet: "GW 1200",
+            page_number: 1,
+            method: "llm",
+          },
+          hs_code: {
+            value: null,
+            confidence: 0,
+            source_snippet: null,
+            page_number: null,
+            method: "llm",
+          },
+        },
+        errors: [],
+        created_at: "2026-12-18T09:12:01+03:00",
+        supplier_layout: null,
+        layout_similarity: null,
+        needs_review: false,
+      },
+    };
+    const extractedShipment = shipment({ id: 41, documents: [invoice] });
+    apiMocks.ingestShipment.mockResolvedValue({
+      shipment: extractedShipment,
+      check_run: null,
+      documents_uploaded: 1,
+    });
+    apiMocks.getShipment.mockResolvedValue(extractedShipment);
+    const onIngested = vi.fn();
+    render(<IntakeSheet onIngested={onIngested} onOpenChange={vi.fn()} open />);
+
+    await user.type(screen.getByLabelText("Importer name"), "Nairobi Retail Ltd");
+    await user.upload(screen.getByLabelText(/Choose the packet PDFs/), [
+      pdf("commercial_invoice_good.pdf"),
+    ]);
+    await user.click(screen.getByRole("button", { name: "Upload & Extract" }));
+
+    expect(await screen.findByText(/fields could not be extracted/)).toBeInTheDocument();
+    expect(screen.getByText("92%")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Preview commercial_invoice_good.pdf page 1/ })).toBeInTheDocument();
+
+    // Back keeps the queue; re-uploading reopens the review without a
+    // second ingest.
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByText("commercial_invoice_good.pdf")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Upload & Extract" }));
+    await waitFor(() => expect(apiMocks.ingestShipment).toHaveBeenCalledTimes(1));
+    expect(apiMocks.getShipment).toHaveBeenCalledWith(41);
+    expect(await screen.findByText("1200")).toBeInTheDocument();
+
+    // Edit the extracted weight: the row is marked Edited.
+    await user.click(screen.getByRole("button", { name: "Edit Weight" }));
+    const weightInput = screen.getByLabelText("Weight for commercial_invoice_good.pdf");
+    await user.clear(weightInput);
+    await user.type(weightInput, "1250");
+    expect(screen.getByText("Edited")).toBeInTheDocument();
+
+    // A field the extractor missed is entered manually.
+    const hsInput = screen.getByLabelText("HS Code for commercial_invoice_good.pdf");
+    await user.type(hsInput, "0901.21");
+
+    await user.click(screen.getByRole("button", { name: "Approve & Create Shipment" }));
+
+    await waitFor(() => expect(onIngested).toHaveBeenCalledWith(extractedShipment));
+    expect(apiMocks.reviewField).toHaveBeenCalledWith(
+      11,
+      "weight",
+      "correct",
+      expect.objectContaining({ verified_value: 1250 }),
+    );
+    expect(apiMocks.addManualField).toHaveBeenCalledWith(
+      11,
+      expect.objectContaining({ field_name: "hs_code", verified_value: "0901.21" }),
+    );
+    expect(apiMocks.runShipmentCheck).toHaveBeenCalledWith(41);
   });
 
   it("refuses a packet with no source file", async () => {
@@ -141,7 +250,7 @@ describe("IntakeSheet", () => {
     render(<IntakeSheet onIngested={vi.fn()} onOpenChange={vi.fn()} open />);
 
     await user.type(screen.getByLabelText("Importer name"), "Nairobi Retail Ltd");
-    await user.click(screen.getByRole("button", { name: "Create packet and audit" }));
+    await user.click(screen.getByRole("button", { name: "Upload & Extract" }));
 
     expect(
       await screen.findByText("Add at least one source PDF to create the packet."),
@@ -158,7 +267,7 @@ describe("IntakeSheet", () => {
 
     await user.type(screen.getByLabelText("Importer name"), "Nairobi Retail Ltd");
     await user.upload(screen.getByLabelText(/Choose the packet PDFs/), [pdf("invoice.pdf")]);
-    await user.click(screen.getByRole("button", { name: "Create packet and audit" }));
+    await user.click(screen.getByRole("button", { name: "Upload & Extract" }));
 
     expect(
       await screen.findByText(

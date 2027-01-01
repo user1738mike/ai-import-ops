@@ -5,6 +5,7 @@ import type {
   NotificationFeed,
   PortalPayload,
   PortalUploadResult,
+  CheckRun,
   ComplianceStatus,
   DocumentType,
   CreateShipmentInput,
@@ -32,6 +33,7 @@ import type {
   QuoteConversionResponse,
   Session,
   Shipment,
+  ShipmentPatchInput,
   ShipmentDocument,
   ShipmentFacets,
   ShipmentListResponse,
@@ -339,6 +341,27 @@ export function createShipment(input: CreateShipmentInput): Promise<Shipment> {
   });
 }
 
+/** Save shipment-metadata corrections made during intake review. */
+export function updateShipment(
+  shipmentId: number,
+  patch: ShipmentPatchInput,
+): Promise<Shipment> {
+  return request<Shipment>(`/api/shipments/${shipmentId}/`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}
+
+/** Run the ACD compliance check now, on approval — POST /api/shipments/{id}/check/. */
+export function runShipmentCheck(shipmentId: number): Promise<CheckRun> {
+  return request<CheckRun>(`/api/shipments/${shipmentId}/check/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+}
+
 /** Queue a labelled packet: one form post, one shipment, one audit run. */
 export function ingestShipment(
   input: IngestShipmentInput,
@@ -363,7 +386,8 @@ export function ingestShipment(
     body.append("files", document.file);
   }
 
-  return request<IngestShipmentResponse>("/api/shipments/ingest/", {
+  const suffix = input.defer_check ? "?defer_check=true" : "";
+  return request<IngestShipmentResponse>(`/api/shipments/ingest/${suffix}`, {
     method: "POST",
     body,
   });

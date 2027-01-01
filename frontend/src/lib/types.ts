@@ -416,12 +416,28 @@ export interface IngestShipmentInput {
   port_of_discharge?: string;
   ata_date?: string | null;
   free_days_allowed?: number | null;
+  /** File the packet and return extracted fields without running the audit;
+   * the check runs on approval via POST /api/shipments/{id}/check/. */
+  defer_check?: boolean;
   documents: IngestDocument[];
+}
+
+export interface ShipmentPatchInput {
+  importer_name?: string;
+  importer_client?: number | null;
+  bill_or_awb_number?: string;
+  transport_mode?: TransportMode;
+  incoterm?: string;
+  port_of_loading?: string;
+  port_of_discharge?: string;
+  ata_date?: string | null;
+  free_days_allowed?: number | null;
 }
 
 export interface IngestShipmentResponse {
   shipment: Shipment;
-  check_run: CheckRun;
+  /** Null only when the ingest deferred the audit (?defer_check=true). */
+  check_run: CheckRun | null;
   documents_uploaded: number;
 }
 
