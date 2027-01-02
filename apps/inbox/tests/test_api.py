@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from email.message import EmailMessage
 
 import pytest
@@ -520,6 +521,7 @@ def test_another_workspaces_message_is_invisible(api_client, workspace_owner):
 
 
 @pytest.mark.django_db
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows holds the file handle open during the test")
 def test_a_file_missing_from_disk_is_a_404(api_client, workspace_owner):
     workspace, _user = workspace_owner
     created = post_pdf(address=forward_address(workspace))
