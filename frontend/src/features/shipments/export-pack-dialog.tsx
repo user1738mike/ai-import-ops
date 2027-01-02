@@ -10,6 +10,7 @@ import { Dialog, DialogContent } from "../../components/ui/dialog";
 import { downloadExportPack, getExportPack } from "../../lib/api";
 import type { ExportDownload, ExportPack } from "../../lib/types";
 import { formatTimestamp } from "../../lib/utils";
+import type { EditShipmentFocusField } from "./edit-shipment-dialog";
 
 const RESOLVE_LINKS: Record<string, (shipmentId: number) => string> = {
   discrepancy: (id) => `/shipments/${id}/verify`,
@@ -26,6 +27,32 @@ function resolveHref(blockerCode: string, shipmentId: number): string {
   return RESOLVE_LINKS[prefix]?.(shipmentId) ?? `/shipments/${shipmentId}/verify`;
 }
 
+/**
+ * Blockers that are shipment metadata, not paperwork: their Resolve opens
+ * the Edit shipment dialog focused on the field to fix. The backend codes
+ * are `preflight:bl_number_format` ("The file has no bill of lading
+ * number.") and `preflight:importer_pin` for an unattached client.
+ */
+function editFieldForBlocker(blocker: {
+  code: string;
+  message: string;
+}): EditShipmentFocusField | null {
+  if (
+    blocker.code === "preflight:bl_number_format" ||
+    blocker.message.includes("no bill of lading number")
+  ) {
+    return "bill_or_awb_number";
+  }
+  if (
+    blocker.message.includes("not attached to an importer client") ||
+    (blocker.code === "preflight:importer_pin" &&
+      blocker.message.includes("importer client"))
+  ) {
+    return "importer_client";
+  }
+  return null;
+}
+
 const EXTENSIONS: Record<ExportDownload["format"], string> = {
   CSV: "csv",
   JSON: "json",
@@ -36,10 +63,13 @@ interface ExportPackDialogProps {
   onOpenChange: (open: boolean) => void;
   shipmentId: number;
   reference: string;
+  /** Open the Edit shipment dialog focused on a metadata blocker field. */
+  onEditShipment?: (field: EditShipmentFocusField) => void;
 }
 
 /** Gated export pack: nothing downloads until every gate passes. */
 export function ExportPackDialog({
+  onEditShipment,
   open,
   onOpenChange,
   shipmentId,
@@ -143,21 +173,34 @@ export function ExportPackDialog({
                     Resolve before exporting
                   </p>
                   <ul className="space-y-1.5">
-                    {pack.blockers.map((blocker) => (
-                      <li
-                        className="flex items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-[12px] text-red-900"
-                        key={blocker.code}
-                      >
-                        <span className="min-w-0">{blocker.message}</span>
-                        <Link
-                          className="shrink-0 font-medium text-indigo-700 hover:underline"
-                          onClick={() => onOpenChange(false)}
-                          to={resolveHref(blocker.code, shipmentId)}
+                    {pack.blockers.map((blocker) => {
+                      const editField = editFieldForBlocker(blocker);
+                      return (
+                        <li
+                          className="flex items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-[12px] text-red-900"
+                          key={blocker.code}
                         >
-                          Resolve
-                        </Link>
-                      </li>
-                    ))}
+                          <span className="min-w-0">{blocker.message}</span>
+                          {editField && onEditShipment ? (
+                            <button
+                              className="shrink-0 font-medium text-indigo-700 hover:underline"
+                              onClick={() => onEditShipment(editField)}
+                              type="button"
+                            >
+                              Resolve
+                            </button>
+                          ) : (
+                            <Link
+                              className="shrink-0 font-medium text-indigo-700 hover:underline"
+                              onClick={() => onOpenChange(false)}
+                              to={resolveHref(blocker.code, shipmentId)}
+                            >
+                              Resolve
+                            </Link>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               ) : null}

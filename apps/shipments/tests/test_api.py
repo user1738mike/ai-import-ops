@@ -10,6 +10,12 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 from rest_framework.test import APIClient
 
+from apps.accounts.models import (
+    ImporterClient,
+    UserProfile,
+    Workspace,
+    WorkspaceMembership,
+)
 from apps.documents.extractors.base import ExtractionResult, FieldExtraction
 from apps.documents.models import Document, ExtractionRun
 from apps.shipments.models import CheckRun, Shipment
@@ -121,6 +127,65 @@ def test_shipment_api_normalizes_incoterm_and_applies_known_route_free_days(api_
     assert response.status_code == 201, response.data
     assert response.data["incoterm"] == "FOB"
     assert response.data["free_days_allowed"] == 4
+
+
+@pytest.mark.django_db
+def test_patch_shipment_updates_routing_metadata(api_client, api_user):
+    """PATCH edits shipment-level metadata after creation (Edit shipment UI)."""
+    shipment = _shipment(api_client, "SHP-API-PATCH")
+    workspace = Workspace.objects.create(name="Patch workspace", created_by=api_user)
+    WorkspaceMembership.objects.create(
+        workspace=workspace, user=api_user, role=WorkspaceMembership.Role.OWNER
+    )
+    UserProfile.objects.create(
+        user=api_user, company_name=workspace.name, default_workspace=workspace
+    )
+    client = ImporterClient.objects.create(
+        workspace=workspace,
+        name="Coastal Importers Ltd",
+        tax_id="P051234567X",
+        created_by=api_user,
+    )
+    Shipment.objects.filter(pk=shipment["id"]).update(workspace=workspace)
+
+    response = api_client.patch(
+        reverse("shipment-detail", kwargs={"pk": shipment["id"]}),
+        {
+            "importer_name": "Coastal Importers Ltd",
+            "importer_client": client.pk,
+            "bill_or_awb_number": "MSKU9048211",
+            "transport_mode": "sea",
+            "incoterm": "cif",
+            "port_of_loading": "CNSHA",
+            "port_of_discharge": "KEMBA",
+            "ata_date": "2027-01-05",
+            "free_days_allowed": 6,
+            "daily_demurrage_rate": "1250.00",
+        },
+        format="json",
+    )
+
+    assert response.status_code == 200, response.data
+    assert response.data["importer_name"] == "Coastal Importers Ltd"
+    assert response.data["importer_client"] == client.pk
+    assert response.data["bill_or_awb_number"] == "MSKU9048211"
+    assert response.data["transport_mode"] == "sea"
+    assert response.data["incoterm"] == "CIF"
+    assert response.data["port_of_loading"] == "CNSHA"
+    assert response.data["port_of_discharge"] == "KEMBA"
+    assert response.data["ata_date"] == "2027-01-05"
+    assert response.data["free_days_allowed"] == 6
+    assert response.data["daily_demurrage_rate"] == "1250.00"
+
+    cleared = api_client.patch(
+        reverse("shipment-detail", kwargs={"pk": shipment["id"]}),
+        {"daily_demurrage_rate": None, "bill_or_awb_number": ""},
+        format="json",
+    )
+    assert cleared.status_code == 200, cleared.data
+    assert cleared.data["daily_demurrage_rate"] is None
+    assert cleared.data["bill_or_awb_number"] == ""
+    assert cleared.data["importer_name"] == "Coastal Importers Ltd"
 
 
 @pytest.mark.django_db

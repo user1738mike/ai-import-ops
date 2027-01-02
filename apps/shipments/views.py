@@ -69,14 +69,23 @@ from apps.shipments.services.references import next_shipment_reference
     list=extend_schema(tags=["Shipments"]),
     create=extend_schema(tags=["Shipments"]),
     retrieve=extend_schema(tags=["Shipments"]),
+    update=extend_schema(tags=["Shipments"]),
+    partial_update=extend_schema(tags=["Shipments"]),
 )
 class ShipmentViewSet(
     mixins.CreateModelMixin,
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
+    mixins.UpdateModelMixin,
     viewsets.GenericViewSet,
 ):
-    """Create and retrieve shipments without mutating audit-linked records."""
+    """Create, retrieve, and edit shipment *metadata*.
+
+    PATCH (partial_update) is metadata-only: the serializer's read-only
+    fields (id, workspace, clearance_stage, created_from_inbox, created_at)
+    keep audit-linked records immutable, while importer, routing, and ATA
+    fields stay editable after the shipment exists.
+    """
 
     serializer_class = ShipmentSerializer
     permission_classes = (IsAuthenticated,)

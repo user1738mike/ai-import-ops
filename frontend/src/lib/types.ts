@@ -432,6 +432,7 @@ export interface ShipmentPatchInput {
   port_of_discharge?: string;
   ata_date?: string | null;
   free_days_allowed?: number | null;
+  daily_demurrage_rate?: string | null;
 }
 
 export interface IngestShipmentResponse {

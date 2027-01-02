@@ -17,6 +17,9 @@ const api = vi.hoisted(() => ({
   downloadExportPack: vi.fn(),
   downloadPreflightReport: vi.fn(),
   createClientLink: vi.fn(),
+  getImporterClients: vi.fn(),
+  createImporterClient: vi.fn(),
+  updateShipment: vi.fn(),
   revokeClientLink: vi.fn(),
   rotateClientLink: vi.fn(),
 }));
@@ -210,6 +213,56 @@ describe("the KRA pre-flight in the shipment header", () => {
     await waitFor(() => expect(button).toBeDisabled());
     release(report());
     await waitFor(() => expect(button).not.toBeDisabled());
+  });
+});
+
+describe("editing shipment metadata from the header", () => {
+  beforeEach(() => {
+    window.sessionStorage.clear();
+    api.getShipment.mockResolvedValue(shipment);
+    api.getComplianceStatus.mockResolvedValue(status);
+    api.getLandedCost.mockResolvedValue({ valuation: null });
+    api.getLatestPreflight.mockResolvedValue(report());
+    api.getImporterClients
+      .mockReset()
+      .mockResolvedValue([
+        { id: 1, name: "Nairobi Retail Ltd", tax_id: "P051234567X" },
+      ]);
+    api.updateShipment
+      .mockReset()
+      .mockResolvedValue({ ...shipment, bill_or_awb_number: "MSKU9999999" });
+  });
+
+  it("opens Edit shipment pre-filled and stales a run pre-flight on save", async () => {
+    const user = userEvent.setup();
+    await renderShell();
+
+    const pill = await screen.findByRole("button", {
+      name: "Open the KRA pre-flight report",
+    });
+    expect(within(pill).getByText("Pre-flight: Clear")).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: /Edit shipment/ }),
+    );
+
+    const billInput = await screen.findByLabelText("B/L or AWB number");
+    expect(billInput).toHaveValue("MSKU9048211");
+    await user.clear(billInput);
+    await user.type(billInput, "MSKU9999999");
+    await user.click(screen.getByRole("button", { name: "Save shipment" }));
+
+    await waitFor(() =>
+      expect(api.updateShipment).toHaveBeenCalledWith(7, {
+        bill_or_awb_number: "MSKU9999999",
+      }),
+    );
+    expect(
+      await within(pill).findByText("Pre-flight: Stale — run again"),
+    ).toBeInTheDocument();
+    expect(
+      window.sessionStorage.getItem("shipment-preflight-stale:7"),
+    ).toBe("1");
   });
 });
 
