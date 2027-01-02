@@ -173,12 +173,16 @@ class DocumentSerializer(serializers.ModelSerializer):
         statuses = (
             {name: "unconfirmed" for name in extraction.fields} if extraction is not None else {}
         )
-        for verification in obj.field_verifications.all():
+        for verification in obj.field_verifications.all().order_by("created_at", "pk"):
             statuses[verification.field_name] = verification.status
         return statuses
 
     def get_field_verifications(self, obj: Document) -> list[dict]:
-        verifications = obj.field_verifications.select_related("actor")
+        # Chronological (oldest first) so the last event per field is the
+        # newest review; the frontend relies on this order as a fallback.
+        verifications = obj.field_verifications.select_related("actor").order_by(
+            "created_at", "pk"
+        )
         return DocumentFieldVerificationSerializer(verifications, many=True).data
 
 

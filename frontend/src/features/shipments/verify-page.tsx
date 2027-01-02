@@ -144,7 +144,19 @@ function latestReview(document: ShipmentDocument, fieldName: string): FieldVerif
   const reviews = (document.field_verifications ?? []).filter(
     (review) => review.field_name === fieldName,
   );
-  return reviews.length ? (reviews[reviews.length - 1] ?? null) : null;
+  if (!reviews.length) return null;
+  // The newest review event wins, regardless of payload order: pick by
+  // reviewed_at, breaking ties on id. Taking the array's last element would
+  // silently fall back to an older event (often the extracted value a
+  // confirm recorded) if the list ever arrives newest-first.
+  return reviews.reduce((newest, review) => {
+    const reviewTime = Date.parse(review.reviewed_at ?? "");
+    const newestTime = Date.parse(newest.reviewed_at ?? "");
+    if (Number.isNaN(reviewTime)) return newest;
+    if (Number.isNaN(newestTime) || reviewTime > newestTime) return review;
+    if (reviewTime === newestTime && review.id > newest.id) return review;
+    return newest;
+  }, reviews[0] as FieldVerification);
 }
 
 function verificationStatus(document: ShipmentDocument, fieldName: string): string {
@@ -311,7 +323,7 @@ export function VerifyPage() {
     setError(null);
     try {
       await reviewField(selectedDocument.id, fieldName, "confirm");
-      refresh();
+      await refresh();
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Could not confirm the field.");
     } finally {
@@ -333,9 +345,9 @@ export function VerifyPage() {
         reason: editReason.trim(),
         ...(editUnit.trim() ? { unit: editUnit.trim().toUpperCase() } : {}),
       });
+      await refresh();
       setEditing(null);
       setEditReason("");
-      refresh();
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Could not save the field.");
     } finally {
