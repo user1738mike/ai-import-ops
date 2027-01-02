@@ -194,6 +194,50 @@ def test_manual_weight_without_a_unit_still_cannot_be_compared(client_for, revie
 
 
 @pytest.mark.django_db
+def test_correction_surfaces_as_newest_verification_in_shipment_detail(client_for, reviewer):
+    """Regression: a saved correction must be what the detail payload shows.
+
+    Confirm first (verified_value = the extracted value), then correct the
+    same field: the payload's last ``value`` verification must be the
+    correction, and ``verification_status`` must agree.
+    """
+    shipment = _shipment(reviewer, reference="SHP-MANUAL-CORRECTED")
+    documents = build_bundle(shipment, {})
+    document = documents["commercial_invoice"]
+
+    confirmed = client_for.post(
+        reverse(
+            "document-field-confirm",
+            kwargs={"document_id": document.pk, "field_name": "value"},
+        ),
+        {},
+        format="json",
+    )
+    assert confirmed.status_code == 201, confirmed.data
+
+    corrected = client_for.post(
+        reverse(
+            "document-field-correct",
+            kwargs={"document_id": document.pk, "field_name": "value"},
+        ),
+        {"verified_value": "50000.00", "reason": "Invoice total is 50000.00."},
+        format="json",
+    )
+    assert corrected.status_code == 201, corrected.data
+    assert corrected.data["verification"]["verified_value"] == "50000.00"
+
+    detail = client_for.get(reverse("shipment-detail", kwargs={"pk": shipment.pk}))
+    assert detail.status_code == 200, detail.data
+    payload = next(item for item in detail.data["documents"] if item["id"] == document.pk)
+    values = [
+        item for item in payload["field_verifications"] if item["field_name"] == "value"
+    ]
+    assert [item["verified_value"] for item in values][-1] == "50000.00"
+    assert values[-1]["status"] == "overridden"
+    assert payload["verification_status"]["value"] == "overridden"
+
+
+@pytest.mark.django_db
 def test_manual_weight_rejects_a_unit_the_engine_cannot_convert(client_for, reviewer):
     shipment = _shipment(reviewer)
     documents = build_bundle(shipment, {"bill_of_lading": {"weight": None}})

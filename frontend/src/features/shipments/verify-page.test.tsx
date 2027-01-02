@@ -735,3 +735,67 @@ describe("supplier layout badge and mark action", () => {
     expect(refresh).toHaveBeenCalled();
   });
 });
+
+describe("a corrected field value", () => {
+  it("shows the newest verified value even when verifications arrive newest-first", async () => {
+    const corrected = JSON.parse(JSON.stringify(shipment)) as Shipment;
+    const document = corrected.documents[0]!;
+    document.latest_extraction = {
+      id: 5,
+      extractor_used: "llm",
+      fields: {
+        value: {
+          value: "200",
+          confidence: 0.99,
+          source_snippet: "Total: 200 USD",
+          page_number: 1,
+          method: "llm",
+        },
+      },
+      errors: [],
+      created_at: "2026-12-27T08:00:00Z",
+      supplier_layout: null,
+      layout_similarity: null,
+      needs_review: false,
+    };
+    // Newest first on purpose: the row must pick by reviewed_at/id, not by
+    // taking the array's last element (which is the older confirm here).
+    document.field_verifications = [
+      {
+        id: 100,
+        field_name: "value",
+        status: "overridden",
+        unit: "",
+        extracted_value: "200",
+        verified_value: "50000.00",
+        reviewed_by: 1,
+        reviewed_by_username: "clerk",
+        reviewed_at: "2026-12-27T09:00:00Z",
+        reason: "Invoice total is 50000.00.",
+        source_page_number: null,
+        source_snippet: "",
+      },
+      {
+        id: 90,
+        field_name: "value",
+        status: "confirmed",
+        unit: "",
+        extracted_value: "200",
+        verified_value: "200",
+        reviewed_by: 1,
+        reviewed_by_username: "clerk",
+        reviewed_at: "2026-12-27T08:30:00Z",
+        reason: "",
+        source_page_number: 1,
+        source_snippet: "Total: 200 USD",
+      },
+    ];
+    document.verification_status = { value: "overridden" };
+
+    await renderWorkbench({ shipment: corrected });
+
+    expect(await screen.findByText("50000.00")).toBeInTheDocument();
+    expect(screen.queryByText("200")).not.toBeInTheDocument();
+    expect(screen.getByText("Overridden")).toBeInTheDocument();
+  });
+});
