@@ -1,4 +1,11 @@
-import { FilePlus2, Loader2, PackageCheck, RefreshCw, ShieldCheck } from "lucide-react";
+import {
+  FilePlus2,
+  Loader2,
+  PackageCheck,
+  Pencil,
+  RefreshCw,
+  ShieldCheck,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, useNavigate, useParams } from "react-router-dom";
 
@@ -25,6 +32,10 @@ import type {
 } from "../../lib/types";
 import { formatTimestamp, transportModeLabels } from "../../lib/utils";
 import { ClientLinkControls } from "./client-link-controls";
+import {
+  EditShipmentDialog,
+  type EditShipmentFocusField,
+} from "./edit-shipment-dialog";
 import { ExportPackDialog } from "./export-pack-dialog";
 import { PreflightReportDialog, type PreflightTarget } from "./preflight-report-dialog";
 import { UploadDocumentDialog } from "./upload-document-dialog";
@@ -44,6 +55,31 @@ export interface ShipmentFileContext {
   refresh: () => Promise<void>;
   openUpload: (documentType?: DocumentType) => void;
   preflightFocus: PreflightFocus | null;
+}
+
+function preflightStaleKey(shipmentId: number): string {
+  return `shipment-preflight-stale:${shipmentId}`;
+}
+
+function readPreflightStale(shipmentId: number): boolean {
+  try {
+    return window.sessionStorage.getItem(preflightStaleKey(shipmentId)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writePreflightStale(shipmentId: number, stale: boolean): void {
+  try {
+    if (stale) {
+      window.sessionStorage.setItem(preflightStaleKey(shipmentId), "1");
+    } else {
+      window.sessionStorage.removeItem(preflightStaleKey(shipmentId));
+    }
+  } catch {
+    // Storage is a durability nicety (survives F5); the in-memory flag is
+    // what the pill reads, so a blocked/full store must not break the flow.
+  }
 }
 
 function unconfirmedCount(shipment: Shipment): number {
@@ -77,6 +113,15 @@ export function ShipmentFileShell() {
   const [preflightRunning, setPreflightRunning] = useState(false);
   const [preflightError, setPreflightError] = useState<string | null>(null);
   const [preflightFocus, setPreflightFocus] = useState<PreflightFocus | null>(null);
+  const [editShipmentOpen, setEditShipmentOpen] = useState(false);
+  const [editShipmentFocus, setEditShipmentFocus] =
+    useState<EditShipmentFocusField | null>(null);
+  // A pre-flight is a snapshot of the shipment at run time. Editing routing
+  // metadata afterwards makes that snapshot stale until it is re-run; the
+  // flag lives in session storage so an F5 does not silently revive it.
+  const [preflightStale, setPreflightStale] = useState(() =>
+    readPreflightStale(id),
+  );
   const navigate = useNavigate();
 
   const refreshWaitersRef = useRef(new Map<number, Array<() => void>>());
@@ -131,6 +176,28 @@ export function ShipmentFileShell() {
     return () => controller.abort();
   }, [id, nonce]);
 
+  const openEditShipment = useCallback(
+    (field?: EditShipmentFocusField | null) => {
+      setEditShipmentFocus(field ?? null);
+      setEditShipmentOpen(true);
+    },
+    [],
+  );
+
+  /**
+   * After the Edit shipment dialog saves: a real metadata change stales a
+   * pre-flight that has already run (B/L, mode, ports, importer client, …),
+   * and the shipment detail is invalidated through the same refresh() the
+   * Verify screen uses.
+   */
+  async function handleShipmentEdited(changed: boolean) {
+    if (changed && preflight) {
+      setPreflightStale(true);
+      writePreflightStale(id, true);
+    }
+    await refresh();
+  }
+
   const openUpload = useCallback((documentType: DocumentType = "commercial_invoice") => {
     setUploadType(documentType);
     setUploadOpen(true);
@@ -163,6 +230,8 @@ export function ShipmentFileShell() {
     try {
       const report = await runPreflight(id);
       setPreflight(report);
+      setPreflightStale(false);
+      writePreflightStale(id, false);
       setPreflightOpen(true);
       refresh();
     } catch (requestError) {
@@ -235,20 +304,25 @@ export function ShipmentFileShell() {
 
   const ready = shipment.audit_status.ready_to_lodge;
   const readinessTone: PillTone = ready ? "emerald" : shipment.audit_status.unresolved_count ? "red" : "amber";
-  const preflightLabel = preflight
-    ? preflight.overall_status === "clear"
-      ? "Clear"
-      : preflight.overall_status === "warned"
-        ? "Warned"
-        : "Blocked"
-    : "not run";
-  const preflightTone: PillTone = preflight
-    ? preflight.overall_status === "clear"
-      ? "emerald"
-      : preflight.overall_status === "warned"
-        ? "amber"
-        : "red"
-    : "neutral";
+  const preflightIsStale = preflightStale && preflight !== null;
+  const preflightLabel = preflightIsStale
+    ? "Stale — run again"
+    : preflight
+      ? preflight.overall_status === "clear"
+        ? "Clear"
+        : preflight.overall_status === "warned"
+          ? "Warned"
+          : "Blocked"
+      : "not run";
+  const preflightTone: PillTone = preflightIsStale
+    ? "amber"
+    : preflight
+      ? preflight.overall_status === "clear"
+        ? "emerald"
+        : preflight.overall_status === "warned"
+          ? "amber"
+          : "red"
+      : "neutral";
 
   const tabs = [
     {
@@ -363,6 +437,14 @@ export function ShipmentFileShell() {
             Add document
           </Button>
           <Button
+            onClick={() => openEditShipment()}
+            size="small"
+            variant="outline"
+          >
+            <Pencil aria-hidden="true" />
+            <span className="hidden sm:inline">Edit shipment</span>
+          </Button>
+          <Button
             aria-label="Run the KRA pre-flight"
             disabled={preflightRunning}
             onClick={() => void runPreflightNow()}
@@ -436,7 +518,21 @@ export function ShipmentFileShell() {
         open={uploadOpen}
         shipmentId={id}
       />
+      <EditShipmentDialog
+        focusField={editShipmentFocus}
+        onOpenChange={(openState) => {
+          setEditShipmentOpen(openState);
+          if (!openState) setEditShipmentFocus(null);
+        }}
+        onSaved={(changed) => handleShipmentEdited(changed)}
+        open={editShipmentOpen}
+        shipment={shipment}
+      />
       <ExportPackDialog
+        onEditShipment={(field) => {
+          setExportOpen(false);
+          openEditShipment(field);
+        }}
         onOpenChange={setExportOpen}
         open={exportOpen}
         reference={shipment.reference}

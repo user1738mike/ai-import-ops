@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -65,11 +66,16 @@ function pack(overrides: Partial<ExportPack> = {}): ExportPack {
   };
 }
 
-async function renderDialog() {
+async function renderDialog(
+  props: {
+    onEditShipment?: (field: "bill_or_awb_number" | "importer_client") => void;
+  } = {},
+) {
   const { ExportPackDialog } = await import("./export-pack-dialog");
   render(
     <MemoryRouter>
       <ExportPackDialog
+        onEditShipment={props.onEditShipment}
         onOpenChange={() => {}}
         open
         reference="SHP-2026-0417"
@@ -139,6 +145,41 @@ describe("the export dialog and the pre-flight gate", () => {
       "href",
       "/shipments/7/verify",
     );
+  });
+
+  it("opens Edit shipment from Resolve on the B/L-number and importer-client blockers", async () => {
+    const user = userEvent.setup();
+    const onEditShipment = vi.fn();
+    api.getExportPack.mockResolvedValue(
+      pack({
+        ready: false,
+        preflight_status: "blocked",
+        blockers: [
+          {
+            code: "preflight:bl_number_format",
+            message: "The file has no bill of lading number.",
+          },
+          {
+            code: "preflight:importer_pin",
+            message:
+              "The file is not attached to an importer client, so no PIN can be checked.",
+          },
+        ],
+      }),
+    );
+    await renderDialog({ onEditShipment });
+
+    expect(
+      await screen.findByText("The file has no bill of lading number."),
+    ).toBeInTheDocument();
+    const resolves = screen.getAllByRole("button", { name: "Resolve" });
+    expect(resolves).toHaveLength(2);
+
+    await user.click(resolves[0]!);
+    expect(onEditShipment).toHaveBeenCalledWith("bill_or_awb_number");
+
+    await user.click(resolves[1]!);
+    expect(onEditShipment).toHaveBeenCalledWith("importer_client");
   });
 
   it("treats a pre-flight that never ran as a blocker with its own link", async () => {
